@@ -1,0 +1,18 @@
+{
+  "name": "senior-standards",
+  "displayName": "Senior Standards",
+  "version": "4.0.0",
+  "description": "Frontier Principal Architecture, Causal Falsification, OWASP Top 10+ Security & Apple UX cognitive engine: multi-hypothesis root-cause falsification, full Single-Source-of-Truth equivalence-class sweeps, compiler-grade AST/signature/vulnerability verification, and dual-viewport Retina self-QA.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "isaev4lex",
+    "url": "https://github.com/isaev4lex"
+  },
+  "homepage": "https://github.com/isaev4lex/antigravity-senior-standards",
+  "repository": "https://github.com/isaev4lex/antigravity-senior-standards",
+  "suggestedPrompts": [
+    "Falsify competing root-cause hypotheses against live ground truth and fix the full equivalence class on Pass 1",
+    "Design and ship this feature with full concurrency safety, OWASP Top 10 hardening, and negative resilience tests",
+    "Redesign this interface to Apple-grade adaptive UX across 1440px desktop and 390px mobile with zero geometry defects"
+  ]
+}

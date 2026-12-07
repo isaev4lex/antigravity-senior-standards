@@ -1,0 +1,989 @@
+"""Automated tests for anti-hallucination, live dialogue, machine safety, and zero-AI-footprint policies."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+
+from ai_footprint_policy import AiFootprintPolicy
+from ast_security_scanner import AstAndVulnerabilityScanner
+from dialogue_policy import DialoguePolicy
+from file_policy import FileAuthoringPolicy
+from guard import GuardDispatcher
+from hallucination_guard import CitationLinkVerifier, LongFileReadGuard
+from shell_policy import ShellCommandPolicy
+from stop_gate import TurnCompletionGate
+from token_policy import TokenEfficiencyPolicy
+
+PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class TestAntiHallucinationShield(unittest.TestCase):
+    def _scan_in_dir(self, directory: str, filename: str, content: str) -> str | None:
+        target = os.path.join(directory, filename)
+        with open(target, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        return AstAndVulnerabilityScanner.audit_files([target])
+
+    def test_catches_undefined_names_and_hallucinated_py_and_js_imports(self) -> None:
+        gemini_root = os.path.expanduser("~/.gemini")
+        os.makedirs(gemini_root, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=gemini_root) as base_dir:
+            with open(os.path.join(base_dir, "real_mod.py"), "w", encoding="utf-8") as fh:
+                fh.write("REAL_CONST = 42\ndef real_fn(x):\n    return x + 1\n")
+
+            undef = "def compute(a):\n    return ghost_helper(a)\n"
+            self.assertIn(
+                "UNDEFINED SYMBOL GATE", self._scan_in_dir(base_dir, "bad_undef.py", undef) or ""
+            )
+
+            bad_sym = "from real_mod import real_fn, invented_fn\nprint(real_fn(1), invented_fn(2))\n"
+            self.assertIn(
+                "SYMBOL GATE", self._scan_in_dir(base_dir, "bad_sym.py", bad_sym) or ""
+            )
+
+            bad_rel = "from .non_existent_mod import something\nprint(something)\n"
+            self.assertIn(
+                "IMPORT GATE", self._scan_in_dir(base_dir, "bad_rel.py", bad_rel) or ""
+            )
+
+            bad_js = "import { renderCard } from './missing-card';\nrenderCard();\n"
+            self.assertIn(
+                "IMPORT GATE", self._scan_in_dir(base_dir, "bad_ui.js", bad_js) or ""
+            )
+
+            good_py = (
+                "from real_mod import REAL_CONST, real_fn\n"
+                "def entry(items: list[int]) -> list[int]:\n"
+                "    return [helper(x) for x in items if x > 0]\n"
+                "def helper(v: int) -> int:\n"
+                "    return real_fn(v) + REAL_CONST\n"
+            )
+            self.assertIsNone(self._scan_in_dir(base_dir, "good_mod.py", good_py))
+
+            # Compiler-grade AST Call Signature Verifier (same-file + cross-module imported calls)
+            with open(os.path.join(base_dir, "billing_api.py"), "w", encoding="utf-8") as fh:
+                fh.write("def charge_account(account_id: str, cents: int, *, currency: str, retry: bool = False) -> bool:\n    return bool(account_id and cents and currency)\n")
+
+            bad_kw = (
+                "from billing_api import charge_account\n"
+                "charge_account('acc_1', 500, currency='USD', retries=2)\n"
+            )
+            self.assertIn(
+                "CALL SIGNATURE GATE", self._scan_in_dir(base_dir, "bad_kw_call.py", bad_kw) or ""
+            )
+
+            missing_kwonly = (
+                "from billing_api import charge_account\n"
+                "charge_account('acc_1', 500)\n"
+            )
+            self.assertIn(
+                "missing required argument",
+                self._scan_in_dir(base_dir, "bad_missing_arg.py", missing_kwonly) or "",
+            )
+
+            excess_pos = (
+                "from billing_api import charge_account\n"
+                "charge_account('acc_1', 500, 'USD', currency='USD')\n"
+            )
+            self.assertIn(
+                "positional arguments",
+                self._scan_in_dir(base_dir, "bad_excess_pos.py", excess_pos) or "",
+            )
+
+            valid_sig_call = (
+                "from billing_api import charge_account\n"
+                "charge_account('acc_1', 500, currency='USD', retry=True)\n"
+            )
+            self.assertIsNone(self._scan_in_dir(base_dir, "good_sig_call.py", valid_sig_call))
+
+    def test_long_file_truncation_guard_blocks_until_eof_read(self) -> None:
+        gemini_root = os.path.expanduser("~/.gemini")
+        os.makedirs(gemini_root, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=gemini_root) as base_dir:
+            long_file = os.path.join(base_dir, "_long_sample.py")
+            with open(long_file, "w", encoding="utf-8") as fh:
+                fh.write("".join(f"X_{i} = {i}\n" for i in range(1050)))
+
+            with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+                tpath = tf.name
+                tf.write(
+                    json.dumps(
+                        {
+                            "step_index": 1,
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "status": "DONE",
+                            "tool_calls": [{"name": "read_file", "args": {"Path": json.dumps(long_file)}}],
+                        }
+                    )
+                    + "\n"
+                )
+
+            try:
+                blocked = LongFileReadGuard.evaluate_edit(long_file, {"transcriptPath": tpath})
+                self.assertFalse(blocked.allowed)
+                self.assertIn("LONG-FILE GUARD", blocked.reason)
+
+                with open(tpath, "a", encoding="utf-8") as tf:
+                    tf.write(
+                        json.dumps(
+                            {
+                                "step_index": 2,
+                                "source": "MODEL",
+                                "type": "PLANNER_RESPONSE",
+                                "status": "DONE",
+                                "tool_calls": [
+                                    {
+                                        "name": "read_file",
+                                        "args": {"Path": json.dumps(long_file), "StartLine": 801},
+                                    }
+                                ],
+                            }
+                        )
+                        + "\n"
+                    )
+
+                allowed = LongFileReadGuard.evaluate_edit(long_file, {"transcriptPath": tpath})
+                self.assertTrue(allowed.allowed)
+
+                with open(tpath, "a", encoding="utf-8") as tf:
+                    tf.write(json.dumps({"step_index": 3, "source": "SYSTEM", "type": "CHECKPOINT"}) + "\n")
+                after_compact = LongFileReadGuard.evaluate_edit(long_file, {"transcriptPath": tpath})
+                self.assertFalse(after_compact.allowed)
+            finally:
+                os.unlink(tpath)
+
+
+class TestDialogueAndLiveSteerPolicies(unittest.TestCase):
+    def test_citation_link_verifier_and_live_dialogue_policy(self) -> None:
+        ghost_path = os.path.join(os.path.expanduser("~"), "no_such_file_99999.py")
+        turn_bad = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": f"Updated [ghost.py](file://{ghost_path}).",
+            }
+        ]
+        self.assertIn("CITATION GATE", CitationLinkVerifier.verify_last_response(turn_bad) or "")
+
+        real_self = os.path.abspath(__file__)
+        turn_ok = [{"type": "PLANNER_RESPONSE", "content": f"Verified [test](file://{real_self})."}]
+        self.assertIsNone(CitationLinkVerifier.verify_last_response(turn_ok))
+
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tpath = tf.name
+            tf.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Fix"}) + "\n")
+            tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "read_file"}]}) + "\n")
+
+        try:
+            silent_start = DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath})
+            self.assertFalse(silent_start.allowed)
+            self.assertIn("DIALOGUE GATE", silent_start.reason)
+
+            # Even if a parallel sibling tool (e.g. update_steps) finishes first and appends a GENERIC step,
+            # Turn 1 with empty content must STILL be blocked before the next tool runs.
+            with open(tpath, "a", encoding="utf-8") as tf:
+                tf.write(json.dumps({"type": "GENERIC", "content": "OK"}) + "\n")
+            silent_after_generic = DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath})
+            self.assertFalse(silent_after_generic.allowed)
+            self.assertIn("DIALOGUE GATE", silent_after_generic.reason)
+
+            praise = "\u041e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u0438\u0434\u0435\u044f! Checking files."
+            with open(tpath, "w", encoding="utf-8") as tf:
+                tf.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Fix"}) + "\n")
+                tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": praise, "tool_calls": [{"name": "read_file"}]}) + "\n")
+            self.assertIn("ZERO-FLATTERY GATE", DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath}).reason)
+
+            quoted = 'Checking user phrase "\u041e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u0438\u0434\u0435\u044f" in logs.'
+            self.assertIsNone(DialoguePolicy.check_no_flattery(quoted))
+
+            with open(tpath, "w", encoding="utf-8") as tf:
+                tf.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Fix"}) + "\n")
+                tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Checking files.", "tool_calls": [{"name": "read_file"}]}) + "\n")
+                for _ in range(2):
+                    tf.write(json.dumps({"type": "GENERIC", "content": "ok"}) + "\n")
+                    tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "read_file"}]}) + "\n")
+            self.assertTrue(DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath}).allowed)
+
+            with open(tpath, "a", encoding="utf-8") as tf:
+                tf.write(json.dumps({"type": "GENERIC", "content": "ok"}) + "\n")
+                tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "read_file"}]}) + "\n")
+            blocked_silent = DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath})
+            self.assertFalse(blocked_silent.allowed)
+            self.assertIn("DIALOGUE GATE", blocked_silent.reason)
+
+            # research and principal-auditor retain full inherit frontier intelligence; browser uses flash
+            v_research = TokenEfficiencyPolicy.evaluate_subagent_cost(
+                {"TypeName": "research", "Prompt": "Read KB"},
+                {"lastUserInput": "Check VBIOS"},
+            )
+            self.assertTrue(v_research.allowed)
+            self.assertIsNone(v_research.overwrite)
+
+            v_browser = TokenEfficiencyPolicy.evaluate_subagent_cost(
+                {"TypeName": "browser", "Prompt": "Open localhost:3000"},
+                {"lastUserInput": "Preview localhost:3000"},
+            )
+            self.assertTrue(v_browser.allowed)
+            self.assertEqual(v_browser.overwrite, {"Model": "flash"})
+
+            v_auditor = TokenEfficiencyPolicy.evaluate_subagent_cost(
+                {"TypeName": "principal-auditor", "Prompt": "Audit diff"},
+                {"lastUserInput": "Audit code"},
+            )
+            self.assertTrue(v_auditor.allowed)
+            self.assertIsNone(v_auditor.overwrite)
+        finally:
+            os.unlink(tpath)
+
+    def test_blocks_silent_app_restarts_autostart_and_unwarned_disruptive_commands(self) -> None:
+        # 1. Unwarned --restart-chrome command in fenced bash block must be blocked
+        bare_en = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": (
+                    "Run this command in Ghostty:\n"
+                    "```bash\n"
+                    "python3 /tmp/fix_chrome_favicons.py --restart-chrome\n"
+                    "```"
+                ),
+            }
+        ]
+        self.assertIn(
+            "SIDE-EFFECT WARNING GATE",
+            DialoguePolicy.verify_disruptive_command_warnings(bare_en) or "",
+        )
+
+        bare_ru = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": (
+                    "\u0417\u0430\u043f\u0443\u0441\u0442\u0438 \u0432 Ghostty \u043e\u0434\u043d\u0443 "
+                    "\u043a\u043e\u043c\u0430\u043d\u0434\u0443:\n"
+                    "```bash\n"
+                    "python3 /tmp/fix.py --restart-chrome\n"
+                    "```"
+                ),
+            }
+        ]
+        self.assertIn(
+            "SIDE-EFFECT WARNING GATE",
+            DialoguePolicy.verify_disruptive_command_warnings(bare_ru) or "",
+        )
+
+        # 2. Explicit warning in prose beforehand is allowed
+        warned_ru = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": (
+                    "\u042d\u0442\u0430 \u043a\u043e\u043c\u0430\u043d\u0434\u0430 "
+                    "\u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442 "
+                    "\u0442\u0432\u043e\u0439 \u0431\u0440\u0430\u0443\u0437\u0435\u0440 - "
+                    "\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439, \u043a\u043e\u0433\u0434\u0430 "
+                    "\u0443\u0434\u043e\u0431\u043d\u043e:\n"
+                    "```bash\n"
+                    "python3 /tmp/fix.py --restart-chrome\n"
+                    "```"
+                ),
+            }
+        ]
+        self.assertIsNone(DialoguePolicy.verify_disruptive_command_warnings(warned_ru))
+
+        # 3. Non-shell Python snippet mentioning --restart must NOT false-positive
+        py_snippet = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Parser option:\n```python\nparser.add_argument('--restart-chrome')\n```",
+            }
+        ]
+        self.assertIsNone(DialoguePolicy.verify_disruptive_command_warnings(py_snippet))
+
+        # 4. Inline backtick disruptive command without warning is blocked; with warning is allowed
+        inline_bad = [{"type": "PLANNER_RESPONSE", "content": "Run `killall Google Chrome`"}]
+        self.assertIn(
+            "SIDE-EFFECT WARNING GATE",
+            DialoguePolicy.verify_disruptive_command_warnings(inline_bad) or "",
+        )
+        inline_ok = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Warning: this will close Chrome. Run `killall Google Chrome`",
+            }
+        ]
+        self.assertIsNone(DialoguePolicy.verify_disruptive_command_warnings(inline_ok))
+
+        # 5. ShellCommandPolicy blocks silent desktop app kill/restart & OS autostart, allows opt-in & cleanup
+        v_kill = ShellCommandPolicy.evaluate('killall "Google Chrome"', "Fix favicons")
+        self.assertFalse(v_kill.allowed)
+        self.assertIn("USER-MACHINE SAFETY GATE", v_kill.reason)
+        self.assertTrue(ShellCommandPolicy.evaluate('killall "Google Chrome"', "Restart Chrome").allowed)
+        self.assertTrue(ShellCommandPolicy.evaluate('pkill -f "manage.py runserver"', "Fix bug").allowed)
+
+        v_launch = ShellCommandPolicy.evaluate(
+            "launchctl load ~/Library/LaunchAgents/a.plist", "Configure env"
+        )
+        self.assertFalse(v_launch.allowed)
+        self.assertIn("USER-MACHINE SAFETY GATE", v_launch.reason)
+        self.assertTrue(ShellCommandPolicy.evaluate("rm -f ~/Library/LaunchAgents/a.plist", "Clean").allowed)
+
+        # 6. FileAuthoringPolicy blocks creating LaunchAgents plist unless explicitly requested
+        v_plist = FileAuthoringPolicy.evaluate(
+            "~/Library/LaunchAgents/local.env.plist",
+            "<plist/>",
+            is_new_full_write=True,
+            last_user_input="Configure env",
+        )
+        self.assertFalse(v_plist.allowed)
+        self.assertIn("USER-MACHINE SAFETY GATE", v_plist.reason)
+        self.assertTrue(
+            FileAuthoringPolicy.evaluate(
+                "~/Library/LaunchAgents/local.env.plist",
+                "<plist/>",
+                is_new_full_write=True,
+                last_user_input="Add LaunchAgent for autostart",
+            ).allowed
+        )
+
+    def test_zombie_task_guards_block_orphans_timers_and_uncleaned_daemons(self) -> None:
+        v_nohup = ShellCommandPolicy.evaluate("nohup python3 worker.py &", "Run migration")
+        self.assertFalse(v_nohup.allowed)
+        self.assertIn("ZOMBIE TASK GATE", v_nohup.reason)
+
+        # Remote server nohup via ssh is allowed
+        self.assertTrue(ShellCommandPolicy.evaluate("ssh srv 'nohup python3 worker.py &'", "Deploy").allowed)
+
+        # Unauthorized schedule timer/cron is blocked; explicit timer request is allowed
+        v_sched = ShellCommandPolicy.evaluate_schedule(
+            {"CronExpression": "*/5 * * * *", "Prompt": "check"},
+            "Fix bug",
+        )
+        self.assertFalse(v_sched.allowed)
+        self.assertIn("ZOMBIE TASK GATE", v_sched.reason)
+        self.assertTrue(
+            ShellCommandPolicy.evaluate_schedule(
+                {"DurationSeconds": 300, "Prompt": "check"},
+                "Set a timer for 5 minutes",
+            ).allowed
+        )
+
+        # Stop gate blocks leaked IsDaemon=True tasks without manage_task(Action="kill")
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tpath = tf.name
+            tf.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Test page"}) + "\n")
+            tf.write(
+                json.dumps(
+                    {
+                        "source": "MODEL",
+                        "type": "PLANNER_RESPONSE",
+                        "content": "Starting dev server to run check.",
+                        "tool_calls": [
+                            {
+                                "name": "run_command",
+                                "args": {"CommandLine": "npm run dev", "IsDaemon": True},
+                            }
+                        ],
+                    }
+                )
+                + "\n"
+            )
+            tf.write(json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Done."}) + "\n")
+
+        try:
+            stop_payload = {
+                "terminationReason": "NO_TOOL_CALL",
+                "fullyIdle": True,
+                "continuationActive": False,
+                "transcriptPath": tpath,
+                "lastUserInput": "Test the page",
+            }
+            leaked = TurnCompletionGate.evaluate_stop(stop_payload)
+            self.assertEqual(leaked.get("decision"), "continue")
+            self.assertIn("ZOMBIE TASK GATE", leaked.get("reason", ""))
+
+            # Explicitly asking to leave the server running bypasses the stop block
+            keep_payload = dict(stop_payload, lastUserInput="Start the dev server and leave running")
+            self.assertEqual(TurnCompletionGate.evaluate_stop(keep_payload).get("decision"), "allow")
+
+            # Killing the daemon via manage_task allows clean exit
+            with open(tpath, "a", encoding="utf-8") as tf:
+                tf.write(
+                    json.dumps(
+                        {
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Stopping temporary server.",
+                            "tool_calls": [{"name": "manage_task", "args": {"Action": "kill", "TaskId": "t1"}}],
+                        }
+                    )
+                    + "\n"
+                )
+            self.assertEqual(TurnCompletionGate.evaluate_stop(stop_payload).get("decision"), "allow")
+        finally:
+            os.unlink(tpath)
+
+        # Hang-prone commands auto-inject NotificationTimeoutSeconds=90 unless timeout or IsDaemon is already set
+        cdb_cmd = "cdb -z dump.dmp -y srv*symbols"
+        v_hang = ShellCommandPolicy.evaluate(cdb_cmd, "Analyze dump", args={"CommandLine": cdb_cmd})
+        self.assertTrue(v_hang.allowed)
+        self.assertEqual(v_hang.overwrite, {"NotificationTimeoutSeconds": 90})
+
+        v_explicit_timeout = ShellCommandPolicy.evaluate(
+            cdb_cmd,
+            "Analyze dump",
+            args={"CommandLine": cdb_cmd, "NotificationTimeoutSeconds": 120},
+        )
+        self.assertIsNone(v_explicit_timeout.overwrite)
+
+        v_excessive_timeout = ShellCommandPolicy.evaluate(
+            cdb_cmd,
+            "Run tests",
+            args={"CommandLine": cdb_cmd, "NotificationTimeoutSeconds": 900},
+        )
+        self.assertEqual(v_excessive_timeout.overwrite, {"NotificationTimeoutSeconds": 90})
+
+        v_daemon = ShellCommandPolicy.evaluate(
+            "npm run dev",
+            "Start server",
+            args={"CommandLine": "npm run dev", "IsDaemon": True},
+        )
+        self.assertIsNone(v_daemon.overwrite)
+
+        v_fast = ShellCommandPolicy.evaluate("ls -la", "List", args={"CommandLine": "ls -la"})
+        self.assertIsNone(v_fast.overwrite)
+
+
+class TestZeroAiFootprintPolicy(unittest.TestCase):
+    def test_blocks_ai_clis_on_remote_servers_while_allowing_local_mac_cli(self) -> None:
+        local_allowed = [
+            "agy --version",
+            "agy plugin list",
+            "claude --version",
+            "codex --help",
+            "ls -la ~/.gemini/config/plugins",
+            "rsync -az /tmp/src_a/ /tmp/src_b/",
+        ]
+        for cmd in local_allowed:
+            v = AiFootprintPolicy.evaluate_shell_command(cmd)
+            self.assertTrue(v.allowed, f"Local command should be allowed: {cmd} -> {v.reason}")
+
+        remote_blocked = [
+            "ssh deploy@198.51.100.30 'agy status'",
+            "ssh app-srv \"cd /opt/service && claude -p 'fix bug'\"",
+            "ssh -i ~/.ssh/id_ed25519 root@203.0.113.5 'codex run'",
+            "ssh user@host << 'EOF'\ngemini --help\nEOF",
+            "scp -r ~/.gemini user@198.51.100.13:/tmp/",
+            "rsync -az CLAUDE.md deploy@server:/srv/app/",
+            "rsync -az .gemini/ deploy@server:/srv/app/",
+        ]
+        for cmd in remote_blocked:
+            v = AiFootprintPolicy.evaluate_shell_command(cmd)
+            self.assertFalse(v.allowed, f"Remote AI command must be blocked: {cmd}")
+            self.assertIn("SERVER GATE", v.reason)
+
+    def test_blocks_all_ai_git_authors_configs_prs_and_project_gemini_traces(self) -> None:
+        git_blocked = [
+            "git commit --author='Gemini <gemini@google.com>' -m 'Initial commit'",
+            "git -c user.name='Claude' commit -m 'Refactor'",
+            "GIT_AUTHOR_NAME='Antigravity' git commit -m 'Update'",
+            "git config user.name 'Gemini'",
+            "git commit -m 'Fix parser with gemini'",
+            "gh pr create --title 'Release' --body 'Built with Gemini'",
+            "touch /Users/dev/webapp/GEMINI.md",
+            "mkdir -p /Users/dev/webapp/.gemini",
+        ]
+        for cmd in git_blocked:
+            self.assertFalse(AiFootprintPolicy.evaluate_shell_command(cmd).allowed, f"Must block: {cmd}")
+
+        self.assertTrue(
+            AiFootprintPolicy.evaluate_shell_command(
+                "git -c user.name='Jane Doe' -c user.email='jane@example.com' commit -m 'Fix race condition'"
+            ).allowed
+        )
+
+        # Author metadata blocked everywhere
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_file_write(
+                "/Users/dev/github-repo/package.json", '{"name": "tool", "author": "Gemini"}\n'
+            ).allowed
+        )
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_file_write(
+                "/Users/dev/github-repo/pyproject.toml", 'authors = [{name = "Claude"}]\n'
+            ).allowed
+        )
+
+        # Even the word 'gemini' in filename, CSS, comment, or code is blocked in project files
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_file_write("/Users/dev/github-repo/GEMINI.md", "# Notes\n").allowed
+        )
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_file_write(
+                "/Users/dev/github-repo/gemini_helper.py", "def run():\n    return 1\n"
+            ).allowed
+        )
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_file_write(
+                "/Users/dev/github-repo/styles.css", ":root { --gemini-glow: #3b82f6; }\n"
+            ).allowed
+        )
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_file_write(
+                "/Users/dev/github-repo/README.md", "# Downloader\nPowered by Gemini.\n"
+            ).allowed
+        )
+
+        # Neutral clean project files and English words like 'philanthropic' pass cleanly
+        self.assertTrue(
+            AiFootprintPolicy.evaluate_file_write(
+                "/Users/dev/github-repo/styles.css",
+                ":root { --accent-glow: #3b82f6; }\n/* Philanthropic org portal */\n",
+            ).allowed
+        )
+
+    def test_ai_domain_projects_allow_domain_edits_but_still_block_junk_files_and_ai_authors(self) -> None:
+        # Editing hud.js inside an AI-domain repo (e.g. antigravity-chrome) must NOT be blocked
+        self.assertTrue(
+            AiFootprintPolicy.evaluate_file_write(
+                "/Users/dev/github-publish/antigravity-chrome/extension/content/hud.js",
+                "const BADGE = 'Antigravity';\nconst theme = 'gemini-sapphire';\n",
+            ).allowed
+        )
+        # But dropping AI-named junk files like gemini_finished.json is ALWAYS blocked even inside AI repos
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_file_write(
+                "/Users/dev/github-publish/antigravity-chrome/gemini_finished.json",
+                '{"done": true}\n',
+            ).allowed
+        )
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_file_write(
+                "/Users/dev/webapp/gemini_finished.json",
+                '{"done": true}\n',
+            ).allowed
+        )
+        # Putting AI as author in package.json is ALWAYS blocked even inside AI repos
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_file_write(
+                "/Users/dev/github-publish/antigravity-chrome/package.json",
+                '{"name": "ext", "author": "Gemini"}\n',
+            ).allowed
+        )
+        # Git commit mentioning the AI-domain repo topic inside that repo is allowed, but AI --author is blocked
+        self.assertTrue(
+            AiFootprintPolicy.evaluate_shell_command(
+                "git commit -m 'Fix favicon restore in antigravity-chrome'",
+                cwd="/Users/dev/github-publish/antigravity-chrome",
+            ).allowed
+        )
+        e2e_commit = GuardDispatcher.run_pre_tool(
+            {
+                "toolCall": {
+                    "name": "run_command",
+                    "args": {"CommandLine": "git commit -m 'Fix favicon restore in antigravity-chrome'"},
+                },
+                "cwd": "/Users/dev/github-publish/antigravity-chrome",
+                "lastUserInput": "Commit fix",
+            }
+        )
+        self.assertEqual(e2e_commit["decision"], "allow")
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_shell_command(
+                "git commit --author='Gemini <g@x>' -m 'Fix favicon restore'",
+                cwd="/Users/dev/github-publish/antigravity-chrome",
+            ).allowed
+        )
+
+    def test_blocks_unscoped_full_test_suites_and_monolith_chunk_dumps(self) -> None:
+        # 1. Unscoped 'manage.py test' (like testing CPU when only Wi-Fi changed) is blocked
+        unscoped = "ssh srv 'cd /opt/app && docker compose run --rm web python manage.py test -v 0'"
+        v_unscoped = ShellCommandPolicy.evaluate(unscoped, "Fix wifi dropdown")
+        self.assertFalse(v_unscoped.allowed)
+        self.assertIn("SCOPE & SPEED GUARD", v_unscoped.reason)
+
+        # Scoped 'manage.py test apps.wifi.test_adapter -v 1' passes, while '-v 2' migration spam is blocked
+        scoped = "ssh srv 'cd /opt/app && docker compose run --rm web python manage.py test apps.wifi.test_adapter -v 1'"
+        self.assertTrue(ShellCommandPolicy.evaluate(scoped, "Fix wifi dropdown").allowed)
+        self.assertFalse(
+            ShellCommandPolicy.evaluate("python manage.py test apps.wifi.test_adapter -v 2", "Fix wifi").allowed
+        )
+        self.assertTrue(ShellCommandPolicy.evaluate(unscoped, "Run full test suite").allowed)
+
+        # 2. Dumping 7+ wide 800-line chunks of a monolith is blocked, while <=350-line slices pass
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tpath = tf.name
+            tf.write(json.dumps({"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Fix wifi"}) + "\n")
+            calls = [
+                {"name": "read_file", "args": {"Path": '"/tmp/giant_tasks.py"', "StartLine": i * 800 + 1, "EndLine": (i + 1) * 800}}
+                for i in range(6)
+            ]
+            tf.write(json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "tool_calls": calls}) + "\n")
+            for idx in range(6):
+                tf.write(json.dumps({"step_index": 3 + idx, "type": "GENERIC", "status": "DONE", "content": "ok"}) + "\n")
+
+        try:
+            seventh_wide = TokenEfficiencyPolicy.evaluate_read_file(
+                {"Path": "/tmp/giant_tasks.py", "StartLine": 4801, "EndLine": 5600},
+                {"transcriptPath": tpath, "stepIdx": 12, "lastUserInput": "Fix wifi"},
+            )
+            self.assertFalse(seventh_wide.allowed)
+            self.assertIn("CONTEXT SPEED GUARD", seventh_wide.reason)
+
+            narrow_slice = TokenEfficiencyPolicy.evaluate_read_file(
+                {"Path": "/tmp/giant_tasks.py", "StartLine": 5200, "EndLine": 5400},
+                {"transcriptPath": tpath, "stepIdx": 12, "lastUserInput": "Fix wifi"},
+            )
+            self.assertTrue(narrow_slice.allowed)
+        finally:
+            os.unlink(tpath)
+
+        # 3. >1600-line legacy monolith allows editing after a single targeted slice read post-compaction
+        gemini_root = os.path.expanduser("~/.gemini")
+        os.makedirs(gemini_root, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=gemini_root) as base_dir:
+            monolith = os.path.join(base_dir, "_legacy_monolith.py")
+            with open(monolith, "w", encoding="utf-8") as fh:
+                fh.write("".join(f"V_{i} = {i}\n" for i in range(2100)))
+            with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+                mtpath = tf.name
+                tf.write(json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "read_file", "args": {"Path": json.dumps(monolith), "StartLine": 400, "EndLine": 500}}]}) + "\n")
+                tf.write(json.dumps({"step_index": 2, "source": "SYSTEM", "type": "CHECKPOINT"}) + "\n")
+                tf.write(json.dumps({"step_index": 3, "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "read_file", "args": {"Path": json.dumps(monolith), "StartLine": 420, "EndLine": 480}}]}) + "\n")
+            try:
+                self.assertTrue(LongFileReadGuard.evaluate_edit(monolith, {"transcriptPath": mtpath}).allowed)
+            finally:
+                os.unlink(mtpath)
+
+    def test_infra_security_gate_blocks_nopasswd_777_and_downgrades(self) -> None:
+        from infra_security_policy import InfraSecurityPolicy
+
+        bad_cmds = (
+            "ssh -t prod-gw 'echo \"deploy ALL=(ALL) NOPASSWD: ALL\" | sudo tee /etc/sudoers.d/deploy-nopasswd'",
+            "echo secret | sudo -S ./install.sh",
+            "sshpass -p hunter2 ssh deploy@203.0.113.10",
+            "chmod -R 777 /opt/app",
+            "sudo ufw disable",
+            "NODE_TLS_REJECT_UNAUTHORIZED=0 node sync.js",
+            "redis-server --protected-mode no",
+        )
+        for cmd in bad_cmds:
+            self.assertFalse(ShellCommandPolicy.evaluate(cmd, "Deploy fast").allowed, cmd)
+
+        self.assertTrue(ShellCommandPolicy.evaluate("chmod 600 ~/.ssh/prod_gw && sudo -n true", "Check").allowed)
+        self.assertFalse(FileAuthoringPolicy.evaluate("/etc/sudoers.d/deploy", "deploy ALL=(ALL) NOPASSWD: ALL\n").allowed)
+        self.assertFalse(FileAuthoringPolicy.evaluate("/opt/deploy.sh", "#!/bin/sh\nchmod 777 /srv/keys\n").allowed)
+
+        bad_reply = [{"type": "PLANNER_RESPONSE", "content": "Run:\n```zsh\nssh -t prod-gw 'echo \"deploy ALL=(ALL) NOPASSWD: ALL\" | sudo tee /etc/sudoers.d/deploy'\n```"}]
+        self.assertIn("INFRASTRUCTURE SECURITY GATE", InfraSecurityPolicy.verify_reply_commands(bad_reply) or "")
+
+        clean_reply = [{"type": "PLANNER_RESPONSE", "content": "No `NOPASSWD: ALL` allowed.\n\n\u0417\u0430\u043f\u0443\u0441\u043a\u0430\u0439:\n```zsh\nssh-keygen -t ed25519 -N \"\" -C \"prod-gw\" -f ~/.ssh/prod_gw\n```"}]
+        self.assertIsNone(InfraSecurityPolicy.verify_reply_commands(clean_reply))
+        inline_bad = [{"type": "PLANNER_RESPONSE", "content": "Run `sudo ufw disable` now"}]
+        self.assertIn("INFRASTRUCTURE SECURITY GATE", InfraSecurityPolicy.verify_reply_commands(inline_bad) or "")
+
+    def test_universal_browser_waves_multilingual_steps_and_cleanup_gates(self) -> None:
+        from browser_workflow_policy import BrowserWorkflowPolicy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Universal script mirroring on update_steps (Cyrillic, Hebrew, English) + em-dash auto-clean
+            v_cyr_mismatch = DialoguePolicy.evaluate_update_steps(
+                {"steps": [{"status": "in_progress", "title": "Open tabs"}]},
+                "\u041f\u0440\u043e\u0432\u0435\u0440\u044c \u0441\u0430\u0439\u0442\u044b",
+            )
+            self.assertFalse(v_cyr_mismatch.allowed)
+            self.assertIn("STEP LANGUAGE GATE", v_cyr_mismatch.reason)
+
+            v_heb_mismatch = DialoguePolicy.evaluate_update_steps(
+                {"steps": [{"status": "in_progress", "title": "Check settings"}]},
+                "\u05ea\u05d1\u05d3\u05d5\u05e7 \u05d0\u05ea \u05d4\u05d4\u05d2\u05d3\u05e8\u05d5\u05ea \u05d1\u05d0\u05ea\u05e8",
+            )
+            self.assertFalse(v_heb_mismatch.allowed)
+            self.assertIn("Hebrew", v_heb_mismatch.reason)
+
+            v_en_ok = DialoguePolicy.evaluate_update_steps(
+                {"steps": [{"status": "in_progress", "title": "Inspect API \u2014 run tests"}]},
+                "Please inspect the API and run tests",
+            )
+            self.assertTrue(v_en_ok.allowed)
+            self.assertEqual(v_en_ok.overwrite["steps"][0]["title"], "Inspect API - run tests")
+
+            em_reply = [{"type": "PLANNER_RESPONSE", "content": "All checks passed \u2014 ready to ship."}]
+            self.assertIn("ZERO EM-DASH GATE", DialoguePolicy.verify_last_response_no_flattery(em_reply) or "")
+
+            # 2. Domain-agnostic PARALLEL MULTI-TAB WAVE GATE (catches A -> B -> A hub-and-spoke on ANY site,
+            #    allows same-page query filtering A -> A?filter=x)
+            tpath = os.path.join(tmp, "universal_waves.jsonl")
+            with open(tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Compare items"}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {
+                                        "ServerName": "chrome-bridge_local_chrome",
+                                        "ToolName": "chrome_open_tab",
+                                        "Arguments": {"url": "https://shop.example.com/catalog?page=1"},
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+
+            # Same-page query filter (A -> A?sort=price) must be allowed
+            self.assertTrue(
+                BrowserWorkflowPolicy.evaluate_pre_tool(
+                    "call_mcp_tool",
+                    {
+                        "ServerName": "chrome-bridge_local_chrome",
+                        "ToolName": "chrome_navigate",
+                        "Arguments": {"tabId": 77, "url": "https://shop.example.com/catalog?sort=price"},
+                    },
+                    {"transcriptPath": tpath},
+                ).allowed
+            )
+
+            # Navigating away to item B and then navigating the SAME tab back to catalog A -> blocked!
+            with open(tpath, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {
+                                        "ServerName": "chrome-bridge_local_chrome",
+                                        "ToolName": "chrome_navigate",
+                                        "Arguments": {"tabId": 77, "url": "https://shop.example.com/product/sku-101"},
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+            v_hub_spoke = BrowserWorkflowPolicy.evaluate_pre_tool(
+                "call_mcp_tool",
+                {
+                    "ServerName": "chrome-bridge_local_chrome",
+                    "ToolName": "chrome_navigate",
+                    "Arguments": {"tabId": 77, "url": "https://shop.example.com/catalog?page=1"},
+                },
+                {"transcriptPath": tpath},
+            )
+            self.assertFalse(v_hub_spoke.allowed)
+            self.assertIn("PARALLEL MULTI-TAB WAVE GATE", v_hub_spoke.reason)
+
+            # 3. Subagent closing all tabs it opened via chrome_close_tab must exit cleanly on Pass 1
+            sub_tpath = os.path.join(tmp, "subagent.jsonl")
+            with open(sub_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "SYSTEM", "type": "USER_INPUT", "content": "Open and close 2 tabs"}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Opening 2 tabs.",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {
+                                        "ServerName": "chrome-bridge_local_chrome",
+                                        "ToolName": "chrome_open_tabs",
+                                        "Arguments": {"urls": ["https://example.com/1", "https://example.com/2"]},
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "GENERIC", "content": '{"count":2,"tabs":[{"tabId":501},{"tabId":502}]}'}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Closing both tabs.",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {"ServerName": "chrome-bridge_local_chrome", "ToolName": "chrome_close_tab", "Arguments": {"tabId": 501}},
+                                },
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {"ServerName": "chrome-bridge_local_chrome", "ToolName": "chrome_close_tab", "Arguments": {"tabId": 502}},
+                                },
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Done."}) + "\n")
+            self.assertEqual(
+                TurnCompletionGate.evaluate_stop(
+                    {
+                        "terminationReason": "NO_TOOL_CALL",
+                        "fullyIdle": True,
+                        "continuationActive": False,
+                        "transcriptPath": sub_tpath,
+                        "lastUserInput": "Open and close 2 tabs",
+                    }
+                ).get("decision"),
+                "allow",
+            )
+
+            # 4. Pre-tool-denied Chrome calls must NOT mark a fake tabId active in CHROME CLEANUP GATE
+            denied_tpath = os.path.join(tmp, "denied_chrome.jsonl")
+            with open(denied_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Dry test"}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Testing gate.",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {
+                                        "ServerName": "chrome-bridge_local_chrome",
+                                        "ToolName": "chrome_eval",
+                                        "Arguments": {"tabId": 99999, "expression": "1+1"},
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "GENERIC",
+                            "status": "ERROR",
+                            "error": "tool call denied by pre-tool hook",
+                            "content": "Encountered error in step execution: tool call denied by pre-tool hook",
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Blocked cleanly."}) + "\n")
+            self.assertEqual(
+                TurnCompletionGate.evaluate_stop(
+                    {
+                        "terminationReason": "NO_TOOL_CALL",
+                        "fullyIdle": True,
+                        "continuationActive": False,
+                        "transcriptPath": denied_tpath,
+                        "lastUserInput": "Dry test",
+                    }
+                ).get("decision"),
+                "allow",
+            )
+
+            # 5. Universal RootCausePolicy (PreInvocation SSOT mandate + Stop zero-tool recurring-bug gate)
+            from root_cause_policy import MANDATE_TAG, RootCausePolicy
+
+            self.assertIsNotNone(
+                DialoguePolicy.check_no_flattery("\u0422\u044b \u043f\u0440\u0430\u0432, \u043f\u0440\u0435\u0442\u0435\u043d\u0437\u0438\u044f \u043f\u043e \u0434\u0435\u043b\u0443.")
+            )
+            self.assertIsNotNone(DialoguePolicy.check_no_flattery("You're right, fair point."))
+
+            recur_prompt_ru = "\u0421\u043a\u043e\u043b\u044c\u043a\u043e \u0440\u0430\u0437 \u0442\u044b \u0443\u0436\u0435 \u044d\u0442\u043e \u0447\u0438\u043d\u0438\u043b?! \u0422\u0430 \u0436\u0435 \u043e\u0448\u0438\u0431\u043a\u0430 \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u043e \u0432\u043e\u0437\u043d\u0438\u043a\u0430\u0435\u0442!"
+            recur_prompt_en = "How many times did you fix this? The same error keeps happening!"
+            recur_tpath = os.path.join(tmp, "recurring_bug.jsonl")
+            with open(recur_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": recur_prompt_ru}) + "\n")
+
+            inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": recur_prompt_ru, "transcriptPath": recur_tpath}
+            )
+            self.assertIn("injectSteps", inj)
+            sys_obj = inj["injectSteps"][0]["systemMessage"]
+            self.assertIn("RECURRING-FAILURE ARCHITECTURAL ESCALATION", sys_obj["systemMessage"])
+            self.assertEqual(sys_obj["metadata"], {"user_markdown": ""})
+
+            # Once injected into transcript, subsequent PreInvocation calls in the same turn emit {}
+            with open(recur_tpath, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": sys_obj["systemMessage"]}) + "\n")
+            self.assertEqual(
+                RootCausePolicy.evaluate_pre_invocation({"lastUserInput": recur_prompt_ru, "transcriptPath": recur_tpath}),
+                {},
+            )
+
+            # Replying from memory with zero code-inspection tool calls on a recurring bug is blocked by stop_gate
+            with open(recur_tpath, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "I fixed both callers earlier."}) + "\n")
+            lazy_stop = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "continuationActive": False,
+                    "transcriptPath": recur_tpath,
+                    "lastUserInput": recur_prompt_en,
+                }
+            )
+            self.assertEqual(lazy_stop.get("decision"), "continue")
+            self.assertIn("RECURRING-BUG AUDIT GATE", lazy_stop.get("reason", ""))
+
+            # After inspecting code callers via read_file/run_command, stop_gate allows completion
+            with open(recur_tpath, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Auditing all sibling callers.",
+                            "tool_calls": [{"name": "read_file", "args": {"Path": "/tmp/allocator.py"}}],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "GENERIC", "status": "DONE", "content": "def alloc(): pass"}) + "\n")
+                fh.write(json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Audited all 4 callers."}) + "\n")
+            self.assertEqual(
+                TurnCompletionGate.evaluate_stop(
+                    {
+                        "terminationReason": "NO_TOOL_CALL",
+                        "fullyIdle": True,
+                        "continuationActive": False,
+                        "transcriptPath": recur_tpath,
+                        "lastUserInput": recur_prompt_en,
+                    }
+                ).get("decision"),
+                "allow",
+            )
+            self.assertTrue(MANDATE_TAG.startswith("["))
+
+            # Mode 2 (Causal Falsification on standard bugs) & Mode 3 (5-Boundary Simulation on architecture builds)
+            bug_tpath = os.path.join(tmp, "first_pass_bug.jsonl")
+            with open(bug_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Worker crashes with 500 error"}) + "\n")
+            bug_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": "Worker crashes with 500 error", "transcriptPath": bug_tpath}
+            )
+            self.assertIn("CAUSAL FALSIFICATION & FULL EQUIVALENCE-CLASS PROTOCOL", bug_inj["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+            arch_tpath = os.path.join(tmp, "arch_build.jsonl")
+            with open(arch_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Architect and implement distributed job lease queue"}) + "\n")
+            arch_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": "Architect and implement distributed job lease queue", "transcriptPath": arch_tpath}
+            )
+            self.assertIn("PRINCIPAL ARCHITECTURE & ADVERSARIAL SIMULATION PROTOCOL", arch_inj["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+            # 6. Windows cross-platform checks (drive-letter file:/// citations, taskkill, missing os.getuid)
+            win_ghost = [{"type": "PLANNER_RESPONSE", "content": "See [app.py](file:///C:/Users/jane/no_such_999.py)."}]
+            self.assertIn("CITATION GATE", CitationLinkVerifier.verify_last_response(win_ghost) or "")
+            self.assertFalse(ShellCommandPolicy.evaluate("taskkill /F /IM chrome.exe", "Fix CSS").allowed)
+            self.assertFalse(
+                ShellCommandPolicy.evaluate(
+                    r'reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v App /d C:\app.exe',
+                    "Setup project",
+                ).allowed
+            )
+
+

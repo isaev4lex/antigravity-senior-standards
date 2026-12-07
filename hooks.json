@@ -1,0 +1,34 @@
+{
+  "senior-standards-pre-invocation": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/guard.py pre-invocation || py -3 ./scripts/guard.py pre-invocation || python ./scripts/guard.py pre-invocation",
+        "timeout": 5
+      }
+    ]
+  },
+  "senior-standards-pre-tool": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|run_command|write_file|edit_file|invoke_subagent|call_mcp_tool|schedule|update_steps",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/guard.py pre-tool || py -3 ./scripts/guard.py pre-tool || python ./scripts/guard.py pre-tool",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "senior-standards-stop-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/guard.py stop || py -3 ./scripts/guard.py stop || python ./scripts/guard.py stop",
+        "timeout": 5
+      }
+    ]
+  }
+}

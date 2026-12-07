@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.label }} Cognitive & Security Suite
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            label: macOS
+          - os: ubuntu-latest
+            label: Linux
+          - os: windows-latest
+            label: Windows
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run cross-platform policy, AST, OWASP, and hygiene test suite
+        run: python scripts/test.py
+
+      - name: Verify POSIX installer & uninstaller (macOS & Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          FAKE_HOME="$(mktemp -d)"
+          trap 'rm -rf "${FAKE_HOME}"' EXIT
+          chmod +x install.sh uninstall.sh scripts/guard.py scripts/test.py
+          HOME="${FAKE_HOME}" ./install.sh
+          test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/plugin.json"
+          test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/hooks.json"
+          test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/rules/AGENTS.md"
+          test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/scripts/guard.py"
+          HOME="${FAKE_HOME}" ./uninstall.sh
+          test ! -d "${FAKE_HOME}/.gemini/config/plugins/senior-standards"
+
+      - name: Verify PowerShell installer & uninstaller (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $FakeHome = Join-Path $env:RUNNER_TEMP "ag_senior_standards_test"
+          New-Item -ItemType Directory -Force -Path $FakeHome | Out-Null
+          $OrigProfile = $env:USERPROFILE
+          try {
+            $env:USERPROFILE = $FakeHome
+            & ./install.ps1
+            $PluginDir = Join-Path $FakeHome ".gemini\config\plugins\senior-standards"
+            foreach ($f in @(
+              (Join-Path $PluginDir "plugin.json"),
+              (Join-Path $PluginDir "hooks.json"),
+              (Join-Path $PluginDir "rules\AGENTS.md"),
+              (Join-Path $PluginDir "scripts\guard.py")
+            )) {
+              if (-not (Test-Path $f)) { throw "Missing installed file: $f" }
+            }
+            & ./uninstall.ps1
+            if (Test-Path $PluginDir) { throw "PluginDir was not removed by uninstall.ps1" }
+          } finally {
+            $env:USERPROFILE = $OrigProfile
+            Remove-Item -Recurse -Force $FakeHome -ErrorAction SilentlyContinue
+          }

@@ -1,0 +1,667 @@
+#!/usr/bin/env python3
+"""Comprehensive automated test suite for Universal Senior Engineering, Security & Apple UX Guard (v4.0)."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+
+from ast_security_scanner import AstAndVulnerabilityScanner
+from dialogue_policy import DialoguePolicy
+from file_policy import CYRILLIC_RE, FileAuthoringPolicy
+from guard import GuardDispatcher
+from models import EM_DASH_CHAR
+from shell_policy import ShellCommandPolicy, SubagentRoutingPolicy
+from stop_gate import TurnCompletionGate
+from test_runtime_policies import (
+    TestAntiHallucinationShield,
+    TestDialogueAndLiveSteerPolicies,
+    TestZeroAiFootprintPolicy,
+)
+from token_policy import TokenEfficiencyPolicy
+
+PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXPORTED_SUITES = (
+    TestAntiHallucinationShield,
+    TestDialogueAndLiveSteerPolicies,
+    TestZeroAiFootprintPolicy,
+)
+
+
+class TestUniversalPluginHygiene(unittest.TestCase):
+    def test_zero_em_dashes_anywhere_in_plugin(self) -> None:
+        for root, dirs, files in os.walk(PLUGIN_DIR):
+            dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git", "dist")]
+            for name in files:
+                if name in (".DS_Store", "Thumbs.db") or name.endswith((".pyc", ".pyo", ".png", ".ico", ".zip", ".gz")):
+                    continue
+                full = os.path.join(root, name)
+                with open(full, "r", encoding="utf-8") as fh:
+                    text = fh.read()
+                self.assertNotIn(EM_DASH_CHAR, text, f"Found banned U+2014 in {full}")
+
+    def test_zero_cyrillic_and_clean_ast_on_all_plugin_code(self) -> None:
+        code_files = [
+            os.path.join(PLUGIN_DIR, "plugin.json"),
+            os.path.join(PLUGIN_DIR, "hooks.json"),
+            os.path.join(PLUGIN_DIR, "hooks", "models.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "ai_footprint_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "dialogue_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "signature_verifier.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "hallucination_guard.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "shell_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "file_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "token_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "ast_security_scanner.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "browser_workflow_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "infra_security_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "root_cause_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "stop_gate.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "guard.py"),
+            os.path.join(PLUGIN_DIR, "scripts", "guard.py"),
+            os.path.join(PLUGIN_DIR, "scripts", "test.py"),
+            os.path.join(PLUGIN_DIR, "scripts", "package_release.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "test_runtime_policies.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "test_guard.py"),
+            os.path.join(
+                PLUGIN_DIR, "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js"
+            ),
+        ]
+        for path in code_files:
+            with open(path, "r", encoding="utf-8") as fh:
+                content = fh.read()
+            self.assertIsNone(CYRILLIC_RE.search(content), f"Found Cyrillic in {path}")
+            verdict = FileAuthoringPolicy.evaluate(path, content, is_new_full_write=True)
+            self.assertTrue(verdict.allowed, f"Self-policy failed on {path}: {verdict.reason}")
+
+        scanner_issue = AstAndVulnerabilityScanner.audit_files(code_files)
+        self.assertIsNone(scanner_issue, f"Plugin code failed its own AST/security audit: {scanner_issue}")
+
+    def test_zero_personal_paths_ips_or_project_coupling_anywhere(self) -> None:
+        import re
+
+        leak_patterns = (
+            re.compile(r"(?:/Users/|/home/|C:\\Users\\)(?!dev\b|user\b|jane\b|runner\b)[A-Za-z0-9._-]+", re.IGNORECASE),
+            re.compile(r"\b10\.10\.\d{1,3}\.\d{1,3}\b"),
+            re.compile(r"\b84\.110\.\d{1,3}\.\d{1,3}\b"),
+            re.compile(r"[A-Za-z0-9._%+-]+@(?:proton\.me|gmail\.com|yahoo\.com|icloud\.com)\b", re.IGNORECASE),
+        )
+        for root, dirs, files in os.walk(PLUGIN_DIR):
+            dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git", "dist")]
+            for name in files:
+                if name.endswith((".pyc", ".pyo", ".png", ".ico")):
+                    continue
+                path = os.path.join(root, name)
+                with open(path, "r", encoding="utf-8") as fh:
+                    text = fh.read()
+                for pat in leak_patterns:
+                    m = pat.search(text)
+                    self.assertIsNone(m, f"Found non-portable/personal literal '{m.group(0) if m else ''}' in {path}")
+
+
+class TestShellCommandPolicy(unittest.TestCase):
+    def test_blocks_all_grep_and_python_fake_grep_variants(self) -> None:
+        blocked = [
+            "grep -rn foo src/",
+            "ls -la | grep sidepanel",
+            "cat app.py | egrep 'def '",
+            "rg --files-with-matches model",
+            "find . -name '*.js' -exec fgrep select {} +",
+            "xargs ugrep pattern",
+            "ssh user@10.0.0.1 'docker ps | grep api'",
+            "bash -c \"cat file.txt | grep key\"",
+            "python3 -c \"import os\nfor r, _, fs in os.walk('src'):\n  for f in fs: open(f).read()\"",
+            "python3 -c 'import glob; [open(p).read() for p in glob.glob(\"**/*.py\")]'",
+        ]
+        for cmd in blocked:
+            v = ShellCommandPolicy.evaluate(cmd)
+            self.assertFalse(v.allowed, f"Expected block for: {cmd}")
+
+    def test_allows_clean_commands_and_heredocs(self) -> None:
+        allowed = [
+            "ls -la /tmp",
+            "python3 -c 'import json; print(json.dumps({\"ok\": True}))'",
+            "git commit -m 'Extract shared validation module'",
+            "cat <<'EOF' > /tmp/note.txt\ngrep inside heredoc body\nEOF",
+            "for i in $(seq 1 10); do sleep 1; done",
+            "rsync -az --relative app/ deploy@host:/srv/app/",
+        ]
+        for cmd in allowed:
+            v = ShellCommandPolicy.evaluate(cmd)
+            self.assertTrue(v.allowed, f"Unexpected block on '{cmd}': {v.reason}")
+
+    def test_blocks_rsync_delete_unbounded_loops_remote_debug_and_ai_commits(self) -> None:
+        self.assertFalse(
+            ShellCommandPolicy.evaluate("rsync -az --relative --delete-after app/ host:/app/").allowed
+        )
+        self.assertFalse(
+            ShellCommandPolicy.evaluate("until [ -f /tmp/ready ]; do sleep 5; done").allowed
+        )
+        self.assertFalse(
+            ShellCommandPolicy.evaluate("while true; do sleep 2; done").allowed
+        )
+        self.assertFalse(
+            ShellCommandPolicy.evaluate("open -a 'Google Chrome' --args --remote-debugging-port=9222").allowed
+        )
+        self.assertFalse(
+            ShellCommandPolicy.evaluate(
+                "git commit -m 'Fix auth\n\nCo-Authored-By: Claude <noreply@anthropic.com>'"
+            ).allowed
+        )
+        self.assertFalse(
+            ShellCommandPolicy.evaluate("git commit -m 'Generated with Gemini'").allowed
+        )
+
+
+class TestFileAuthoringAndSubagentPolicies(unittest.TestCase):
+    def test_blocks_em_dash_native_select_multiline_comments_secrets_and_god_files(self) -> None:
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate("/any/project/doc.md", f"A {EM_DASH_CHAR} B").allowed
+        )
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate(
+                "/any/project/modal.html",
+                "<div><select name='tier'><option>Pro</option></select></div>",
+            ).allowed
+        )
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate(
+                "/any/project/page.html",
+                "{# First line\n   Second line #}\n<div>Clean</div>",
+            ).allowed
+        )
+        fake_key = "sk-proj-" + ("A1b2C3d4" * 4)
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate(
+                "/any/project/frontend/api.ts",
+                f"export const KEY = '{fake_key}';\n",
+            ).allowed
+        )
+        huge_source = "\n".join(f"const x{i} = {i};" for i in range(660))
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate(
+                "/any/project/src/monolith.ts", huge_source, is_new_full_write=True
+            ).allowed
+        )
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate("/any/ui/form.html", '<textarea name="allowed_targets"></textarea>').allowed
+        )
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate("/any/ui/row.html", '<span class="badge">a - List (2)</span>').allowed
+        )
+        self.assertFalse(FileAuthoringPolicy.evaluate("/any/ui/c.css", ".seg { display: flex; flex-wrap: wrap; }").allowed)
+        self.assertFalse(FileAuthoringPolicy.evaluate("/any/ui/d.css", ".host-rm { width: 26px; height: 26px; }").allowed)
+
+    def test_universal_cyrillic_comment_and_identifier_guard(self) -> None:
+        cyr = "\u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430"
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate("/any/app/service.py", f"# {cyr}\nx = 1\n").allowed
+        )
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate("/any/app/ui.tsx", f"// {cyr}\nexport const a = 1;\n").allowed
+        )
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate("/any/app/view.html", f"<!-- {cyr} --><div>Hi</div>").allowed
+        )
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate("/any/app/model.py", f"def test_{cyr}():\n    pass\n").allowed
+        )
+        self.assertTrue(
+            FileAuthoringPolicy.evaluate(
+                "/any/localized_app/messages.py",
+                f"# Greeting label\nGREETING = '{cyr}'\n",
+            ).allowed
+        )
+        # Cyrillic in Python module/function docstrings is blocked while Russian UI string literals stay allowed
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate(
+                "/any/app/services.py",
+                f'def check():\n    """{cyr}"""\n    return 1\n',
+            ).allowed
+        )
+        # Excessive narrating inline comment spam (>22% of non-empty lines) is blocked
+        bloated_comments = "".join(f"# Step {i}\nx_{i} = {i}\n" for i in range(15))
+        v_bloat = FileAuthoringPolicy.evaluate("/any/app/bloated.py", bloated_comments)
+        self.assertFalse(v_bloat.allowed)
+        self.assertIn("COMMENT HYGIENE GATE", v_bloat.reason)
+
+    def test_blocks_isolated_browser_subagent_for_signed_in_sessions(self) -> None:
+        self.assertFalse(
+            SubagentRoutingPolicy.evaluate(
+                {"TypeName": "browser", "Prompt": "Open https://mail.proton.me/u/3/inbox"},
+                chrome_bridge_installed=True,
+            ).allowed
+        )
+        self.assertTrue(
+            SubagentRoutingPolicy.evaluate(
+                {"TypeName": "browser", "Prompt": "Open https://mail.proton.me/u/3/inbox"},
+                chrome_bridge_installed=False,
+            ).allowed
+        )
+        self.assertTrue(
+            SubagentRoutingPolicy.evaluate(
+                {"TypeName": "browser", "Prompt": "Open http://localhost:3000 and verify login flow"},
+                chrome_bridge_installed=True,
+            ).allowed
+        )
+
+
+class TestAstAndVulnerabilityScanner(unittest.TestCase):
+    def _scan_temp(self, filename: str, content: str) -> str | None:
+        gemini_root = os.path.expanduser("~/.gemini")
+        os.makedirs(gemini_root, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=gemini_root) as base_dir:
+            target = os.path.join(base_dir, filename)
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            return AstAndVulnerabilityScanner.audit_files([target])
+
+    def test_catches_syntax_spaghetti_bare_except_and_vulnerabilities(self) -> None:
+        self.assertIn("SYNTAX GATE", self._scan_temp("_audit_bad.json", "{bad json") or "")
+        self.assertIn("SYNTAX GATE", self._scan_temp("_audit_bad.py", "def f(\n") or "")
+
+        deep = "def f(x):\n" + "".join("  " * (i + 1) + "if x:\n" for i in range(7)) + "  " * 8 + "return 1\n"
+        self.assertIn("SPAGHETTI GATE", self._scan_temp("_audit_deep.py", deep) or "")
+
+        bare = "def f():\n  try:\n    pass\n  except:\n    pass\n"
+        self.assertIn("RELIABILITY GATE", self._scan_temp("_audit_bare.py", bare) or "")
+
+        sqli = "def q(cur, uid):\n  cur.execute(f'SELECT * FROM users WHERE id = {uid}')\n"
+        self.assertIn("SQL injection", self._scan_temp("_audit_sqli.py", sqli) or "")
+
+        cmdi = "import subprocess\ndef r(host):\n  subprocess.run(f'ping {host}', shell=True)\n"
+        self.assertIn("Command injection", self._scan_temp("_audit_cmdi.py", cmdi) or "")
+
+        self.assertIn("yaml.load", self._scan_temp("_audit_yaml.py", "import yaml\nyaml.load(raw)\n") or "")
+        self.assertIn("eval()", self._scan_temp("_audit_eval.py", "x = eval(user_input)\n") or "")
+        self.assertIn(
+            "verify=False",
+            self._scan_temp("_audit_tls.py", "import requests\nrequests.get('https://x', verify=False)\n") or "",
+        )
+        non_tls_verify = "def direct_media_url(key: str, verify: bool = True) -> str:\n    return key\nx = direct_media_url('a', verify=False)\n"
+        self.assertIsNone(self._scan_temp("_audit_r2_helper.py", non_tls_verify))
+
+        xss = "function render(el, name) { el.innerHTML = `<div>${name}</div>`; }\n"
+        self.assertIn("DOM XSS", self._scan_temp("_audit_xss.js", xss) or "")
+        self.assertIn(
+            "eval()",
+            self._scan_temp("_audit_js_eval.js", "function runDyn(code) { return eval(code); }\n") or "",
+        )
+        self.assertIn(
+            "MUTABLE DEFAULT GATE",
+            self._scan_temp("_audit_mut.py", "def add_item(x, bucket=[]):\n    bucket.append(x)\n    return bucket\n")
+            or "",
+        )
+        self.assertIn(
+            "except Exception: pass",
+            self._scan_temp("_audit_swallow.py", "def load():\n    try:\n        return 1\n    except Exception:\n        pass\n")
+            or "",
+        )
+        self.assertIn(
+            "no 'timeout=' argument",
+            self._scan_temp("_audit_http.py", "import requests\nrequests.get('https://example.com/health')\n") or "",
+        )
+        self.assertIsNone(
+            self._scan_temp(
+                "_audit_http_ok.py",
+                "import requests\nrequests.get('https://example.com/health', timeout=5.0)\n",
+            )
+        )
+
+        clean_py = (
+            "def get_user(cur, uid: int):\n"
+            "    cur.execute('SELECT id, email FROM users WHERE id = %s', (uid,))\n"
+            "    return cur.fetchone()\n"
+        )
+        self.assertIsNone(self._scan_temp("_audit_clean.py", clean_py))
+
+
+class TestTurnCompletionGate(unittest.TestCase):
+    def test_code_and_visual_qa_gates(self) -> None:
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tpath = tf.name
+            steps = [
+                {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Redesign modal"},
+                {
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {
+                            "name": "write_file",
+                            "args": {"Path": '"/Users/dev/project/components/Modal.tsx"'},
+                        }
+                    ],
+                },
+            ]
+            for s in steps:
+                tf.write(json.dumps(s) + "\n")
+
+        try:
+            res_code = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "continuationActive": False,
+                    "transcriptPath": tpath,
+                    "lastUserInput": "Redesign modal",
+                }
+            )
+            self.assertEqual(res_code["decision"], "continue")
+            self.assertIn("CODE VERIFICATION GATE", res_code["reason"])
+
+            with open(tpath, "a", encoding="utf-8") as tf:
+                tf.write(
+                    json.dumps(
+                        {
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "tool_calls": [
+                                {"name": "run_command", "args": {"CommandLine": '"npm test"'}}
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+
+            # Any UI file edit enforces screenshot inspection by default unless user explicitly opts out
+            res_ui_gate = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "continuationActive": False,
+                    "transcriptPath": tpath,
+                    "lastUserInput": "Redesign modal",
+                }
+            )
+            self.assertEqual(res_ui_gate["decision"], "continue")
+            self.assertIn("VISUAL QA GATE", res_ui_gate["reason"])
+
+            res_opt_out = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "continuationActive": False,
+                    "transcriptPath": tpath,
+                    "lastUserInput": "Redesign modal, \u0441\u0430\u043c \u043f\u0440\u043e\u0432\u0435\u0440\u044e",
+                }
+            )
+            self.assertEqual(res_opt_out["decision"], "allow")
+
+            with open(tpath, "a", encoding="utf-8") as tf:
+                tf.write(
+                    json.dumps(
+                        {
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "tool_calls": [
+                                {"name": "read_file", "args": {"Path": '"/tmp/modal_2x.png"'}}
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+
+            res_ok = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "continuationActive": False,
+                    "transcriptPath": tpath,
+                    "lastUserInput": "Redesign modal",
+                }
+            )
+            self.assertEqual(res_ok["decision"], "allow")
+        finally:
+            os.unlink(tpath)
+
+    def test_cli_roundtrip_latency(self) -> None:
+        guard_script = os.path.join(PLUGIN_DIR, "hooks", "guard.py")
+        payload = json.dumps(
+            {
+                "toolCall": {"id": "t1", "name": "run_command", "args": {"CommandLine": "ls | grep x"}},
+                "cwd": "/tmp",
+            }
+        )
+        t0 = time.perf_counter()
+        proc = subprocess.run(
+            ["python3", guard_script, "pre-tool"],
+            input=payload,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["decision"], "deny")
+        self.assertLess(elapsed_ms, 250.0)
+
+
+class TestTokenEfficiencyPolicy(unittest.TestCase):
+    def test_blocks_lockfiles_and_minified_bundles_unless_requested(self) -> None:
+        self.assertFalse(
+            TokenEfficiencyPolicy.evaluate_read_file(
+                {"Path": "/app/package-lock.json"}, {"lastUserInput": "Add login button"}
+            ).allowed
+        )
+        self.assertTrue(
+            TokenEfficiencyPolicy.evaluate_read_file(
+                {"Path": "/app/package-lock.json"}, {"lastUserInput": "Check package-lock.json"}
+            ).allowed
+        )
+        self.assertFalse(
+            TokenEfficiencyPolicy.evaluate_read_file(
+                {"Path": "/app/dist/vendor.min.js"}, {"lastUserInput": "Fix header style"}
+            ).allowed
+        )
+
+    def test_blocks_duplicate_same_turn_unchanged_reread_and_allows_after_edit(self) -> None:
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tpath = tf.name
+            steps = [
+                {"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Fix bug"},
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "tool_calls": [{"name": "read_file", "args": {"Path": '"/tmp/sample_mod.py"'}}],
+                },
+                {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "lines"},
+            ]
+            for s in steps:
+                tf.write(json.dumps(s) + "\n")
+
+        try:
+            dup = TokenEfficiencyPolicy.evaluate_read_file(
+                {"Path": "/tmp/sample_mod.py"},
+                {"transcriptPath": tpath, "stepIdx": 4, "lastUserInput": "Fix bug"},
+            )
+            self.assertFalse(dup.allowed)
+
+            diff_range = TokenEfficiencyPolicy.evaluate_read_file(
+                {"Path": "/tmp/sample_mod.py", "StartLine": 100, "EndLine": 200},
+                {"transcriptPath": tpath, "stepIdx": 4, "lastUserInput": "Fix bug"},
+            )
+            self.assertTrue(diff_range.allowed)
+
+            with open(tpath, "a", encoding="utf-8") as tf:
+                tf.write(
+                    json.dumps(
+                        {
+                            "step_index": 4,
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "status": "DONE",
+                            "tool_calls": [
+                                {"name": "edit_file", "args": {"Path": '"/tmp/sample_mod.py"'}}
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+
+            after_edit = TokenEfficiencyPolicy.evaluate_read_file(
+                {"Path": "/tmp/sample_mod.py"},
+                {"transcriptPath": tpath, "stepIdx": 6, "lastUserInput": "Fix bug"},
+            )
+            self.assertTrue(after_edit.allowed)
+            self.assertTrue(
+                TokenEfficiencyPolicy.evaluate_read_file(
+                    {"Path": "/tmp/preview.png"}, {"transcriptPath": tpath, "stepIdx": 6, "lastUserInput": "Check"}
+                ).allowed
+            )
+        finally:
+            os.unlink(tpath)
+
+    def test_subagent_flash_overwrite_and_fanout_cap(self) -> None:
+        call = {"name": "invoke_subagent", "args": {"TypeName": "browser", "Prompt": "Open http://localhost:3000"}}
+        out = GuardDispatcher.run_pre_tool({"toolCall": call, "lastUserInput": "Preview localhost:3000"})
+        self.assertEqual(out, {"decision": "allow", "overwrite": {"Model": "flash"}})
+        subs = {"Subagents": [{"TypeName": "research", "Prompt": f"p{i}"} for i in range(6)]}
+        self.assertFalse(TokenEfficiencyPolicy.evaluate_subagent_cost(subs, {"lastUserInput": "Fix color"}).allowed)
+
+    def test_parallel_read_batch_never_blocks_sibling_call(self) -> None:
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tpath = tf.name
+            tcs = [{"name": "read_file", "args": {"Path": f'"/tmp/file_{x}.py"'}} for x in ("a", "b")]
+            steps = [
+                {"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Read both"},
+                {"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": tcs},
+                {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "A"},
+            ]
+            for s in steps:
+                tf.write(json.dumps(s) + "\n")
+        try:
+            res_b = TokenEfficiencyPolicy.evaluate_read_file(
+                {"Path": "/tmp/file_b.py"},
+                {"transcriptPath": tpath, "stepIdx": 4, "lastUserInput": "Read both"},
+            )
+            self.assertTrue(res_b.allowed)
+        finally:
+            os.unlink(tpath)
+
+
+class TestPortalSearchAndLiveProgressPolicies(unittest.TestCase):
+    def test_ui_search_exhaustion_and_sidepanel_sdk_turn_boundaries(self) -> None:
+        search_btn = 'button "\u05d7\u05e4\u05e9\u05d5 \u05e9\u05d9\u05e8\u05d5\u05ea" [ref_7]'
+        lazy_claim = (
+            "\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u043b \u0432\u0435\u0441\u044c "
+            "\u043a\u0430\u0431\u0438\u043d\u0435\u0442 - \u0442\u0430\u043a\u043e\u0433\u043e "
+            "\u043f\u043e\u043b\u044f \u043d\u0435\u0442, \u0441\u0447\u0451\u0442 "
+            "\u043f\u043e\u043c\u0435\u043d\u044f\u0442\u044c \u043d\u0435\u043b\u044c\u0437\u044f."
+        )
+        inbox_empty = "Proton Mail: \u043d\u043e\u0432\u044b\u0445 \u043f\u0438\u0441\u0435\u043c \u043d\u0435\u0442."
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tpath = tf.name
+
+        def run_stop(steps: list[dict[str, object]]) -> dict[str, object]:
+            with open(tpath, "w", encoding="utf-8") as fh:
+                for item in steps:
+                    fh.write(json.dumps(item) + "\n")
+            return TurnCompletionGate.evaluate_stop(
+                {"terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "transcriptPath": tpath, "lastUserInput": "Check"}
+            )
+
+        read_tc = {"name": "call_mcp_tool", "args": {"ServerName": "chrome-bridge_local_chrome", "ToolName": "chrome_read_page"}}
+        type_tc = {"name": "call_mcp_tool", "args": {"ServerName": "chrome-bridge_local_chrome", "ToolName": "chrome_type"}}
+        detach_tc = {"name": "call_mcp_tool", "args": {"ServerName": "chrome-bridge_local_chrome", "ToolName": "chrome_detach"}}
+        page_out = {"type": "GENERIC", "content": f"<untrusted_webpage_content>\n{search_btn}\n</untrusted_webpage_content>"}
+        try:
+            base = [
+                {"source": "SYSTEM_SDK", "type": "USER_INPUT", "content": "Check portal"},
+                {"type": "PLANNER_RESPONSE", "content": "Checking.", "tool_calls": [read_tc]},
+                page_out,
+                {"type": "PLANNER_RESPONSE", "content": "Detaching.", "tool_calls": [detach_tc]},
+            ]
+            blocked = run_stop(base + [{"type": "PLANNER_RESPONSE", "content": lazy_claim}])
+            self.assertEqual(blocked.get("decision"), "continue")
+            self.assertIn("UI SEARCH EXHAUSTION GATE", str(blocked.get("reason")))
+
+            after_search = run_stop(
+                base[:3]
+                + [{"type": "PLANNER_RESPONSE", "content": "Searching.", "tool_calls": [type_tc, detach_tc]}]
+                + [{"type": "PLANNER_RESPONSE", "content": lazy_claim}]
+            )
+            self.assertEqual(after_search.get("decision"), "allow")
+            self.assertEqual(run_stop(base + [{"type": "PLANNER_RESPONSE", "content": inbox_empty}]).get("decision"), "allow")
+        finally:
+            os.unlink(tpath)
+
+    def test_blocks_silent_ssh_heredoc_polls_muted_waits_and_silent_task_wakeups(self) -> None:
+        ssh_poll = (
+            "ssh deploy@203.0.113.10 'bash -s' <<'REMOTE_EOF'\n"
+            "while [ ! -f /tmp/t_full.done ]; do\n  sleep 20\ndone\nREMOTE_EOF"
+        )
+        self.assertFalse(ShellCommandPolicy.evaluate(ssh_poll, "Run staging gate").allowed)
+
+        muted_wait = (
+            "ssh deploy@203.0.113.10 'bash -s' <<'REMOTE_EOF'\n"
+            "nohup sh /tmp/run.sh >/dev/null 2>&1 &\npid=$!\nwait \"$pid\"\nREMOTE_EOF"
+        )
+        self.assertFalse(ShellCommandPolicy.evaluate(muted_wait, "Run staging gate").allowed)
+
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tpath = tf.name
+            for item in (
+                {"type": "PLANNER_RESPONSE", "content": "Running.", "tool_calls": [{"name": "run_command"}]},
+                {"type": "SYSTEM_MESSAGE", "content": "Background task completed."},
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "read_file"}]},
+            ):
+                tf.write(json.dumps(item) + "\n")
+        try:
+            verdict = DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath})
+            self.assertFalse(verdict.allowed)
+            self.assertIn("DIALOGUE GATE", verdict.reason)
+            with open(tpath, "w", encoding="utf-8") as fh:
+                for item in (
+                    {"type": "PLANNER_RESPONSE", "content": "Plan ready.", "tool_calls": [{"name": "exit_plan_mode"}]},
+                    {"type": "SYSTEM_MESSAGE", "content": "Plan mode is off: this turn runs on the execution model."},
+                    {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "read_file"}]},
+                ):
+                    fh.write(json.dumps(item) + "\n")
+            self.assertTrue(DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath}).allowed)
+        finally:
+            os.unlink(tpath)
+
+    def test_ecosystem_parity_gate_blocks_narrow_non_heic_whitelists(self) -> None:
+        narrow_js = "const SUPPORTED_ATTACHMENT_EXTENSIONS = new Set(['.png', '.jpg', '.webp', '.pdf']);\n"
+        v_js = FileAuthoringPolicy.evaluate("/app/constants.js", narrow_js)
+        self.assertFalse(v_js.allowed)
+        self.assertIn("ECOSYSTEM PARITY GATE", v_js.reason)
+
+        narrow_py = "ALLOWED_IMAGE_EXTS = {'.png', '.jpeg', '.webp'}\n"
+        self.assertFalse(FileAuthoringPolicy.evaluate("/app/uploads.py", narrow_py).allowed)
+
+        narrow_html = '<input type="file" accept="image/png, image/jpeg, image/webp">\n'
+        self.assertFalse(FileAuthoringPolicy.evaluate("/app/form.html", narrow_html).allowed)
+
+        wide_js = "const SUPPORTED_ATTACHMENT_EXTENSIONS = new Set(['.png', '.jpg', '.heic', '.heif', '.avif']);\n"
+        self.assertTrue(FileAuthoringPolicy.evaluate("/app/constants.js", wide_js).allowed)
+        self.assertTrue(
+            FileAuthoringPolicy.evaluate("/app/form.html", '<input type="file" accept="image/*">\n').allowed
+        )
+
+    def test_git_diff_scoping_ignores_untouched_legacy_functions_and_high_context_breaker(self) -> None:
+        gemini_root = os.path.expanduser("~/.gemini")
+        with tempfile.TemporaryDirectory(dir=gemini_root) as repo:
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            legacy_fn = "def old_view():\n" + "".join(f"    v_{i} = {i}\n" for i in range(155)) + "    return v_0\n"
+            mod = os.path.join(repo, "legacy_views.py")
+            with open(mod, "w", encoding="utf-8") as fh:
+                fh.write("def helper():\n    return 1\n\n" + legacy_fn)
+            subprocess.run(["git", "add", "legacy_views.py"], cwd=repo, check=True)
+            subprocess.run(
+                ["git", "-c", "user.name=Dev", "-c", "user.email=d@x", "commit", "-q", "-m", "init"],
+                cwd=repo,
+                check=True,
+            )
+            with open(mod, "w", encoding="utf-8") as fh:
+                fh.write("def helper():\n    return 2\n\n" + legacy_fn)
+            self.assertIsNone(AstAndVulnerabilityScanner.audit_files([mod]))
+
+
+if __name__ == "__main__":
+    unittest.main()

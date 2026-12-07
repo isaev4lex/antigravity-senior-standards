@@ -1,0 +1,295 @@
+/**
+ * @fileoverview Universal DOM Geometry, Multi-Device Responsiveness, Optical Centering & UX Auditor.
+ * Evaluate at BOTH Desktop (1440px) AND Mobile (390px) widths alongside unblurred 2x Retina screenshots.
+ * @license Apache-2.0
+ */
+(() => {
+  class DomGeometryAuditor {
+    static run(options = {}) {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const isMobile = vw <= 640;
+      const minTargetPx = Number(options.minTargetPx) || (isMobile ? 40 : 32);
+      const maxInsetDeltaPx = Number(options.maxInsetDeltaPx) || 2.0;
+      const maxHeaderCenterDriftPx = Number(options.maxHeaderCenterDriftPx) || 6.0;
+
+      const clipped = [];
+      const tinyTargets = [];
+      const asymmetricInsets = [];
+      const offViewport = [];
+      const offCenterHeaders = [];
+      const unhighlightedTabGroups = [];
+      const wrappedSegmentedControls = [];
+      const iosZoomInputs = [];
+      const unadaptedWideTables = [];
+      const rawListTextareas = [];
+      const enumLeaks = [];
+      const orphanedSignOutHeaders = [];
+      const surfaceRadii = {};
+      const nativeSelects = Array.from(document.querySelectorAll("select")).map((el) =>
+        DomGeometryAuditor._describe(el)
+      );
+
+      const pageHorizontalOverflowPx = Math.max(
+        0,
+        Math.round(document.documentElement.scrollWidth - vw)
+      );
+      const all = document.querySelectorAll("*");
+      const surfaceSelector =
+        "dialog, [role='dialog'], [role='listbox'], [role='menu'], [role='tooltip'], [role='alert'], .modal, .popover, .toast, .notification, .card, .dropdown, .drawer";
+      const enumLeakRe = /^[a-d]\s*[-:]\s+[A-Za-z]/;
+      const rawListHintRe =
+        /\b(?:one\s+per\s+line|per\s+line|targets?|hosts?|domains?|cidrs?|ips?|allowlist|whitelist)\b/i;
+
+      for (const el of all) {
+        if (!(el instanceof HTMLElement) || !DomGeometryAuditor._isVisible(el)) continue;
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        const tag = el.tagName.toLowerCase();
+
+        const overflowXClips =
+          (style.overflowX === "hidden" || style.overflowX === "clip" || style.textOverflow === "ellipsis") &&
+          el.scrollWidth > el.clientWidth + 1;
+        if (overflowXClips && !el.dataset.ellipsisAllowed) {
+          clipped.push({
+            element: DomGeometryAuditor._describe(el),
+            text: (el.innerText || "").trim().slice(0, 80),
+            clientWidth: Math.round(el.clientWidth),
+            scrollWidth: Math.round(el.scrollWidth),
+          });
+        }
+
+        if (rect.right > vw + 1 || rect.left < -1) {
+          offViewport.push({
+            element: DomGeometryAuditor._describe(el),
+            left: Math.round(rect.left * 10) / 10,
+            right: Math.round(rect.right * 10) / 10,
+            viewportWidth: vw,
+          });
+        }
+
+        const isInteractive =
+          el.matches("button, a[href], input:not([type='hidden']), [role='button'], [role='tab'], [role='option'], [role='switch']") &&
+          !el.disabled;
+        if (isInteractive && (rect.width < minTargetPx || rect.height < minTargetPx)) {
+          tinyTargets.push({
+            element: DomGeometryAuditor._describe(el),
+            width: Math.round(rect.width * 10) / 10,
+            height: Math.round(rect.height * 10) / 10,
+          });
+        }
+
+        if (isMobile && (tag === "input" || tag === "textarea") && el.getAttribute("type") !== "hidden") {
+          const fs = parseFloat(style.fontSize || "16");
+          if (fs < 16) {
+            iosZoomInputs.push({ element: DomGeometryAuditor._describe(el), fontSizePx: fs });
+          }
+        }
+
+        if (isMobile && tag === "table") {
+          const thCount = el.querySelectorAll("thead th").length;
+          if (thCount >= 4 && el.scrollWidth > vw * 1.12) {
+            unadaptedWideTables.push({
+              element: DomGeometryAuditor._describe(el),
+              columns: thCount,
+              scrollWidth: Math.round(el.scrollWidth),
+              viewportWidth: vw,
+            });
+          }
+        }
+
+        if (el.matches(surfaceSelector)) {
+          const rad = style.borderRadius || "0px";
+          if (!surfaceRadii[rad]) surfaceRadii[rad] = [];
+          if (surfaceRadii[rad].length < 8) surfaceRadii[rad].push(DomGeometryAuditor._describe(el));
+        }
+
+        if (tag === "textarea" && !el.dataset.rawTextareaAllowed) {
+          const meta = `${el.id} ${el.name} ${el.placeholder} ${el.getAttribute("aria-label") || ""}`;
+          const val = (el.value || "").trim();
+          if (rawListHintRe.test(meta) || (/^\S+\.\S+\n\S+/m.test(val) && !/\s/.test(val.split("\n")[0]))) {
+            rawListTextareas.push({ element: DomGeometryAuditor._describe(el), meta: meta.trim().slice(0, 80) });
+          }
+        }
+
+        if (el.children.length === 0) {
+          const txt = (el.textContent || "").trim();
+          if (txt.length > 3 && txt.length < 40 && enumLeakRe.test(txt)) {
+            enumLeaks.push({ element: DomGeometryAuditor._describe(el), text: txt });
+          }
+        }
+
+        if (el.matches("button, [role='button']") && el.children.length === 1) {
+          const child = el.firstElementChild;
+          if (child && child.tagName.toLowerCase() === "svg") {
+            const cr = child.getBoundingClientRect();
+            if (cr.width > 0 && cr.height > 0) {
+              const topGap = cr.top - rect.top;
+              const bottomGap = rect.bottom - cr.bottom;
+              const leftGap = cr.left - rect.left;
+              const rightGap = cr.right - cr.right;
+              if (Math.abs(topGap - bottomGap) > maxInsetDeltaPx || Math.abs(leftGap - rightGap) > maxInsetDeltaPx) {
+                asymmetricInsets.push({
+                  element: DomGeometryAuditor._describe(el),
+                  insets: {
+                    top: Math.round(topGap * 10) / 10,
+                    bottom: Math.round(bottomGap * 10) / 10,
+                    left: Math.round(leftGap * 10) / 10,
+                    right: Math.round(rightGap * 10) / 10,
+                  },
+                });
+              }
+            }
+          }
+        }
+      }
+
+      DomGeometryAuditor._auditHeaderSymmetry(offCenterHeaders, orphanedSignOutHeaders, maxHeaderCenterDriftPx);
+      DomGeometryAuditor._auditTabsAndSegments(unhighlightedTabGroups, wrappedSegmentedControls);
+
+      return {
+        viewport: { width: vw, height: vh, dpr: window.devicePixelRatio, isMobile },
+        pageHorizontalOverflowPx,
+        nativeSelectCount: nativeSelects.length,
+        clippedCount: clipped.length,
+        offViewportCount: offViewport.length,
+        tinyTargetCount: tinyTargets.length,
+        asymmetricInsetCount: asymmetricInsets.length,
+        offCenterHeaderCount: offCenterHeaders.length,
+        orphanedSignOutCount: orphanedSignOutHeaders.length,
+        unhighlightedTabGroupCount: unhighlightedTabGroups.length,
+        wrappedSegmentedControlCount: wrappedSegmentedControls.length,
+        iosZoomInputCount: iosZoomInputs.length,
+        unadaptedWideTableCount: unadaptedWideTables.length,
+        rawListTextareaCount: rawListTextareas.length,
+        enumLeakCount: enumLeaks.length,
+        surfaceRadii,
+        nativeSelects,
+        clipped: clipped.slice(0, 20),
+        offViewport: offViewport.slice(0, 20),
+        tinyTargets: tinyTargets.slice(0, 20),
+        asymmetricInsets: asymmetricInsets.slice(0, 20),
+        offCenterHeaders,
+        orphanedSignOutHeaders,
+        unhighlightedTabGroups,
+        wrappedSegmentedControls,
+        iosZoomInputs,
+        unadaptedWideTables,
+        rawListTextareas,
+        enumLeaks,
+      };
+    }
+
+    static _auditHeaderSymmetry(out, orphanedOut, maxDriftPx) {
+      const headers = document.querySelectorAll("header, [role='banner'], .topbar, .app-header, .navbar");
+      const signOutRe = /^(?:sign\s*out|log\s*out|\u0432\u044b\u0439\u0442\u0438|\u05d4\u05ea\u05e0\u05ea\u05e7)$/i;
+      for (const hdr of headers) {
+        if (!(hdr instanceof HTMLElement) || !DomGeometryAuditor._isVisible(hdr)) continue;
+        const controls = Array.from(hdr.querySelectorAll("button, a"));
+        const signOutEl = controls.find(
+          (c) => c instanceof HTMLElement && DomGeometryAuditor._isVisible(c) && signOutRe.test((c.textContent || "").trim())
+        );
+        if (signOutEl) {
+          const hasIdentityEl = Boolean(
+            hdr.querySelector("[data-user-identity], .avatar, .user-chip, .user-name, .user-menu, .account-menu")
+          );
+          const hasEmailText = /@\S+\.\S+/.test(hdr.innerText || "");
+          if (!hasIdentityEl && !hasEmailText) {
+            const sr = signOutEl.getBoundingClientRect();
+            const nearbyIdentity = Array.from(hdr.querySelectorAll("span, div, button, strong")).some((n) => {
+              if (!(n instanceof HTMLElement) || n === signOutEl || n.contains(signOutEl) || !DomGeometryAuditor._isVisible(n)) {
+                return false;
+              }
+              if (n.children.length > 0) return false;
+              const nr = n.getBoundingClientRect();
+              const txt = (n.textContent || "").trim();
+              return Math.abs(nr.right - sr.left) < 220 && txt.length >= 2 && txt.length <= 40 && !/paused|sync|utc|online/i.test(txt);
+            });
+            if (!nearbyIdentity) {
+              orphanedOut.push({
+                header: DomGeometryAuditor._describe(hdr),
+                signOutControl: DomGeometryAuditor._describe(signOutEl),
+              });
+            }
+          }
+        }
+        const kids = Array.from(hdr.children).filter(
+          (c) => c instanceof HTMLElement && DomGeometryAuditor._isVisible(c)
+        );
+        if (kids.length !== 3) continue;
+        const hr = hdr.getBoundingClientRect();
+        const mr = kids[1].getBoundingClientRect();
+        const hdrCenter = hr.left + hr.width / 2;
+        const midCenter = mr.left + mr.width / 2;
+        const drift = Math.round((midCenter - hdrCenter) * 10) / 10;
+        if (Math.abs(drift) > maxDriftPx && mr.left > hr.left + hr.width * 0.2 && mr.right < hr.right - hr.width * 0.2) {
+          out.push({
+            header: DomGeometryAuditor._describe(hdr),
+            middleChild: DomGeometryAuditor._describe(kids[1]),
+            driftPx: drift,
+          });
+        }
+      }
+    }
+
+    static _auditTabsAndSegments(unhighlightedOut, wrappedOut) {
+      const groups = document.querySelectorAll(
+        "[role='tablist'], .tabs, .seg, .segmented, .filter-tabs, .segmented-control, .page-nav, nav"
+      );
+      for (const grp of groups) {
+        if (!(grp instanceof HTMLElement) || !DomGeometryAuditor._isVisible(grp)) continue;
+        const items = Array.from(grp.querySelectorAll("button, a, [role='tab']")).filter(
+          (el) => el instanceof HTMLElement && DomGeometryAuditor._isVisible(el) && el.parentElement === grp
+        );
+        if (items.length < 2) continue;
+        const tops = items.map((el) => el.getBoundingClientRect().top);
+        if (Math.max(...tops) - Math.min(...tops) > 8) {
+          wrappedOut.push({ group: DomGeometryAuditor._describe(grp), itemCount: items.length });
+        }
+        const rgbs = items.map((el) => DomGeometryAuditor._parseRgb(getComputedStyle(el).backgroundColor));
+        const shadows = items.map((el) => getComputedStyle(el).boxShadow || "none");
+        const borders = items.map((el) => getComputedStyle(el).borderBottomColor + getComputedStyle(el).borderColor);
+        let maxBgDelta = 0;
+        for (let i = 1; i < rgbs.length; i++) {
+          maxBgDelta = Math.max(maxBgDelta, DomGeometryAuditor._rgbDelta(rgbs[0], rgbs[i]));
+        }
+        if (maxBgDelta < 22 && new Set(shadows).size <= 1 && new Set(borders).size <= 1) {
+          unhighlightedOut.push({
+            group: DomGeometryAuditor._describe(grp),
+            itemCount: items.length,
+            maxBgDelta: Math.round(maxBgDelta),
+          });
+        }
+      }
+    }
+
+    static _parseRgb(str) {
+      const m = (str || "").match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,/\s]+([\d.]+))?/);
+      if (!m) return [0, 0, 0, 0];
+      const a = m[4] !== undefined ? Number(m[4]) : 1;
+      return [Number(m[1]) * a, Number(m[2]) * a, Number(m[3]) * a, a * 255];
+    }
+
+    static _rgbDelta(a, b) {
+      return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) + Math.abs(a[3] - b[3]) * 0.5;
+    }
+
+    static _isVisible(el) {
+      const s = getComputedStyle(el);
+      if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    }
+
+    static _describe(el) {
+      const id = el.id ? `#${el.id}` : "";
+      const cls =
+        typeof el.className === "string" && el.className.trim()
+          ? "." + el.className.trim().split(/\s+/).slice(0, 2).join(".")
+          : "";
+      return `${el.tagName.toLowerCase()}${id}${cls}`;
+    }
+  }
+
+  return DomGeometryAuditor.run();
+})();

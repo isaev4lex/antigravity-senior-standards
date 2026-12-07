@@ -1,0 +1,181 @@
+"""
+Universal First-Principles Cognitive Escalation Engine (RootCausePolicy):
+1. Recurring-Failure Escalation: Forces full-codebase caller/lock/UI sweeps and forbids memory-only excuses.
+2. Causal Falsification & SSOT Bug Protocol: Forces >=2 competing hypotheses, discriminating live probes,
+   and 100% sibling-caller / TOCTOU / UI-parity resolution on Pass 1.
+3. Principal Architecture & Adversarial Pre-Edit Simulation: Forces boundary, concurrency, partial-failure,
+   OWASP ownership, and adaptive UX simulation before writing complex features or refactors.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import Any
+
+from models import is_user_turn_boundary
+
+MANDATE_TAG = "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]"
+MAX_TAIL_BYTES = 262144
+
+RECURRING_FAILURE_RE = re.compile(
+    r"(?:"
+    r"\b(?:how\s+many\s+times|yet\s+again|still\s+(?:broken|failing|happening|crashing|occurs?)|"
+    r"keeps?\s+(?:happening|failing|crashing|breaking|coming\s+back|recurring)|"
+    r"same\s+(?:error|bug|issue|crash|collision|failure)\s+(?:again|keeps|still)|"
+    r"you\s+(?:already\s+)?(?:fixed|said\s+it\s+was\s+fixed)|"
+    r"(?:2|3|4|two|three|four)\s+times\b[^\n]{0,60}\b(?:fix|error|bug|same|broken))|"
+    r"(?:\u0441\u043a\u043e\u043b\u044c\u043a\u043e\s+(?:\u043c\u043e\u0436\u043d\u043e|\u0440\u0430\u0437)\b[^\n]{0,50}\u0447\u0438\u043d|"
+    r"\b(?:[2345]|\u0434\u0432\u0430|\u0442\u0440\u0438|\u0447\u0435\u0442\u044b\u0440\u0435)\s+\u0440\u0430\u0437\u0430\b[^\n]{0,80}(?:\u043e\u0448\u0438\u0431\u043a|\u0438\u0441\u043f\u0440\u0430\u0432|\u0447\u0438\u043d\u0438\u043b|\u043f\u043e\u0432\u0442\u043e\u0440)|"
+    r"\u0442\u0430\s+\u0436[\u0435\u0430]\s+(?:\u0441\u0430\u043c\u0430\u044f\s+)?\u043e\u0448\u0438\u0431\u043a\u0430|"
+    r"\u043e\u0448\u0438\u0431\u043a\u0430\s+\u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u043e\s+\u0432\u043e\u0437\u043d\u0438\u043a\u0430\u0435\u0442|"
+    r"\b(?:\u043e\u043f\u044f\u0442\u044c|\u0441\u043d\u043e\u0432\u0430)\s+(?:\u0442\u0430\u043a\u0430\u044f\s+\u0436\u0435|\u0442\u0430\s+\u0436\u0435|\u044d\u0442\u0430\s+\u0436\u0435|\u0443\u043f\u0430\u043b|\u0441\u043b\u043e\u043c\u0430\u043b|\u043d\u0435\s+\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442|\u0432\u044b\u043b\u0435\u0437))|"
+    r"(?:\u05e9\u05d5\u05d1\s+\u05d0\u05d5\u05ea\u05d4\s+(?:\u05e9\u05d2\u05d9\u05d0\u05d4|\u05ea\u05e7\u05dc\u05d4)|\u05db\u05de\u05d4\s+\u05e4\u05e2\u05de\u05d9\u05dd\s+\u05ea\u05d9\u05e7\u05e0\u05ea)"
+    r")",
+    re.IGNORECASE,
+)
+
+FIRST_PASS_BUG_RE = re.compile(
+    r"(?:"
+    r"\b(?:bug|fix|broken|crash(?:es|ed|ing)?|fail(?:s|ed|ing|ure)?|traceback|exception|stack\s*trace|"
+    r"race\s+condition|deadlock|desync|mismatch|corrupt(?:ed|ion)?|hang(?:s|ing)?|freeze[sd]?|"
+    r"doesn'?t\s+work|not\s+working|stopped\s+working|port\s+(?:conflict|collision|in\s+use)|"
+    r"address\s+already\s+in\s+use|already\s+(?:occupied|taken|exists)|"
+    r"50[0234]\b|40[01349]\s+(?:error|conflict|forbidden|unauthorized|bad))|"
+    r"\b(?:\u0431\u0430\u0433|\u043e\u0448\u0438\u0431\u043a[\u0430\u0438\u0443\u0435]|\u043f\u043e\u0447\u0438\u043d\u0438|\u0438\u0441\u043f\u0440\u0430\u0432\u044c|"
+    r"\u0441\u043b\u043e\u043c\u0430\u043b[\u043e\u0430\u0441\u0438]?|\u043d\u0435\s+\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442|\u043f\u0430\u0434\u0430\u0435\u0442|\u0443\u043f\u0430\u043b[\u043e\u0430\u0438]?|"
+    r"\u0437\u0430\u0432\u0438\u0441[\u0430\u043b\u0430\u043e]?|\u043a\u043e\u043b\u043b\u0438\u0437\u0438|\u043a\u043e\u043d\u0444\u043b\u0438\u043a\u0442|\u0443\u0436\u0435\s+\u0437\u0430\u043d\u044f\u0442|"
+    r"\u0432\s+\u0447[\u0451\u0435]\u043c\s+\u0434\u0435\u043b\u043e)|"
+    r"(?:\u05ea\u05e7\u05dc\u05d4|\u05e9\u05d2\u05d9\u05d0\u05d4|\u05dc\u05d0\s+\u05e2\u05d5\u05d1\u05d3|\u05ea\u05ea\u05e7\u05df)"
+    r")",
+    re.IGNORECASE,
+)
+
+ARCHITECTURE_BUILD_RE = re.compile(
+    r"(?:"
+    r"\b(?:implement|architect|redesign|refactor|migrate|build|integrate|overhaul|hardening)\b|"
+    r"\b(?:\u0441\u043f\u0440\u043e\u0435\u043a\u0442\u0438\u0440\u0443\u0439|\u0440\u0435\u0430\u043b\u0438\u0437\u0443\u0439|\u043f\u0435\u0440\u0435\u043f\u0438\u0448\u0438|"
+    r"\u0440\u0435\u0444\u0430\u043a\u0442\u043e\u0440|\u0434\u043e\u0431\u0430\u0432\u044c\s+\u0432\u043e\u0437\u043c\u043e\u0436\u043d\u043e\u0441\u0442\u044c|"
+    r"\u0441\u0434\u0435\u043b\u0430\u0439\s+(?:\u0434\u0438\u0437\u0430\u0439\u043d|\u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441|\u0441\u0438\u0441\u0442\u0435\u043c\u0443|\u0444\u0438\u0447\u0443))"
+    r")",
+    re.IGNORECASE,
+)
+
+
+class RootCausePolicy:
+    """Elevates first-turn reasoning to causal falsification, full SSOT sweeps, and pre-edit simulation."""
+
+    @staticmethod
+    def is_recurring_failure_prompt(user_input: str) -> bool:
+        return bool(user_input and RECURRING_FAILURE_RE.search(user_input))
+
+    @classmethod
+    def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        last_user = str(payload.get("lastUserInput") or "").strip()
+        if not last_user:
+            return {}
+
+        is_recurring = cls.is_recurring_failure_prompt(last_user)
+        is_bug = is_recurring or bool(FIRST_PASS_BUG_RE.search(last_user))
+        is_arch = not is_bug and bool(ARCHITECTURE_BUILD_RE.search(last_user))
+        if not (is_bug or is_arch):
+            return {}
+
+        transcript_path = str(payload.get("transcriptPath") or "").strip()
+        if not cls._is_fresh_uninjected_user_turn(transcript_path):
+            return {}
+
+        if is_recurring:
+            directive = (
+                f"{MANDATE_TAG} RECURRING-FAILURE ARCHITECTURAL ESCALATION: "
+                "Previous point-fixes patched a single symptom/caller while leaving sibling code paths, "
+                "concurrency locks, or UI state out of sync. Mandatory protocol on this turn: "
+                "(1) NEVER answer from memory claiming an earlier patch already solved everything, and "
+                "NEVER open with placating phrases ('You are right', 'Fair point'); "
+                "(2) run a full-subsystem symbol/caller scan across backend, background tasks/workers, "
+                "AND frontend UI to enumerate 100% of writers, allocators, validators, recovery paths, "
+                "and UI controls touching the shared resource/state; "
+                "(3) check TOCTOU concurrency windows (ensure check-and-claim runs inside an atomic "
+                "lock/transaction) and check whether the UI advertises slots/actions as available when "
+                "another layer holds them; "
+                "(4) report every remaining unpatched sibling path honestly and unify all callers behind "
+                "ONE Single Source of Truth (SSOT) on Pass 1."
+            )
+        elif is_bug:
+            directive = (
+                f"{MANDATE_TAG} CAUSAL FALSIFICATION & FULL EQUIVALENCE-CLASS PROTOCOL: "
+                "(1) Read live ground truth (source, process/DB state, logs) before forming conclusions, "
+                "then test >= 2 competing causal hypotheses and falsify wrong guesses rather than stopping "
+                "at the first plausible explanation; "
+                "(2) NEVER slap a local retry/if-branch onto only today's failing caller - enumerate 100% "
+                "of writers, allocators, readers, background workers, TOCTOU locks, and frontend UI state "
+                "surfaces sharing this invariant, and unify them behind ONE locked Single Source of Truth; "
+                "(3) verify every caller of any modified function signature and confirm the live runtime "
+                "loaded the fix."
+            )
+        else:
+            directive = (
+                f"{MANDATE_TAG} PRINCIPAL ARCHITECTURE & ADVERSARIAL SIMULATION PROTOCOL: "
+                "Before writing code, mentally stress-test your design across 5 failure boundaries: "
+                "(1) empty/null/Unicode/RTL/malformed inputs & full host format parity (.heic/.avif/UTF-8); "
+                "(2) 2-actor concurrency (parallel requests at t=0ms under atomic DB/CAS locks; zero UI "
+                "focus/scroll hijacking; view-close != state-destruction); "
+                "(3) bounded network/I/O timeouts never held inside open DB transactions; "
+                "(4) strict OWASP object-level ownership & zero client secrets; "
+                "(5) clean modular OOP (<= 140 lines/fn, <= 650 lines/file) and adaptive 390px+1440px UX."
+            )
+
+        return {
+            "injectSteps": [
+                {
+                    "systemMessage": {
+                        "systemMessage": directive,
+                        "metadata": {"user_markdown": ""},
+                    }
+                }
+            ]
+        }
+
+    @staticmethod
+    def _is_fresh_uninjected_user_turn(transcript_path: str) -> bool:
+        if not transcript_path:
+            return True
+        expanded = os.path.expanduser(transcript_path)
+        try:
+            if os.path.islink(expanded) or not os.path.isfile(expanded):
+                return False
+            size = os.path.getsize(expanded)
+            with open(expanded, "rb") as fh:
+                if size > MAX_TAIL_BYTES:
+                    fh.seek(size - MAX_TAIL_BYTES)
+                    fh.readline()
+                raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return False
+
+        steps: list[dict[str, Any]] = []
+        last_user_idx = -1
+        for raw in raw_lines:
+            s = raw.strip()
+            if not s:
+                continue
+            try:
+                obj = json.loads(s)
+            except Exception:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            steps.append(obj)
+            if is_user_turn_boundary(obj):
+                last_user_idx = len(steps) - 1
+
+        if last_user_idx < 0:
+            return False
+
+        for step in steps[last_user_idx + 1 :]:
+            stype = step.get("type")
+            if stype == "PLANNER_RESPONSE":
+                return False
+            if stype == "SYSTEM_MESSAGE" and MANDATE_TAG in str(step.get("content") or ""):
+                return False
+        return True

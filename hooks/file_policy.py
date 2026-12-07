@@ -1,0 +1,326 @@
+"""PreToolUse policy for file authoring (write_file and edit_file)."""
+from __future__ import annotations
+
+import ast
+import os
+import re
+import textwrap
+
+from models import EM_DASH_CHAR, GateVerdict
+
+MAX_NEW_SOURCE_FILE_LINES = 650
+MIN_LINES_FOR_COMMENT_DENSITY = 25
+MAX_INLINE_COMMENT_RATIO = 0.22
+
+NATIVE_SELECT_RE = re.compile(r"<\s*select(?:\s|>|/)", re.IGNORECASE)
+RAW_LIST_TEXTAREA_RE = re.compile(
+    r"<\s*textarea\b[^>]*(?:"
+    r"\b(?:id|name)\s*=\s*[\"'][^\"']*(?:targets?|hosts?|domains?|cidrs?|ips?|ip_list|allowlist|whitelist|urls?|emails?)[^\"']*[\"']|"
+    r"\bplaceholder\s*=\s*[\"'][^\"']*(?:one\s+per\s+line|per\s+line|newline|each\s+line)[^\"']*[\"']"
+    r")[^>]*>",
+    re.IGNORECASE,
+)
+ENUM_PREFIX_UI_LEAK_RE = re.compile(
+    r"(?:>\s*|[`'\"])(?:[a-d]\s+-\s+(?:List|Office\s+LAN|Full\s+tunnel|[A-Z][A-Za-z]+\s*\(\d+\)))"
+)
+WRAPPED_PILL_TRACK_CSS_RE = re.compile(
+    r"\.(?:seg|segmented|segmented-control|page-nav|filter-tabs)\s*\{[^}]*\bflex-wrap\s*:\s*wrap\b",
+    re.IGNORECASE,
+)
+TINY_BUTTON_CSS_RE = re.compile(
+    r"\.[A-Za-z0-9_-]*(?:btn|rm|close|delete|remove|action)[A-Za-z0-9_-]*\s*\{[^}]*"
+    r"\bwidth\s*:\s*2[0-8]px\s*;[^}]*\bheight\s*:\s*2[0-8]px\b",
+    re.IGNORECASE,
+)
+NARROW_FILE_ACCEPT_RE = re.compile(r"<input\b[^>]*\baccept\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+NARROW_MEDIA_WHITELIST_RE = re.compile(
+    r"\b(?:ALLOWED|SUPPORTED|ACCEPTED|VALID)_[A-Z0-9_]*(?:EXT|IMAGE|PHOTO|MEDIA|ATTACH|UPLOAD)[A-Z0-9_]*"
+    r"\s*=\s*(?:new\s+Set\s*\(\s*|frozenset\s*\(\s*)?[\[\(\{]([\s\S]{8,600}?)[\]\)\}]"
+)
+MULTILINE_TEMPLATE_COMMENT_RE = re.compile(r"\{#[^\n#]*\n[\s\S]*?#\}")
+CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+
+HASH_COMMENT_CYRILLIC_RE = re.compile(r"(?:^|\s)#[^\n]*[\u0400-\u04FF]", re.MULTILINE)
+SLASH_COMMENT_CYRILLIC_RE = re.compile(r"//[^\n]*[\u0400-\u04FF]")
+BLOCK_COMMENT_CYRILLIC_RE = re.compile(r"/\*[\s\S]*?[\u0400-\u04FF][\s\S]*?\*/")
+HTML_COMMENT_CYRILLIC_RE = re.compile(r"<!--[\s\S]*?[\u0400-\u04FF][\s\S]*?-->")
+IDENTIFIER_CYRILLIC_RE = re.compile(
+    r"\b(?:def|class|function|const|let|var|interface|type)\s+[A-Za-z0-9_]*[\u0400-\u04FF]"
+)
+PY_DOCSTRING_FALLBACK_CYRILLIC_RE = re.compile(
+    r"(?:^\s*|(?:def|class)\s+[^\n:]+:\s*\n[ \t]*)"
+    r"(?:\"\"\"[\s\S]*?[\u0400-\u04FF][\s\S]*?\"\"\"|'''[\s\S]*?[\u0400-\u04FF][\s\S]*?''')",
+    re.MULTILINE,
+)
+PURE_NARRATING_COMMENT_RE = re.compile(
+    r"^\s*(?:"
+    r"#(?!!|\s*(?:type:|noqa\b|pragma:|pylint:|fmt:|ruff:|-\*-|coding[:=]))|"
+    r"//(?!/|\s*(?:@ts-expect-error|@ts-ignore|eslint-disable|prettier-ignore))"
+    r")"
+)
+
+CLIENT_SECRET_RE = re.compile(
+    r"(?:"
+    r"\bsk-(?:proj|live|ant)-[A-Za-z0-9_-]{20,}\b|"
+    r"\bAKIA[0-9A-Z]{16}\b|"
+    r"\bAIza[0-9A-Za-z_-]{35}\b|"
+    r"\bgh[pousr]_[A-Za-z0-9]{36,}\b|"
+    r"\bxox[baprs]-[0-9A-Za-z-]{24,}\b"
+    r")"
+)
+
+UI_MARKUP_EXTENSIONS = frozenset({".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte"})
+TEMPLATE_EXTENSIONS = frozenset({".html", ".htm", ".jinja", ".jinja2", ".j2"})
+CLIENT_EXTENSIONS = frozenset(
+    {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".htm", ".vue", ".svelte", ".css"}
+)
+HASH_COMMENT_EXTENSIONS = frozenset({".py", ".sh", ".bash", ".zsh", ".yml", ".yaml", ".toml"})
+C_STYLE_COMMENT_EXTENSIONS = frozenset(
+    {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".css", ".scss", ".go", ".rs", ".c", ".cc", ".cpp", ".h", ".java"}
+)
+MODULAR_SOURCE_EXTENSIONS = frozenset(
+    {".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".scss", ".vue", ".svelte", ".go", ".rs", ".cpp", ".java"}
+)
+OS_AUTOSTART_PATH_SEGMENTS = (
+    "/library/launchagents/",
+    "/library/launchdaemons/",
+    "/.config/autostart/",
+    "/.config/systemd/user/",
+    "/microsoft/windows/start menu/programs/startup/",
+)
+AUTOSTART_OPT_IN_TOKENS = (
+    "launchagent",
+    "launchdaemon",
+    "autostart",
+    "login item",
+    "systemd",
+    "\u0430\u0432\u0442\u043e\u0437\u0430\u043f\u0443\u0441\u043a",
+    "\u0430\u0432\u0442\u043e\u0441\u0442\u0430\u0440\u0442",
+)
+
+
+class FileAuthoringPolicy:
+    """Enforces universal code quality, modularity, UI, security, and hygiene laws on file writes."""
+
+    @classmethod
+    def evaluate(
+        cls,
+        path: str,
+        authored_text: str,
+        is_new_full_write: bool = False,
+        last_user_input: str = "",
+    ) -> GateVerdict:
+        if not path or not authored_text:
+            return GateVerdict(True)
+
+        norm_path = os.path.abspath(os.path.expanduser(path))
+        lower_path = norm_path.replace("\\", "/").lower()
+
+        if any(seg in lower_path for seg in OS_AUTOSTART_PATH_SEGMENTS):
+            user_lower = last_user_input.lower()
+            if not any(tok in user_lower for tok in AUTOSTART_OPT_IN_TOKENS):
+                return GateVerdict(
+                    False,
+                    "USER-MACHINE SAFETY GATE: Never create or edit OS autostart / Login Items / "
+                    "LaunchAgents / Startup files unless the user explicitly requested autostart.",
+                )
+
+        from infra_security_policy import InfraSecurityPolicy
+
+        infra_verdict = InfraSecurityPolicy.evaluate_file_write(norm_path, authored_text, last_user_input)
+        if not infra_verdict.allowed:
+            return infra_verdict
+
+        if EM_DASH_CHAR in authored_text:
+            return GateVerdict(
+                False,
+                "BLOCKED BY SENIOR-STANDARDS: Literal em-dash character (U+2014) is strictly banned across "
+                "all code, UI copy, docs, and messages. Use '-' or en-dash (U+2013) instead (or chr(0x2014) / "
+                "\\u2014 escape when matching legacy data in code).",
+            )
+
+        _, ext = os.path.splitext(lower_path)
+        base = os.path.basename(lower_path)
+
+        if ext in UI_MARKUP_EXTENSIONS and "native-select-allowed" not in authored_text:
+            if NATIVE_SELECT_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "BLOCKED BY SENIOR-STANDARDS: Native <select> elements are banned in UI (non-adaptive, "
+                    "OS-locked, buggy). Build a custom-styled adaptive popover/listbox component with keyboard "
+                    "navigation and viewport-edge positioning.",
+                )
+
+        if (ext in UI_MARKUP_EXTENSIONS or ext in {".js", ".ts", ".mjs"}) and not cls.is_test_file(base):
+            if "raw-textarea-allowed" not in authored_text and RAW_LIST_TEXTAREA_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "STRUCTURED LIST UX GATE: Never use a raw newline <textarea> for structured lists "
+                    "(hosts, IPs, CIDRs, domains, URLs, emails, targets). Build an interactive structured list "
+                    "with an '+ Add' input/button, live per-item validation, paste-splitting, and 'x' removal.",
+                )
+            if ENUM_PREFIX_UI_LEAK_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "HUMAN COPY UX GATE: Never expose raw backend enum keys or cryptic count suffixes "
+                    "(e.g. 'a - List (2)', 'b - Office LAN') in UI labels. Render clean human product labels "
+                    "(e.g. 'Split tunnel' with a separate '2 hosts' badge).",
+                )
+
+        if ext in {".css", ".scss"} and not cls.is_test_file(base):
+            if WRAPPED_PILL_TRACK_CSS_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "RESPONSIVE UX GATE: Never put 'flex-wrap: wrap' on a segmented pill track (.seg / "
+                    ".page-nav / .filter-tabs) - it breaks pill tracks into ugly 2-row stacks on mobile. "
+                    "Use 'flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%' instead.",
+                )
+            if TINY_BUTTON_CSS_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "TOUCH TARGET UX GATE: Interactive action/remove/close buttons must be at least 32x32px "
+                    "on desktop and 44x44px on coarse/mobile viewports (never 20-28px micro-targets).",
+                )
+
+        if not cls.is_test_file(base) and "heic-exempt" not in authored_text:
+            parity_issue = cls._find_narrow_media_whitelist(ext, authored_text)
+            if parity_issue:
+                return GateVerdict(False, parity_issue)
+
+        if ext in TEMPLATE_EXTENSIONS and MULTILINE_TEMPLATE_COMMENT_RE.search(authored_text):
+            return GateVerdict(
+                False,
+                "BLOCKED BY SENIOR-STANDARDS: Multi-line {# ... #} template comments are banned. Keep "
+                "templates clean without comment clutter.",
+            )
+
+        if ext in CLIENT_EXTENSIONS and not cls.is_test_file(base):
+            if CLIENT_SECRET_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "BLOCKED BY SENIOR-STANDARDS: Hardcoded API key/secret detected in a client/frontend file. "
+                    "Never expose API keys or tokens in client code.",
+                )
+
+        if cls._has_cyrillic_in_comments_or_identifiers(ext, authored_text):
+            return GateVerdict(
+                False,
+                "BLOCKED BY SENIOR-STANDARDS: Cyrillic characters are forbidden in code comments, "
+                "docstrings, and identifiers across all projects. Write all code and comments strictly in English.",
+            )
+
+        if ext in MODULAR_SOURCE_EXTENSIONS and not cls.is_test_file(base):
+            density_hit = cls._exceeds_comment_density(authored_text)
+            if density_hit is not None:
+                comment_lines, non_empty = density_hit
+                return GateVerdict(
+                    False,
+                    f"COMMENT HYGIENE GATE: Excessive inline comments ({comment_lines}/{non_empty} non-empty "
+                    "lines). Write self-documenting code with clear naming and small cohesive functions; keep "
+                    "comments strictly in English and ONLY where a non-obvious 'why' invariant requires it.",
+                )
+
+        if is_new_full_write and ext in MODULAR_SOURCE_EXTENSIONS and not cls._is_exempt_from_line_cap(lower_path, base):
+            line_count = authored_text.count("\n") + 1
+            if line_count > MAX_NEW_SOURCE_FILE_LINES:
+                return GateVerdict(
+                    False,
+                    f"BLOCKED BY SENIOR-STANDARDS: File '{base}' has {line_count} lines (limit: "
+                    f"{MAX_NEW_SOURCE_FILE_LINES} lines per module). Split responsibilities into clean, "
+                    "single-purpose reusable files instead of creating an oversized god-file.",
+                )
+
+        return GateVerdict(True)
+
+    @classmethod
+    def _has_cyrillic_in_comments_or_identifiers(cls, ext: str, text: str) -> bool:
+        if not CYRILLIC_RE.search(text):
+            return False
+        if IDENTIFIER_CYRILLIC_RE.search(text):
+            return True
+        if ext in HASH_COMMENT_EXTENSIONS and HASH_COMMENT_CYRILLIC_RE.search(text):
+            return True
+        if ext == ".py" and cls._has_cyrillic_in_py_docstrings(text):
+            return True
+        if ext in C_STYLE_COMMENT_EXTENSIONS:
+            if SLASH_COMMENT_CYRILLIC_RE.search(text) or BLOCK_COMMENT_CYRILLIC_RE.search(text):
+                return True
+        if ext in UI_MARKUP_EXTENSIONS and HTML_COMMENT_CYRILLIC_RE.search(text):
+            return True
+        return False
+
+    @staticmethod
+    def _has_cyrillic_in_py_docstrings(text: str) -> bool:
+        for candidate in (text, textwrap.dedent(text)):
+            try:
+                tree = ast.parse(candidate)
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    doc = ast.get_docstring(node, clean=False)
+                    if doc and CYRILLIC_RE.search(doc):
+                        return True
+            return False
+        return bool(PY_DOCSTRING_FALLBACK_CYRILLIC_RE.search(text))
+
+    @staticmethod
+    def _exceeds_comment_density(text: str) -> tuple[int, int] | None:
+        non_empty = 0
+        comment_lines = 0
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            non_empty += 1
+            if PURE_NARRATING_COMMENT_RE.match(line):
+                comment_lines += 1
+        if non_empty < MIN_LINES_FOR_COMMENT_DENSITY:
+            return None
+        if comment_lines > max(6, int(non_empty * MAX_INLINE_COMMENT_RATIO)):
+            return (comment_lines, non_empty)
+        return None
+
+    @staticmethod
+    def _find_narrow_media_whitelist(ext: str, text: str) -> str | None:
+        if ext in UI_MARKUP_EXTENSIONS:
+            for match in NARROW_FILE_ACCEPT_RE.finditer(text):
+                attr = match.group(1).lower()
+                if "png" in attr and ("jpg" in attr or "jpeg" in attr):
+                    if "image/*" not in attr and "heic" not in attr:
+                        return (
+                            "ECOSYSTEM PARITY GATE: Narrow <input accept=...> lists PNG/JPEG while "
+                            "excluding iPhone/macOS '.heic'/'.heif' (or 'image/*'). Support the full "
+                            "real-world media class (including HEIC/HEIF/AVIF or 'image/*') and transcode "
+                            "host/server-side if needed."
+                        )
+        if ext in MODULAR_SOURCE_EXTENSIONS:
+            for match in NARROW_MEDIA_WHITELIST_RE.finditer(text):
+                body = match.group(1).lower()
+                if ".png" in body and (".jpg" in body or ".jpeg" in body) and "heic" not in body:
+                    return (
+                        "ECOSYSTEM PARITY GATE: Narrow hardcoded media/attachment extension whitelist "
+                        "lists PNG/JPEG while omitting iPhone/macOS '.heic'/'.heif'. Never ship toy "
+                        "extension guess-lists - classify dynamically (MIME / UTF-8 sniff / OS sips or "
+                        "pillow-heif transcode) across the full real-world file class."
+                    )
+        return None
+
+    @staticmethod
+    def is_test_file(base: str) -> bool:
+        return base.startswith("test_") or base.endswith("_test.py") or ".test." in base or ".spec." in base
+
+    @classmethod
+    def _is_exempt_from_line_cap(cls, lower_path: str, base: str) -> bool:
+        if cls.is_test_file(base):
+            return True
+        exempt_segments = (
+            "/migrations/",
+            "/vendor/",
+            "/node_modules/",
+            "/dist/",
+            "/build/",
+            "/scratch/",
+            "/tmp/",
+            "/appdata/local/temp/",
+        )
+        return any(seg in lower_path for seg in exempt_segments)

@@ -1,0 +1,29 @@
+---
+name: production-engineering
+description: >-
+  Proactive Principal-level production lifecycle planning with strict surgical scope. Activate on
+  background daemons, automated sync/rollout pipelines, storage/DB migrations, or infrastructure
+  features where concurrency, data safety, and cleanup lifecycles apply.
+---
+
+# Proportional End-to-End Production Lifecycle Protocol
+
+Match engineering depth **strictly to the touched subsystem** so tasks finish fast (`15-30m` max, never 2-hour monolith crawls) with zero follow-up fixes:
+
+- **Targeted UI / API / Parser / Bug Fix:** Keep *file* scope surgical (`1-4` touched files of that subsystem, never unrelated test suites), while making **conceptual coverage 100% complete across the entire equivalence class**: never fix just 1 file extension (`.heic`), 1 caller, or 1 symptom when sibling formats/callers/flows in that same module share the same narrow assumption. Verify host/OS parity (e.g. macOS `/usr/bin/sips`, UTF-8 content sniffing, concurrent human+agent focus/state preservation) and fix the whole class in one pass.
+- **New Daemon / Sync Pipeline / Rollout / Storage Feature:** Expand into the full production lifecycle for *that* subsystem and publish concise `update_steps` in the user's conversation language:
+
+1. **Inspect Live Ground Truth First:**
+   - Check any working manual specimen or live container/DB state *first* to extract exact working parameters.
+2. **Read the Touched Subsystem Cleanly:**
+   - Read modular files (`<= 1,600` lines) whole; on giant legacy files (`> 1,600` lines), list `class`/`def` line numbers via `ast`/`awk` and read 100% of the relevant functions/classes via `StartLine`/`EndLine` without dumping 10,000 lines of unrelated code into context.
+3. **Core Mechanism + Single-Flight, Optimistic Leases & Throttling:**
+   - Never hold DB transactions (`SELECT ... FOR UPDATE`) open across network/disk I/O: claim work via atomic `UPDATE ... WHERE (lease IS NULL OR lease < expired)` and write results with CAS fencing (`WHERE id = X AND lease = token`) so hung workers never clobber fresher state.
+   - Classify external checks into 3 states (`ALIVE / DEAD / UNKNOWN`): transient `5xx`/`429`/timeouts increment consecutive failures up to `error_threshold` without flipping valid entities to `DEAD`; never keep polling known-`DEAD`/`EXPIRED` entities; enforce per-account proxy/UA/session-jar isolation and strip query tokens from logged redirect URLs.
+   - Ship broker/socket timeout guards (`socket_timeout` > poll interval like `1s` `BRPOP`, `<` worker timeout) or startup checks inside the reusable module itself rather than only in example `settings.py`.
+4. **Zero-Data-Loss Upgrade & State Continuity:**
+   - Preserve existing user data, credentials, active sessions, and in-flight work across upgrades/restarts.
+5. **Lifecycle Closure: Cleanup & Deprecation Lock:**
+   - Prune unreferenced obsolete artifacts once the new version is healthy, block new instances on deprecated versions, keep temp `venv`/test DBs in scratchpad, and remove any stray artifacts (`db.sqlite3`, temp probes) before finishing.
+6. **Targeted Resilience Tests, Deploy & Live Check:**
+   - Run **targeted** unit/concurrency/security tests for the modified modules only (never unscoped full-monolith suites), deploy, and verify live health in seconds.

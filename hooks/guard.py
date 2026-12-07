@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""
+Universal Senior Engineering, Security & Apple UX Guard - CLI Hook Dispatcher (v3.16).
+
+Routes PreToolUse and Stop hook events to modular OOP policies:
+- dialogue_policy.py: DialoguePolicy (enforces reply-before-tools, step updates & zero flattery)
+- ai_footprint_policy.py: AiFootprintPolicy (zero AI names/authors in projects/git & zero AI CLIs on servers)
+- hallucination_guard.py: LongFileReadGuard, CodeHallucinationScanner, CitationLinkVerifier
+- shell_policy.py: ShellCommandPolicy & SubagentRoutingPolicy
+- file_policy.py: FileAuthoringPolicy
+- token_policy.py: TokenEfficiencyPolicy
+- ast_security_scanner.py: AstAndVulnerabilityScanner
+- stop_gate.py: TurnCompletionGate
+
+License: Apache-2.0
+"""
+from __future__ import annotations
+
+import os
+import sys
+from typing import Any
+
+HOOKS_DIR = os.path.dirname(os.path.abspath(__file__))
+if HOOKS_DIR not in sys.path:
+    sys.path.insert(0, HOOKS_DIR)
+
+from ai_footprint_policy import AiFootprintPolicy
+from browser_workflow_policy import BrowserAndWorkspacePolicy
+from dialogue_policy import DialoguePolicy
+from file_policy import FileAuthoringPolicy
+from hallucination_guard import LongFileReadGuard
+from models import GateVerdict, HookPayloadReader
+from root_cause_policy import RootCausePolicy
+from shell_policy import ShellCommandPolicy, SubagentRoutingPolicy
+from stop_gate import TurnCompletionGate
+from token_policy import TokenEfficiencyPolicy
+
+
+class GuardDispatcher:
+    """Routes hook invocations to the matching policy evaluator."""
+
+    @classmethod
+    def run_pre_tool(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        dialogue_verdict = DialoguePolicy.evaluate_pre_tool(payload)
+        if not dialogue_verdict.allowed:
+            return {"decision": "deny", "reason": dialogue_verdict.reason}
+
+        tool_call = payload.get("toolCall")
+        if not isinstance(tool_call, dict):
+            return {"decision": "allow"}
+
+        name = str(tool_call.get("name") or "")
+        args = tool_call.get("args")
+        if not isinstance(args, dict):
+            args = {}
+        last_user = str(payload.get("lastUserInput") or "")
+
+        verdict = GateVerdict(True)
+        if name == "read_file":
+            verdict = TokenEfficiencyPolicy.evaluate_read_file(args, payload)
+        elif name == "run_command":
+            cmd = str(args.get("CommandLine") or "")
+            cwd = str(payload.get("cwd") or "")
+            verdict = ShellCommandPolicy.evaluate(cmd, last_user, args=args, cwd=cwd)
+        elif name == "write_file":
+            path = str(args.get("Path") or "")
+            content = str(args.get("Content") or "")
+            verdict = AiFootprintPolicy.evaluate_file_write(path, content, last_user)
+            if verdict.allowed:
+                verdict = FileAuthoringPolicy.evaluate(
+                    path,
+                    content,
+                    is_new_full_write=not bool(args.get("Append")),
+                    last_user_input=last_user,
+                )
+        elif name == "edit_file":
+            path = str(args.get("Path") or "")
+            replacement = str(args.get("Replacement") or "")
+            target = str(args.get("Target") or "")
+            verdict = LongFileReadGuard.evaluate_edit(path, payload)
+            if verdict.allowed:
+                verdict = AiFootprintPolicy.evaluate_file_write(
+                    path, replacement, last_user, existing_target=target
+                )
+            if verdict.allowed:
+                verdict = FileAuthoringPolicy.evaluate(
+                    path,
+                    replacement,
+                    is_new_full_write=False,
+                    last_user_input=last_user,
+                )
+        elif name == "call_mcp_tool":
+            verdict = BrowserAndWorkspacePolicy.evaluate_pre_tool(name, args, payload)
+        elif name == "update_steps":
+            verdict = DialoguePolicy.evaluate_update_steps(args, last_user)
+        elif name == "invoke_subagent":
+            verdict = SubagentRoutingPolicy.evaluate(args)
+            if verdict.allowed:
+                verdict = TokenEfficiencyPolicy.evaluate_subagent_cost(args, payload)
+        elif name == "schedule":
+            verdict = ShellCommandPolicy.evaluate_schedule(args, last_user)
+
+        if not verdict.allowed:
+            return {"decision": "deny", "reason": verdict.reason}
+        if verdict.overwrite:
+            return {"decision": "allow", "overwrite": verdict.overwrite}
+        return {"decision": "allow"}
+
+    @classmethod
+    def dispatch(cls, mode: str) -> None:
+        payload = HookPayloadReader.read_stdin()
+        try:
+            if mode == "pre-invocation":
+                HookPayloadReader.emit(RootCausePolicy.evaluate_pre_invocation(payload))
+            elif mode == "pre-tool":
+                HookPayloadReader.emit(cls.run_pre_tool(payload))
+            elif mode == "post-invocation":
+                HookPayloadReader.emit({})
+            elif mode == "stop":
+                HookPayloadReader.emit(TurnCompletionGate.evaluate_stop(payload))
+            else:
+                HookPayloadReader.emit({"decision": "allow"})
+        except Exception:
+            HookPayloadReader.emit(
+                {} if mode in ("pre-invocation", "post-invocation") else {"decision": "allow"}
+            )
+
+
+if __name__ == "__main__":
+    cli_mode = sys.argv[1] if len(sys.argv) > 1 else "pre-tool"
+    GuardDispatcher.dispatch(cli_mode)

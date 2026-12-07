@@ -1,0 +1,508 @@
+"""
+Deterministic Anti-Hallucination Engine:
+1. LongFileReadGuard (PreToolUse): Blocks editing >800-line / >46KB files if EOF was never read.
+2. CodeHallucinationScanner (Stop): Catches undefined Python identifiers (NameError), hallucinated
+   relative/sibling module imports, hallucinated imported symbols, and dead JS/TS relative imports.
+3. CitationLinkVerifier (Stop): Catches hallucinated file:/// paths in assistant responses.
+"""
+from __future__ import annotations
+
+import ast
+import builtins
+import json
+import os
+import re
+import urllib.parse
+from typing import Any
+
+from models import GateVerdict
+from signature_verifier import PythonCallSignatureVerifier
+
+READ_FILE_LINE_CAP = 800
+READ_FILE_BYTE_CAP = 46080
+EOF_STRICT_MAX_LINES = 1600
+EOF_STRICT_MAX_BYTES = 92160
+MAX_TRANSCRIPT_SCAN_BYTES = 2 * 1024 * 1024
+
+BUILTIN_NAMES = frozenset(dir(builtins)) | frozenset(
+    {
+        "__file__",
+        "__name__",
+        "__doc__",
+        "__package__",
+        "__spec__",
+        "__annotations__",
+        "__all__",
+        "__path__",
+        "__cached__",
+        "__builtins__",
+    }
+)
+
+JS_EXTENSIONS = frozenset({".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"})
+JS_REL_IMPORT_RE = re.compile(
+    r"^\s*(?:import|export)\b[^\n;]*?\bfrom\s+['\"](\.\.?/[^'\"?#]+)['\"]|"
+    r"^\s*import\s+['\"](\.\.?/[^'\"?#]+)['\"]",
+    re.MULTILINE,
+)
+JS_RESOLVE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".css", ".scss", ".vue", ".svelte")
+
+FILE_LINK_RE = re.compile(r"\]\(file:///([^)#\s\"'`>]+)")
+
+
+class LongFileReadGuard:
+    """Blocks blind edits on large (>800 lines or >46KB) files when the tail to EOF was never read."""
+
+    @classmethod
+    def evaluate_edit(cls, path: str, payload: dict[str, Any]) -> GateVerdict:
+        if not path:
+            return GateVerdict(True)
+        norm_path = os.path.abspath(os.path.expanduser(path))
+        if not os.path.isfile(norm_path) or os.path.islink(norm_path):
+            return GateVerdict(True)
+
+        try:
+            with open(norm_path, "rb") as fh:
+                raw_bytes = fh.read()
+        except OSError:
+            return GateVerdict(True)
+
+        total_bytes = len(raw_bytes)
+        lines = raw_bytes.splitlines(keepends=True)
+        total_lines = len(lines)
+
+        if total_lines <= READ_FILE_LINE_CAP and total_bytes <= READ_FILE_BYTE_CAP:
+            return GateVerdict(True)
+
+        transcript_path = str(payload.get("transcriptPath") or "").strip()
+        if not transcript_path:
+            return GateVerdict(True)
+
+        expanded = os.path.expanduser(transcript_path)
+        if not os.path.isfile(expanded) or os.path.islink(expanded):
+            return GateVerdict(True)
+
+        is_giant_monolith = total_lines > EOF_STRICT_MAX_LINES or total_bytes > EOF_STRICT_MAX_BYTES
+        if cls._edit_read_satisfied(expanded, norm_path, lines, total_lines, is_giant_monolith):
+            return GateVerdict(True)
+
+        base = os.path.basename(norm_path)
+        if is_giant_monolith:
+            return GateVerdict(
+                False,
+                f"ANTI-HALLUCINATION TARGETED-READ GUARD: '{base}' is a {total_lines}-line legacy monolith "
+                "and its target lines are not in your live post-compaction context. Read only the specific "
+                "40-150 line region around your edit with StartLine/EndLine (do NOT read the whole monolith) "
+                "before calling edit_file.",
+            )
+        return GateVerdict(
+            False,
+            f"ANTI-HALLUCINATION LONG-FILE GUARD: '{base}' is {total_lines} lines ({total_bytes} bytes), "
+            f"exceeding the single read_file window ({READ_FILE_LINE_CAP} lines / {READ_FILE_BYTE_CAP} bytes), "
+            "and you have not read through to EOF yet. Read the remaining lines to EOF with StartLine/EndLine "
+            "or ByteOffset before editing so you never hallucinate or break unread code.",
+        )
+
+    @classmethod
+    def _edit_read_satisfied(
+        cls,
+        transcript_path: str,
+        norm_path: str,
+        lines: list[bytes],
+        total_lines: int,
+        is_giant_monolith: bool,
+    ) -> bool:
+        steps = _load_transcript_tail(transcript_path)
+        saw_any_read = False
+        saw_live_read = False
+        eof_covered = False
+        for step in steps:
+            if step.get("type") == "CHECKPOINT":
+                saw_live_read = False
+                eof_covered = False
+                continue
+            if step.get("status") == "ERROR":
+                continue
+            for tc in step.get("tool_calls") or ():
+                if not isinstance(tc, dict):
+                    continue
+                name = str(tc.get("name") or "")
+                args = _unwrap_args(tc.get("args"))
+                p = str(args.get("Path") or "").strip()
+                if not p or os.path.abspath(os.path.expanduser(p)) != norm_path:
+                    continue
+                if name == "write_file" and not args.get("Append"):
+                    saw_live_read = True
+                    eof_covered = True
+                elif name == "read_file":
+                    saw_any_read = True
+                    saw_live_read = True
+                    if cls._call_reaches_eof(args, lines, total_lines):
+                        eof_covered = True
+        if not saw_any_read:
+            return True
+        return saw_live_read if is_giant_monolith else eof_covered
+
+    @staticmethod
+    def _call_reaches_eof(args: dict[str, Any], lines: list[bytes], total_lines: int) -> bool:
+        start = max(1, int(args.get("StartLine") or 1))
+        end_raw = args.get("EndLine")
+        end = int(end_raw) if end_raw is not None and str(end_raw) != "" else total_lines
+        byte_offset = max(0, int(args.get("ByteOffset") or 0))
+        if end < total_lines:
+            return False
+        if total_lines - start + 1 > READ_FILE_LINE_CAP:
+            return False
+        slice_bytes = sum(len(line) for line in lines[start - 1 : total_lines])
+        return (slice_bytes - byte_offset) <= READ_FILE_BYTE_CAP
+
+
+class CodeHallucinationScanner:
+    """Static AST verifier catching hallucinated imports, symbols, and undefined Python identifiers."""
+
+    @classmethod
+    def audit_python_tree(cls, file_path: str, source: str, tree: ast.Module) -> str | None:
+        base = os.path.basename(file_path)
+        imp_err = cls._verify_python_imports(file_path, base, tree)
+        if imp_err:
+            return imp_err
+        undef_err = cls._verify_python_defined_names(base, source, tree)
+        if undef_err:
+            return undef_err
+        return PythonCallSignatureVerifier.audit_calls(
+            file_path, base, tree, cls._resolve_local_py_module
+        )
+
+    @classmethod
+    def audit_js_imports(cls, file_path: str, source: str) -> str | None:
+        base = os.path.basename(file_path)
+        cur_dir = os.path.dirname(file_path)
+        for match in JS_REL_IMPORT_RE.finditer(source):
+            spec = match.group(1) or match.group(2) or ""
+            if spec and not cls._js_target_exists(cur_dir, spec):
+                return (
+                    f"ANTI-HALLUCINATION IMPORT GATE: '{base}' imports relative path '{spec}' which "
+                    "does NOT exist on disk. Check actual filenames and fix the import."
+                )
+        return None
+
+    @classmethod
+    def _js_target_exists(cls, cur_dir: str, spec: str) -> bool:
+        raw = os.path.normpath(os.path.join(cur_dir, spec))
+        candidates = [raw]
+        root, ext = os.path.splitext(raw)
+        if ext in (".js", ".mjs", ".cjs"):
+            candidates.extend([root + ".ts", root + ".tsx", root + ".mts", root + ".cts"])
+        for suffix in JS_RESOLVE_EXTS:
+            candidates.append(raw + suffix)
+            candidates.append(os.path.join(raw, "index" + suffix))
+        return any(os.path.isfile(c) for c in candidates)
+
+    @classmethod
+    def _verify_python_imports(cls, file_path: str, base: str, tree: ast.Module) -> str | None:
+        cur_dir = os.path.dirname(file_path)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            target_file = cls._resolve_local_py_module(cur_dir, node.module, node.level)
+            if target_file == "__MISSING__":
+                label = ("." * node.level) + (node.module or "")
+                return (
+                    f"ANTI-HALLUCINATION IMPORT GATE: '{base}' (line {node.lineno}) imports from local "
+                    f"module '{label}' which does NOT exist on disk."
+                )
+            if not target_file:
+                continue
+            exported = cls._collect_module_exports(target_file)
+            if exported is None:
+                continue
+            pkg_dir = os.path.dirname(target_file) if os.path.basename(target_file) == "__init__.py" else None
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                if alias.name in exported:
+                    continue
+                if pkg_dir and (
+                    os.path.isfile(os.path.join(pkg_dir, f"{alias.name}.py"))
+                    or os.path.isdir(os.path.join(pkg_dir, alias.name))
+                ):
+                    continue
+                return (
+                    f"ANTI-HALLUCINATION SYMBOL GATE: '{base}' (line {node.lineno}) imports '{alias.name}' "
+                    f"from '{os.path.basename(target_file)}', which does NOT define '{alias.name}'. "
+                    "Read the target module and use its exact real symbol name."
+                )
+        return None
+
+    @staticmethod
+    def _resolve_local_py_module(cur_dir: str, module: str | None, level: int) -> str | None:
+        if level >= 1:
+            anchor = cur_dir
+            for _ in range(level - 1):
+                anchor = os.path.dirname(anchor)
+            rel_parts = module.split(".") if module else []
+            cand_base = os.path.join(anchor, *rel_parts)
+            if os.path.isfile(cand_base + ".py"):
+                return cand_base + ".py"
+            init_py = os.path.join(cand_base, "__init__.py")
+            if os.path.isfile(init_py):
+                return init_py
+            return "__MISSING__"
+
+        if module and "." not in module:
+            sibling = os.path.join(cur_dir, f"{module}.py")
+            if os.path.isfile(sibling):
+                return sibling
+        return None
+
+    @classmethod
+    def _collect_module_exports(cls, py_path: str) -> set[str] | None:
+        try:
+            with open(py_path, "r", encoding="utf-8") as fh:
+                src = fh.read()
+            mod_tree = ast.parse(src, filename=py_path)
+        except Exception:
+            return None
+        for node in mod_tree.body:
+            if isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
+                return None
+            if isinstance(node, ast.FunctionDef) and node.name == "__getattr__":
+                return None
+        if "globals()" in src:
+            return None
+        return _collect_scope_bindings(mod_tree.body)
+
+    @classmethod
+    def _verify_python_defined_names(cls, base: str, source: str, tree: ast.Module) -> str | None:
+        if "globals()" in source or "locals()" in source:
+            return None
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
+                return None
+
+        module_scope = BUILTIN_NAMES | _collect_scope_bindings(tree.body)
+        return _check_block_loads(base, tree.body, module_scope, in_class=False)
+
+
+class CitationLinkVerifier:
+    """Checks the final assistant response for hallucinated file:/// links."""
+
+    @classmethod
+    def verify_last_response(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+        saw_delete_cmd = False
+        last_response_text = ""
+        for step in turn_steps:
+            for tc in step.get("tool_calls") or ():
+                if isinstance(tc, dict) and tc.get("name") == "run_command":
+                    cmd = str(_unwrap_args(tc.get("args")).get("CommandLine") or "")
+                    if re.search(r"\b(?:rm|unlink|git\s+rm|mv)\b", cmd):
+                        saw_delete_cmd = True
+            if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
+                last_response_text = str(step.get("content") or "")
+
+        if not last_response_text or saw_delete_cmd:
+            return None
+
+        for match in FILE_LINK_RE.finditer(last_response_text):
+            unquoted = urllib.parse.unquote(match.group(1).lstrip("/"))
+            is_win_drive = bool(re.match(r"^[A-Za-z]:/", unquoted))
+            raw_p = unquoted if is_win_drive else ("/" + unquoted)
+            norm_slash = raw_p.replace("\\", "/").lower()
+            if (
+                "..." in raw_p
+                or "<" in raw_p
+                or norm_slash.startswith(("/tmp/", "/private/tmp/", "/path/to/", "/absolute/path/"))
+                or "/appdata/local/temp/" in norm_slash
+            ):
+                continue
+            check_p = raw_p.replace("/", os.sep) if (is_win_drive and os.name == "nt") else raw_p
+            if not os.path.exists(check_p):
+                return (
+                    f"ANTI-HALLUCINATION CITATION GATE: Your response cites 'file:///{unquoted}', which does "
+                    "NOT exist on disk. Verify the real file path before replying."
+                )
+        return None
+
+
+def _collect_scope_bindings(stmts: list[ast.stmt]) -> set[str]:
+    bound: set[str] = set()
+    for stmt in stmts:
+        _bind_from_node(stmt, bound)
+    return bound
+
+
+def _bind_from_node(node: ast.AST, bound: set[str]) -> None:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        bound.add(node.name)
+        for tp in getattr(node, "type_params", ()):
+            if hasattr(tp, "name"):
+                bound.add(tp.name)
+        return
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        for alias in node.names:
+            if alias.name != "*":
+                bound.add((alias.asname or alias.name).split(".")[0])
+        return
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(child.name)
+            continue
+        if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Param)):
+            bound.add(child.id)
+        elif isinstance(child, ast.ExceptHandler) and child.name:
+            bound.add(child.name)
+        elif isinstance(child, (ast.MatchAs, ast.MatchStar)) and getattr(child, "name", None):
+            bound.add(child.name)  # type: ignore[arg-type]
+        elif isinstance(child, ast.MatchMapping) and getattr(child, "rest", None):
+            bound.add(child.rest)  # type: ignore[arg-type]
+        _bind_from_node(child, bound)
+
+
+def _collect_func_scope(fn: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> set[str]:
+    bound: set[str] = set()
+    all_args = list(fn.args.posonlyargs) + list(fn.args.args) + list(fn.args.kwonlyargs)
+    for a in all_args:
+        bound.add(a.arg)
+    if fn.args.vararg:
+        bound.add(fn.args.vararg.arg)
+    if fn.args.kwarg:
+        bound.add(fn.args.kwarg.arg)
+    for tp in getattr(fn, "type_params", ()):
+        if hasattr(tp, "name"):
+            bound.add(tp.name)
+    if isinstance(fn, ast.Lambda):
+        _bind_from_node(fn.body, bound)
+    else:
+        bound.update(_collect_scope_bindings(fn.body))
+    return bound
+
+
+def _check_block_loads(base: str, nodes: list[ast.AST], visible: set[str], in_class: bool) -> str | None:
+    for node in nodes:
+        err = _check_expr_or_stmt(base, node, visible, in_class)
+        if err:
+            return err
+    return None
+
+
+def _check_expr_or_stmt(base: str, node: ast.AST, visible: set[str], in_class: bool) -> str | None:
+    if isinstance(node, ast.AnnAssign):
+        return _check_expr_or_stmt(base, node.value, visible, in_class) if node.value else None
+
+    if isinstance(node, ast.ClassDef):
+        for dec in node.decorator_list:
+            err = _check_expr_or_stmt(base, dec, visible, in_class)
+            if err:
+                return err
+        for b in node.bases:
+            err = _check_expr_or_stmt(base, b, visible, in_class)
+            if err:
+                return err
+        cls_visible = visible | _collect_scope_bindings(node.body)
+        for item in node.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                err = _check_function(base, item, visible)
+            else:
+                err = _check_expr_or_stmt(base, item, cls_visible, True)
+            if err:
+                return err
+        return None
+
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return _check_function(base, node, visible)
+
+    if isinstance(node, ast.Lambda):
+        fn_vis = visible | _collect_func_scope(node)
+        for d in list(node.args.defaults) + [x for x in node.args.kw_defaults if x]:
+            err = _check_expr_or_stmt(base, d, visible, in_class)
+            if err:
+                return err
+        return _check_expr_or_stmt(base, node.body, fn_vis, False)
+
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+        comp_vis = set(visible)
+        for gen in node.generators:
+            err = _check_expr_or_stmt(base, gen.iter, comp_vis, in_class)
+            if err:
+                return err
+            _bind_from_node(gen.target, comp_vis)
+            for cond in gen.ifs:
+                err = _check_expr_or_stmt(base, cond, comp_vis, in_class)
+                if err:
+                    return err
+        if isinstance(node, ast.DictComp):
+            return _check_expr_or_stmt(base, node.key, comp_vis, False) or _check_expr_or_stmt(
+                base, node.value, comp_vis, False
+            )
+        return _check_expr_or_stmt(base, node.elt, comp_vis, False)
+
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+        if node.id not in visible:
+            return (
+                f"ANTI-HALLUCINATION UNDEFINED SYMBOL GATE: '{base}' (line {node.lineno}) references "
+                f"undefined identifier '{node.id}' (guaranteed NameError at runtime). Define/import it "
+                "properly or use the real variable/function name."
+            )
+        return None
+
+    type_alias_cls = getattr(ast, "TypeAlias", None)
+    if type_alias_cls and isinstance(node, type_alias_cls):
+        return None
+
+    for child in ast.iter_child_nodes(node):
+        err = _check_expr_or_stmt(base, child, visible, in_class)
+        if err:
+            return err
+    return None
+
+
+def _check_function(base: str, fn: ast.FunctionDef | ast.AsyncFunctionDef, outer_visible: set[str]) -> str | None:
+    for dec in fn.decorator_list:
+        err = _check_expr_or_stmt(base, dec, outer_visible, False)
+        if err:
+            return err
+    for d in list(fn.args.defaults) + [x for x in fn.args.kw_defaults if x]:
+        err = _check_expr_or_stmt(base, d, outer_visible, False)
+        if err:
+            return err
+    fn_visible = outer_visible | _collect_func_scope(fn)
+    return _check_block_loads(base, list(fn.body), fn_visible, False)
+
+
+def _load_transcript_tail(path: str) -> list[dict[str, Any]]:
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            if size > MAX_TRANSCRIPT_SCAN_BYTES:
+                fh.seek(size - MAX_TRANSCRIPT_SCAN_BYTES)
+                fh.readline()
+            lines = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    out: list[dict[str, Any]] = []
+    for raw in lines:
+        s = raw.strip()
+        if not s:
+            continue
+        try:
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                out.append(obj)
+        except Exception:
+            continue
+    return out
+
+
+def _unwrap_args(raw_args: Any) -> dict[str, Any]:
+    if not isinstance(raw_args, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for k, v in raw_args.items():
+        if isinstance(v, str) and len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+            try:
+                out[k] = json.loads(v)
+                continue
+            except (json.JSONDecodeError, TypeError, ValueError):
+                pass
+        out[k] = v
+    return out

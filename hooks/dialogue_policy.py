@@ -1,0 +1,332 @@
+"""
+Enforces transparent, Claude-style step-by-step communication:
+1. First tool-calling response after USER_INPUT MUST include visible plain-language text
+   stating what is being checked/done first (never start working in silence).
+2. Never run 3+ consecutive tool-calling rounds in silence - require a brief 1-2 sentence
+   progress/finding update on phase transitions.
+3. Zero sycophantic praise or flattery openers in both tool steps and final replies.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import Any
+
+from models import EM_DASH_CHAR, GateVerdict, is_user_turn_boundary
+
+MAX_TAIL_BYTES = 1048576
+MAX_CONSECUTIVE_SILENT_PLANNER_STEPS = 2
+QUOTED_SPAN_RE = re.compile(r"(`[^`]*`|\"[^\"]*\"|'[^']*'|\u00ab[^\u00bb]*\u00bb)")
+
+SYCOPHANTIC_OPENERS = (
+    "\u043e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u0438\u0434\u0435\u044f",
+    "\u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u0430\u044f \u0438\u0434\u0435\u044f",
+    "\u043e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u043c\u044b\u0441\u043b\u044c",
+    "\u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u0430\u044f \u043c\u044b\u0441\u043b\u044c",
+    "\u0445\u043e\u0440\u043e\u0448\u0438\u0439 \u0432\u043e\u043f\u0440\u043e\u0441",
+    "\u043e\u0442\u043b\u0438\u0447\u043d\u044b\u0439 \u0432\u043e\u043f\u0440\u043e\u0441",
+    "\u0442\u044b \u0430\u0431\u0441\u043e\u043b\u044e\u0442\u043d\u043e \u043f\u0440\u0430\u0432",
+    "\u0432\u044b \u0430\u0431\u0441\u043e\u043b\u044e\u0442\u043d\u043e \u043f\u0440\u0430\u0432\u044b",
+    "\u0442\u044b \u043f\u0440\u0430\u0432,",
+    "\u0442\u044b \u043f\u0440\u0430\u0432.",
+    "\u0442\u044b \u043f\u0440\u0430\u0432 -",
+    "\u0432\u044b \u043f\u0440\u0430\u0432\u044b,",
+    "\u043f\u0440\u0435\u0442\u0435\u043d\u0437\u0438\u044f \u043f\u043e \u0434\u0435\u043b\u0443",
+    "\u0441\u043f\u0440\u0430\u0432\u0435\u0434\u043b\u0438\u0432\u043e\u0435 \u0437\u0430\u043c\u0435\u0447\u0430\u043d\u0438\u0435",
+    "great idea",
+    "excellent point",
+    "good question",
+    "good catch",
+    "fair point",
+    "you're absolutely right",
+    "you are absolutely right",
+    "you're right,",
+    "you're right.",
+    "you are right,",
+    "you are right.",
+)
+
+FENCED_BLOCK_RE = re.compile(r"```([A-Za-z0-9_+-]*)[ \t]*\n([\s\S]*?)```")
+SHELL_FENCE_LANGS = frozenset(
+    {"", "bash", "sh", "zsh", "shell", "console", "text", "txt", "cmd", "powershell"}
+)
+INLINE_CODE_RE = re.compile(r"`([^`\n]{8,})`")
+RUN_INSTRUCTION_RE = re.compile(
+    r"(?:\b(?:run|execute|paste)\b|\u0437\u0430\u043f\u0443\u0441\u0442[\u0438\u0442\u0435]|"
+    r"\u0432\u044b\u043f\u043e\u043b\u043d[\u0438\u0442\u0435]|\u0432\u0432\u0435\u0434[\u0438\u0442\u0435])",
+    re.IGNORECASE,
+)
+DISRUPTIVE_USER_CMD_RE = re.compile(
+    r"(?:--restart(?:-[a-z0-9_-]+|\b)|\b(?:killall|pkill|reboot|shutdown)\b|"
+    r"\bosascript\b[^\n]*\bquit\b|"
+    r"\b(?:brew\s+services|systemctl|service)\s+(?:restart|stop)\b|"
+    r"\bdocker(?:\s+compose|-compose)\s+(?:down|restart)\b|"
+    r"\blaunchctl\s+(?:load|bootstrap|bootout|unload|kickstart)\b|"
+    r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f\b)",
+    re.IGNORECASE,
+)
+WARNING_PROSE_RE = re.compile(
+    r"(?:\b(?:restart|reboot|close|quit|kill|stop|drop|delete|wipe|reset|warning|caution|convenient|disrupt)\w*|"
+    r"\u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0441\u0442|\u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437|"
+    r"\u0437\u0430\u043a\u0440\u043e|\u043e\u0441\u0442\u0430\u043d\u043e\u0432|\u0443\u0434\u0430\u043b|"
+    r"\u0441\u0431\u0440\u043e\u0441|\u043f\u0440\u0435\u0440\u0432|\u0432\u044b\u043a\u043b\u044e\u0447|"
+    r"\u0432\u043d\u0438\u043c\u0430\u043d|\u043e\u0441\u0442\u043e\u0440\u043e\u0436\u043d|\u0443\u0434\u043e\u0431\u043d\u043e)",
+    re.IGNORECASE,
+)
+
+
+class DialoguePolicy:
+    """Blocks silent black-box tool execution and sycophantic praise openers."""
+
+    @classmethod
+    def evaluate_pre_tool(cls, payload: dict[str, Any]) -> GateVerdict:
+        transcript_path = str(payload.get("transcriptPath") or "").strip()
+        if not transcript_path:
+            return GateVerdict(True)
+
+        expanded = os.path.expanduser(transcript_path)
+        if not os.path.isfile(expanded) or os.path.islink(expanded):
+            return GateVerdict(True)
+
+        turn_steps = cls._read_turn_steps(expanded)
+        if not turn_steps:
+            return GateVerdict(True)
+
+        planner_steps = [
+            s for s in turn_steps if s.get("type") == "PLANNER_RESPONSE" and s.get("tool_calls")
+        ]
+        if not planner_steps:
+            return GateVerdict(True)
+
+        latest = planner_steps[-1]
+
+        latest_text = str(latest.get("content") or "").strip()
+        if latest_text:
+            flattery_err = cls.check_no_flattery(latest_text)
+            if flattery_err:
+                return GateVerdict(False, flattery_err)
+            return GateVerdict(True)
+
+        if len(planner_steps) == 1:
+            return GateVerdict(
+                False,
+                "DIALOGUE GATE: Never start running tools in silence! First write 1-2 short, plain "
+                "sentences to the user (strictly zero praise/flattery) stating what you are checking "
+                "or doing right now alongside your initial tool calls.",
+            )
+
+        if cls._woke_from_background_task_silently(turn_steps):
+            return GateVerdict(
+                False,
+                "DIALOGUE GATE: A background task just completed or hit its progress watchdog. Never "
+                "continue silently after a task wakeup - write 1-2 plain sentences reporting live task "
+                "progress or outcome alongside your next tool call.",
+            )
+
+        trailing_silent = 0
+        for ps in reversed(planner_steps):
+            if str(ps.get("content") or "").strip():
+                break
+            trailing_silent += 1
+
+        if trailing_silent > MAX_CONSECUTIVE_SILENT_PLANNER_STEPS:
+            return GateVerdict(
+                False,
+                "DIALOGUE GATE: Do not execute 3+ tool rounds in silence. Output 1-2 short, plain "
+                "sentences in '[finding/fact] -> [what it proves or rules out] -> [next check]' format "
+                "(zero flattery) alongside your tool call.",
+            )
+
+        return GateVerdict(True)
+
+    SCRIPT_FAMILIES: tuple[tuple[str, re.Pattern[str]], ...] = (
+        ("Cyrillic", re.compile(r"[\u0400-\u04FF]")),
+        ("Hebrew", re.compile(r"[\u0590-\u05FF]")),
+        ("Arabic", re.compile(r"[\u0600-\u06FF]")),
+        ("CJK", re.compile(r"[\u3040-\u30FF\u3400-\u9FFF]")),
+        ("Hangul", re.compile(r"[\uAC00-\uD7AF]")),
+        ("Greek", re.compile(r"[\u0370-\u03FF]")),
+    )
+
+    @classmethod
+    def _detect_dominant_non_latin_script(cls, text: str) -> tuple[str, re.Pattern[str]] | None:
+        cleaned = FENCED_BLOCK_RE.sub(" ", text or "")
+        cleaned = INLINE_CODE_RE.sub(" ", cleaned)
+        cleaned = re.sub(r"https?://\S+|/[\w./-]+", " ", cleaned)
+        best_name = ""
+        best_pat: re.Pattern[str] | None = None
+        best_count = 0
+        for script_name, pat in cls.SCRIPT_FAMILIES:
+            count = len(pat.findall(cleaned))
+            if count > best_count:
+                best_count = count
+                best_name = script_name
+                best_pat = pat
+        if best_count >= 2 and best_pat is not None:
+            return (best_name, best_pat)
+        return None
+
+    @classmethod
+    def evaluate_update_steps(cls, args: dict[str, Any], last_user_input: str) -> GateVerdict:
+        raw_steps = args.get("steps")
+        steps: list[Any] = []
+        if isinstance(raw_steps, list):
+            steps = raw_steps
+        elif isinstance(raw_steps, str):
+            try:
+                parsed = json.loads(raw_steps)
+                if isinstance(parsed, list):
+                    steps = parsed
+            except Exception:
+                return GateVerdict(True)
+        if not steps:
+            return GateVerdict(True)
+
+        titles = [str(s.get("title") or "") for s in steps if isinstance(s, dict)]
+        detected = cls._detect_dominant_non_latin_script(last_user_input)
+        if detected and titles:
+            script_name, script_pat = detected
+            if not any(script_pat.search(t) for t in titles):
+                return GateVerdict(
+                    False,
+                    f"STEP LANGUAGE GATE: Mirror the user's conversation language ({script_name} script) "
+                    "in update_steps titles (2-6 concise words, zero U+2014 em-dashes).",
+                )
+        if any(EM_DASH_CHAR in t for t in titles):
+            cleaned = [
+                {**s, "title": str(s.get("title") or "").replace(EM_DASH_CHAR, "-")}
+                if isinstance(s, dict)
+                else s
+                for s in steps
+            ]
+            return GateVerdict(True, overwrite={**args, "steps": cleaned})
+        return GateVerdict(True)
+
+    @classmethod
+    def verify_last_response_no_flattery(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+        last_text = ""
+        for step in turn_steps:
+            if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
+                last_text = str(step.get("content") or "").strip()
+        if not last_text:
+            return None
+        flat_err = cls.check_no_flattery(last_text)
+        if flat_err:
+            return flat_err
+        prose_without_fences = FENCED_BLOCK_RE.sub(" ", last_text)
+        if EM_DASH_CHAR in prose_without_fences:
+            return (
+                "ZERO EM-DASH GATE: Literal em-dash character (U+2014) found in your final response. "
+                "Rewrite your response replacing every U+2014 em-dash with a regular hyphen ('-')."
+            )
+        return None
+
+    @classmethod
+    def verify_disruptive_command_warnings(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+        last_text = ""
+        for step in turn_steps:
+            if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
+                last_text = str(step.get("content") or "").strip()
+        if not last_text:
+            return None
+
+        prose = FENCED_BLOCK_RE.sub(" ", last_text)
+        prose = INLINE_CODE_RE.sub(" ", prose)
+
+        has_disruptive_cmd = False
+        for match in FENCED_BLOCK_RE.finditer(last_text):
+            lang = (match.group(1) or "").strip().lower()
+            body = match.group(2) or ""
+            if lang in SHELL_FENCE_LANGS and DISRUPTIVE_USER_CMD_RE.search(body):
+                has_disruptive_cmd = True
+                break
+
+        if not has_disruptive_cmd and RUN_INSTRUCTION_RE.search(prose):
+            for match in INLINE_CODE_RE.finditer(last_text):
+                if DISRUPTIVE_USER_CMD_RE.search(match.group(1) or ""):
+                    has_disruptive_cmd = True
+                    break
+
+        if not has_disruptive_cmd:
+            return None
+
+        if WARNING_PROSE_RE.search(prose):
+            return None
+
+        return (
+            "SIDE-EFFECT WARNING GATE: Your reply gives the user a disruptive command "
+            "(restart/kill/stop/delete/autostart) without explicitly warning them in plain prose "
+            "beforehand. Clearly state what will be restarted, closed, or deleted and tell the user "
+            "to run it when convenient."
+        )
+
+    @staticmethod
+    def check_no_flattery(text: str) -> str | None:
+        head = QUOTED_SPAN_RE.sub(" ", text[:160]).lower()
+        for phrase in SYCOPHANTIC_OPENERS:
+            if phrase in head:
+                return (
+                    "ZERO-FLATTERY GATE: Remove sycophantic praise/filler from your opening sentence "
+                    "and state the concrete action or finding directly."
+                )
+        return None
+
+    @staticmethod
+    def _read_turn_steps(path: str) -> list[dict[str, Any]]:
+        try:
+            size = os.path.getsize(path)
+            with open(path, "rb") as fh:
+                if size > MAX_TAIL_BYTES:
+                    fh.seek(size - MAX_TAIL_BYTES)
+                    fh.readline()
+                lines = fh.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+
+        parsed: list[dict[str, Any]] = []
+        last_user_idx = -1
+        for raw in lines:
+            s = raw.strip()
+            if not s:
+                continue
+            try:
+                obj = json.loads(s)
+            except Exception:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            parsed.append(obj)
+            if is_user_turn_boundary(obj):
+                last_user_idx = len(parsed) - 1
+
+        return parsed[last_user_idx + 1 :] if last_user_idx >= 0 else parsed
+
+    NON_TASK_SYSTEM_NOTICES = (
+        "[CHROME_SIDE_PANEL_CONTEXT]",
+        "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]",
+        "Plan mode is off:",
+        "Plan mode is on:",
+        "[Notice] All your subagents and background tasks have been stopped",
+        "BROWSER_HOST_FACTS",
+    )
+
+    @classmethod
+    def _woke_from_background_task_silently(cls, turn_steps: list[dict[str, Any]]) -> bool:
+        last_wakeup_idx = -1
+        saw_prior_planner = False
+        for idx, step in enumerate(turn_steps):
+            stype = step.get("type")
+            if stype == "PLANNER_RESPONSE" and step.get("tool_calls"):
+                saw_prior_planner = True
+            elif stype == "SYSTEM_MESSAGE" and saw_prior_planner:
+                content = str(step.get("content") or "")
+                if not any(marker in content for marker in cls.NON_TASK_SYSTEM_NOTICES):
+                    last_wakeup_idx = idx
+        if last_wakeup_idx < 0:
+            return False
+        post_wakeup_planners = [
+            s for s in turn_steps[last_wakeup_idx + 1 :]
+            if s.get("type") == "PLANNER_RESPONSE" and s.get("tool_calls")
+        ]
+        return len(post_wakeup_planners) == 1 and not str(post_wakeup_planners[0].get("content") or "").strip()

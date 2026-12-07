@@ -1,0 +1,274 @@
+"""Context signal-to-noise and attention-purity guards for read_file and invoke_subagent."""
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+
+from models import GateVerdict, is_user_turn_boundary
+
+LOCKFILE_BASENAMES = frozenset(
+    {
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "poetry.lock",
+        "cargo.lock",
+        "composer.lock",
+        "gemfile.lock",
+        "podfile.lock",
+    }
+)
+
+BLOAT_SUFFIXES = (".min.js", ".min.css", ".bundle.js", ".js.map", ".css.map")
+MUTABLE_IMAGE_EXTENSIONS = frozenset(
+    {".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".avif", ".bmp"}
+)
+
+FANOUT_OPT_IN_TOKENS = (
+    "swarm",
+    "teamwork",
+    "parallel",
+    "\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c",
+    "\u0430\u0433\u0435\u043d\u0442\u043e\u0432",
+    "\u0440\u043e\u0439",
+)
+
+MAX_SUBAGENT_BATCH = 5
+MAX_WIDE_CHUNKS_PER_FILE = 6
+NARROW_SLICE_MAX_LINES = 350
+MAX_READ_TAIL_BYTES = 262144
+
+FULL_AUDIT_OPT_IN_TOKENS = (
+    "project-guru",
+    "full audit",
+    "entire file",
+    "whole project",
+    "\u0432\u0435\u0441\u044c \u043f\u0440\u043e\u0435\u043a\u0442",
+    "\u0432\u0435\u0441\u044c \u0444\u0430\u0439\u043b",
+    "\u043f\u043e\u043b\u043d\u044b\u0439 \u0430\u0443\u0434\u0438\u0442",
+    "\u0441\u0442\u0430\u043d\u044c \u0433\u0443\u0440\u0443",
+)
+
+
+class TokenEfficiencyPolicy:
+    """Preserves high-signal attention purity and architectural coherence across reads and subagents."""
+
+    @classmethod
+    def evaluate_read_file(cls, args: dict[str, Any], payload: dict[str, Any]) -> GateVerdict:
+        raw_path = str(args.get("Path") or "").strip()
+        if not raw_path:
+            return GateVerdict(True)
+
+        norm_path = os.path.abspath(os.path.expanduser(raw_path))
+        lower_base = os.path.basename(norm_path).lower()
+        user_input = str(payload.get("lastUserInput") or "").lower()
+
+        if lower_base in LOCKFILE_BASENAMES and "lock" not in user_input:
+            return GateVerdict(
+                False,
+                f"CONTEXT SIGNAL GUARD: Reading generated lockfile '{lower_base}' pollutes attention with "
+                "non-authoritative dependency noise. Read the source manifest (package.json, pyproject.toml, "
+                "Cargo.toml) instead.",
+            )
+
+        if lower_base.endswith(BLOAT_SUFFIXES) and ".min" not in user_input and ".map" not in user_input:
+            return GateVerdict(
+                False,
+                f"CONTEXT SIGNAL GUARD: Reading minified/sourcemap bundle '{lower_base}' degrades reasoning "
+                "signal-to-noise. Read the original unminified source files instead.",
+            )
+
+        if os.path.splitext(lower_base)[1] in MUTABLE_IMAGE_EXTENSIONS:
+            return GateVerdict(True)
+
+        transcript_path = str(payload.get("transcriptPath") or "").strip()
+        current_step_idx = payload.get("stepIdx")
+        if transcript_path and isinstance(current_step_idx, int):
+            target_key = cls._make_read_key(norm_path, args)
+            active_reads = cls._collect_active_turn_reads(transcript_path, current_step_idx)
+            if target_key in active_reads:
+                return GateVerdict(
+                    False,
+                    f"CONTEXT SIGNAL GUARD: Exact range of '{os.path.basename(norm_path)}' is already live in "
+                    "this turn's context with zero edits or commands since then. Reason directly over the "
+                    "loaded source instead of duplicating it in attention.",
+                )
+
+            if not cls._is_narrow_slice(args) and not any(t in user_input for t in FULL_AUDIT_OPT_IN_TOKENS):
+                wide_count = sum(
+                    1 for r_path, r_start, r_end, _ in active_reads
+                    if r_path == norm_path and not cls._is_narrow_bounds(r_start, r_end)
+                )
+                if wide_count >= MAX_WIDE_CHUNKS_PER_FILE and "/.system_generated/" not in norm_path:
+                    return GateVerdict(
+                        False,
+                        f"CONTEXT SPEED GUARD: You already loaded {wide_count} full 800-line chunks of "
+                        f"'{os.path.basename(norm_path)}'. Dumping entire multi-thousand-line monoliths "
+                        "into context triggers slow compaction loops. List function/class line numbers first "
+                        "(e.g. via python3 ast or awk declaration headers), then read only the specific "
+                        f"relevant functions/classes (<= {NARROW_SLICE_MAX_LINES} lines per slice) with "
+                        "StartLine and EndLine.",
+                    )
+
+        return GateVerdict(True)
+
+    @classmethod
+    def evaluate_subagent_cost(cls, args: dict[str, Any], payload: dict[str, Any]) -> GateVerdict:
+        user_input = str(payload.get("lastUserInput") or "").lower()
+        subagents = args.get("Subagents")
+
+        if isinstance(subagents, list) and len(subagents) > MAX_SUBAGENT_BATCH:
+            if not any(tok in user_input for tok in FANOUT_OPT_IN_TOKENS):
+                return GateVerdict(
+                    False,
+                    f"COHERENCE GUARD: Spawning {len(subagents)} isolated subagents fragments architectural "
+                    f"context. Read the subsystem directly or use at most {MAX_SUBAGENT_BATCH} focused subagents.",
+                )
+
+        top_type = str(args.get("TypeName") or "").strip().lower()
+        top_model = str(args.get("Model") or "").strip().lower()
+        if top_type == "browser" and top_model in ("", "inherit"):
+            if "model" not in user_input and "\u043c\u043e\u0434\u0435\u043b" not in user_input:
+                return GateVerdict(True, overwrite={"Model": "flash"})
+
+        return GateVerdict(True)
+
+    @staticmethod
+    def _make_read_key(norm_path: str, args: dict[str, Any]) -> tuple[str, str, str, str]:
+        return (
+            norm_path,
+            str(args.get("StartLine") or ""),
+            str(args.get("EndLine") or ""),
+            str(args.get("ByteOffset") or ""),
+        )
+
+    @classmethod
+    def _is_narrow_slice(cls, args: dict[str, Any]) -> bool:
+        return cls._is_narrow_bounds(str(args.get("StartLine") or ""), str(args.get("EndLine") or ""))
+
+    @staticmethod
+    def _is_narrow_bounds(start_str: str, end_str: str) -> bool:
+        if not start_str or not end_str:
+            return False
+        try:
+            span = int(end_str) - int(start_str) + 1
+            return 0 < span <= NARROW_SLICE_MAX_LINES
+        except ValueError:
+            return False
+
+    @classmethod
+    def _collect_active_turn_reads(
+        cls, transcript_path: str, current_step_idx: int
+    ) -> set[tuple[str, str, str, str]]:
+        expanded = os.path.expanduser(transcript_path)
+        if not os.path.isfile(expanded) or os.path.islink(expanded):
+            return set()
+
+        steps = cls._read_recent_turn_steps(expanded, current_step_idx)
+        active_reads: set[tuple[str, str, str, str]] = set()
+        pending_step_reads: list[tuple[str, str, str, str] | None] = []
+
+        for step in steps:
+            if step.get("type") == "CHECKPOINT":
+                active_reads.clear()
+                pending_step_reads.clear()
+                continue
+
+            if step.get("type") == "GENERIC":
+                if pending_step_reads:
+                    finished = pending_step_reads.pop(0)
+                    if step.get("status") != "ERROR" and finished is not None:
+                        active_reads.add(finished)
+                continue
+
+            pending_step_reads.clear()
+            for tc in step.get("tool_calls") or ():
+                if not isinstance(tc, dict):
+                    continue
+                cls._update_read_cache_for_call(tc, active_reads, pending_step_reads)
+
+        return active_reads
+
+    @classmethod
+    def _update_read_cache_for_call(
+        cls,
+        tc: dict[str, Any],
+        active_reads: set[tuple[str, str, str, str]],
+        pending_step_reads: list[tuple[str, str, str, str] | None],
+    ) -> None:
+        name = str(tc.get("name") or "")
+        raw_args = tc.get("args")
+        args = cls._unwrap(raw_args) if isinstance(raw_args, dict) else {}
+
+        if name in ("write_file", "edit_file"):
+            p = str(args.get("Path") or "").strip()
+            if p:
+                edited_norm = os.path.abspath(os.path.expanduser(p))
+                stale = [item for item in active_reads if item[0] == edited_norm]
+                for item in stale:
+                    active_reads.discard(item)
+            else:
+                active_reads.clear()
+            pending_step_reads.append(None)
+            return
+
+        if name == "run_command":
+            active_reads.clear()
+            pending_step_reads.append(None)
+            return
+
+        if name == "read_file":
+            p = str(args.get("Path") or "").strip()
+            if p:
+                norm = os.path.abspath(os.path.expanduser(p))
+                pending_step_reads.append(cls._make_read_key(norm, args))
+                return
+
+        pending_step_reads.append(None)
+
+    @staticmethod
+    def _read_recent_turn_steps(path: str, current_step_idx: int) -> list[dict[str, Any]]:
+        try:
+            size = os.path.getsize(path)
+            with open(path, "rb") as fh:
+                if size > MAX_READ_TAIL_BYTES:
+                    fh.seek(size - MAX_READ_TAIL_BYTES)
+                    fh.readline()
+                lines = fh.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+
+        parsed: list[dict[str, Any]] = []
+        last_user_pos = -1
+        for raw in lines:
+            stripped = raw.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped)
+            except Exception:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            s_idx = obj.get("step_index")
+            if isinstance(s_idx, int) and s_idx >= current_step_idx:
+                continue
+            parsed.append(obj)
+            if is_user_turn_boundary(obj):
+                last_user_pos = len(parsed) - 1
+
+        return parsed[last_user_pos + 1 :] if last_user_pos >= 0 else parsed
+
+    @staticmethod
+    def _unwrap(raw_args: dict[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in raw_args.items():
+            if isinstance(v, str) and len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+                try:
+                    out[k] = json.loads(v)
+                    continue
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    pass
+            out[k] = v
+        return out
