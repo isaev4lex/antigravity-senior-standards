@@ -311,7 +311,7 @@ class SlashCommandAutoRouter:
         cls._route_engineering_modes(
             user_input, explicit_cmds, is_career_search, recurring_bug, plugin_root, directives
         )
-        cls._route_orchestration_modes(user_input, explicit_cmds, is_career_search, directives)
+        cls._route_orchestration_modes(user_input, explicit_cmds, is_career_search, payload, directives)
         cls._route_dynamic_installed_skills(user_input, explicit_cmds, payload, directives)
 
         if latest_context_tokens >= COMPACT_ADVISORY_TOKEN_THRESHOLD and "compact" not in explicit_cmds:
@@ -387,6 +387,7 @@ class SlashCommandAutoRouter:
         user_input: str,
         explicit_cmds: set[str],
         is_career_search: bool,
+        payload: dict[str, Any],
         directives: list[str],
     ) -> None:
         if "plan" not in explicit_cmds and not is_career_search and PLAN_FIRST_EXPLICIT_RE.search(user_input):
@@ -403,18 +404,19 @@ class SlashCommandAutoRouter:
                 "design questions via 'ask_question' with your '(Recommended)' option listed first."
             )
 
-        is_exhaustive = CampaignExecutionPolicy.is_exhaustive_execution_prompt(user_input)
+        is_exhaustive = CampaignExecutionPolicy.is_active_exhaustive_session(
+            user_input, str(payload.get("transcriptPath") or "")
+        )
         if not ({"run-workflow", "teamwork", "swarm"} & explicit_cmds) and (
             is_exhaustive or WORKFLOW_OR_TEAMWORK_RE.search(user_input)
         ):
             wf_md = os.path.expanduser("~/.gemini/antigravity/builtin/skills/run-workflow/SKILL.md")
             directives.append(
                 f"AUTO-SLASH [/run-workflow & /teamwork ACTIVATED]: High-throughput parallel multi-agent execution "
-                f"enabled. Read '{wf_md}' on Turn 1 and orchestrate disjoint worker slices via 'run_workflow' "
-                "(waves of 6-10 concurrent `agent(..., type_name='self', role=..., schema=...)` calls inside "
-                "`await parallel(wave, ...)` loops scaling across dozens/100+ items, where every worker catches site "
-                "errors and returns structured JSON via `finish` so 1 failed target never cancels siblings) or "
-                "parallel 'invoke_subagent' lanes (never call 'swarm' unless the user explicitly typed '/swarm')."
+                "enabled. Fan out waves of 6-12 concurrent `invoke_subagent(TypeName='self', Model='inherit')` "
+                f"workers directly (or read '{wf_md}' and run `await parallel(wave, ...)` with `model='inherit'`, "
+                "catching site errors via `finish` so 1 failed target never cancels siblings) - ALWAYS keep "
+                "`Model='inherit'` (never downgrade to flash/flash_lite, and never call 'swarm' without '/swarm')."
             )
 
         if not ({"schedule", "automation"} & explicit_cmds) and SCHEDULE_OR_AUTOMATION_RE.search(user_input):

@@ -1932,4 +1932,60 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             )
             self.assertEqual(stop_res.get("decision"), "allow")
 
+            # Same-model inheritance enforcement for invoke_subagent & run_workflow
+            from campaign_policy import CampaignExecutionPolicy
+            from guard import GuardDispatcher
+
+            sub_downgrade = GuardDispatcher.run_pre_tool(
+                {
+                    "toolCall": {
+                        "name": "invoke_subagent",
+                        "args": {"TypeName": "self", "Model": "flash_lite", "Role": "Worker", "Prompt": "Apply"},
+                    },
+                    "lastUserInput": "Continue searching",
+                }
+            )
+            self.assertEqual(sub_downgrade, {"decision": "allow", "overwrite": {"Model": "inherit"}})
+
+            wf_downgrade = GuardDispatcher.run_pre_tool(
+                {
+                    "toolCall": {
+                        "name": "run_workflow",
+                        "args": {
+                            "Script": 'await agent("Run slice", {"type":"string"}, model="flash_lite")',
+                            "Description": "Batch wave",
+                        },
+                    },
+                    "lastUserInput": "Continue searching",
+                }
+            )
+            self.assertEqual(wf_downgrade.get("decision"), "allow")
+            self.assertIn('model="inherit"', wf_downgrade["overwrite"]["Script"])
+
+            # Natural Russian resume ("search & continue" or bare "continue" in prior exhaustive session)
+            ru_keep_searching = "\u0438\u0449\u0438 \u0440\u0430\u0431\u043e\u0442\u0443 \u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439"
+            self.assertTrue(CampaignExecutionPolicy.is_exhaustive_execution_prompt(ru_keep_searching))
+
+            sess_tr = os.path.join(tmp, "resume_session.jsonl")
+            bare_resume_ru = "\u041f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439"
+            sess_steps = [
+                {
+                    "step_index": 1,
+                    "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT",
+                    "content": "Search everywhere non-stop! First priority tier 1, second priority tier 2, 100% remote abroad.",
+                },
+                {"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Paused on socket."},
+                {"step_index": 3, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": bare_resume_ru},
+            ]
+            with open(sess_tr, "w", encoding="utf-8") as fh:
+                for st in sess_steps:
+                    fh.write(json.dumps(st) + "\n")
+
+            self.assertTrue(CampaignExecutionPolicy.is_active_exhaustive_session(bare_resume_ru, sess_tr))
+            resumed_dirs = "\n".join(CampaignExecutionPolicy.build_pre_invocation_directives(bare_resume_ru, sess_tr))
+            self.assertIn("EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION", resumed_dirs)
+            self.assertIn("MULTI-CONSTRAINT PREDICATE COMPILER", resumed_dirs)
+
+
 

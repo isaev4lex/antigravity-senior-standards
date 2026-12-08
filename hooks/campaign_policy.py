@@ -1,13 +1,19 @@
 """Universal multi-constraint compilation, workspace/skill memory grounding, and autonomous wave continuation."""
 from __future__ import annotations
 
+import json
+import os
 import re
 from typing import Any
+
+from models import is_user_turn_boundary
 
 CAMPAIGN_GATE_MARKER = "SENIOR-STANDARDS EXHAUSTIVE EXECUTION CONTINUATION GATE"
 MAX_EXHAUSTIVE_WAVES_PER_TURN = 18
 EXHAUSTIVE_CONTEXT_TOKEN_CEILING = 190000
 MIN_ACTIONS_BEFORE_EXHAUSTION_CLAIM = 14
+SESSION_HEAD_SCAN_BYTES = 196608
+SESSION_TAIL_SCAN_BYTES = 393216
 
 CHROME_PASSIVE_ONLY = frozenset({"chrome_detach", "chrome_status"})
 SOURCE_CODE_EXTS = frozenset({".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".c", ".cpp"})
@@ -34,13 +40,16 @@ PAUSE_OR_READONLY_PROMPT_RE = re.compile(
 EXHAUSTIVE_EXECUTION_RE = re.compile(
     r"(?:"
     r"\b(?:non[- ]?stop|without\s+(?:a\s+)?(?:break|stopping|pausing)|do\s+not\s+stop|don'?t\s+stop|"
-    r"keep\s+(?:going|searching|applying|processing|running)\s+until|"
+    r"keep\s+(?:going|searching|applying|processing|running|sending)\b|"
+    r"continue\s+(?:searching|applying|processing|sending|scanning)\b|"
     r"(?:search|apply|process|audit|migrate|scan)\s+everywhere|"
     r"all\s+matching\s+(?:jobs|roles|items|listings|records|endpoints|targets)|"
     r"until\s+(?:rate[- ]?limit\w*|exhausted|none\s+left|every\s+single))|"
     r"\b(?:\u0431\u0435\u0437\s+\u043f\u0435\u0440\u0435\u0440\u044b\u0432\w*|\u0431\u0435\u0437\s+\u043e\u0441\u0442\u0430\u043d\u043e\u0432\w*|"
     r"\u0431\u0435\u0437\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043e\u0447\u043d\w*|\u043d\u043e\u043d[- ]?\u0441\u0442\u043e\u043f\w*|"
     r"\u043d\u0435\s+\u043e\u0441\u0442\u0430\u043d\u0430\u0432\u043b\u0438\u0432\u0430\u0439\u0441\u044f|"
+    r"(?:\u0438\u0449\u0438|\u0438\u0441\u043a\u0430\u0442\u044c|\u043e\u0442\u043f\u0440\u0430\u0432\u043b\u044f\u0439|\u0440\u0430\u0441\u0441\u044b\u043b\u0430\u0439)\b[^\n.!?]{0,45}\b\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439\b|"
+    r"\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439\s+(?:\u0438\u0441\u043a\u0430\u0442\u044c|\u043f\u043e\u0438\u0441\u043a|\u043e\u0442\u043f\u0440\u0430\u0432\u043b\u044f\u0442\u044c|\u0440\u0430\u0441\u0441\u044b\u043b\w*|\u043e\u0442\u043a\u043b\u0438\u043a\w*|\u043e\u0431\u0445\u043e\u0434)|"
     r"\u0432\u0435\u0437\u0434\u0435[\s,]+\u0432\u0435\u0437\u0434\u0435|\u0438\u0441\u043a\u0430\u0442\u044c\s+\u0432\u0435\u0437\u0434\u0435|\u0438\u0449\u0438\s+\u0432\u0435\u0437\u0434\u0435|"
     r"\u0434\u043e\s+\u0437\u0430\u0432\u0442\u0440\u0430\s+\u043d\u0435\s+\u0437\u0430\u043a\u043e\u043d\u0447\u0438\u0448\u044c|"
     r"\u0447\u0442\u043e\u0431\u044b\s+\u0432\u0441\u0435\s+(?:\u0432\u0430\u043a\u0430\u043d\u0441\w*|\u043f\u043e\u0434\u0445\u043e\u0434\u044f\u0449\w*)|"
@@ -110,6 +119,18 @@ TOTAL_EXHAUSTION_REPLY_RE = re.compile(
 )
 
 
+SESSION_RESUME_PROMPT_RE = re.compile(
+    r"(?:"
+    r"^\s*(?:go(?:\s+on|\s+ahead)?|continue|resume|keep\s+going|proceed|"
+    r"\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439|\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0438|"
+    r"\u0434\u0430\u0432\u0430\u0439(?:\s+\u0434\u0430\u043b\u044c\u0448\u0435|\s+\u0440\u0430\u0431\u043e\u0442\u0430\u0439)?|"
+    r"\u0434\u0430\u043b\u044c\u0448\u0435|\u0440\u0430\u0431\u043e\u0442\u0430\u0439|\u043f\u043e\u0433\u043d\u0430\u043b\u0438|\u0433\u043e)\b[\s.!?,]*$|"
+    r"\b(?:continue|resume|\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439|\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0438)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
 class CampaignExecutionPolicy:
     """Compiles multi-constraint task predicates and drives autonomous multi-wave continuation."""
 
@@ -134,10 +155,75 @@ class CampaignExecutionPolicy:
         return bool(MEMORY_OR_SKILL_GROUNDING_RE.search(user_input))
 
     @classmethod
-    def build_pre_invocation_directives(cls, user_input: str) -> list[str]:
+    def resolve_session_flags(
+        cls, user_input: str, transcript_path: str = ""
+    ) -> tuple[bool, bool, bool]:
+        if not user_input or PAUSE_OR_READONLY_PROMPT_RE.search(user_input) or META_QUOTED_PROMPT_RE.search(user_input):
+            return (False, False, False)
         is_exhaustive = cls.is_exhaustive_execution_prompt(user_input)
         is_constraints = cls.is_multi_constraint_prompt(user_input)
         is_memory = cls.is_memory_grounded_prompt(user_input)
+        if not is_exhaustive and transcript_path and SESSION_RESUME_PROMPT_RE.search(user_input):
+            p_exh, p_con, p_mem = cls._scan_prior_session_flags(transcript_path)
+            if p_exh:
+                is_exhaustive = True
+                is_constraints = is_constraints or p_con
+                is_memory = is_memory or p_mem
+        return (is_exhaustive, is_constraints, is_memory)
+
+    @classmethod
+    def is_active_exhaustive_session(cls, user_input: str, transcript_path: str = "") -> bool:
+        return cls.resolve_session_flags(user_input, transcript_path)[0]
+
+    @classmethod
+    def _scan_prior_session_flags(cls, transcript_path: str) -> tuple[bool, bool, bool]:
+        expanded = os.path.expanduser(transcript_path)
+        try:
+            if os.path.islink(expanded) or not os.path.isfile(expanded):
+                return (False, False, False)
+            size = os.path.getsize(expanded)
+            with open(expanded, "rb") as fh:
+                if size <= SESSION_HEAD_SCAN_BYTES + SESSION_TAIL_SCAN_BYTES:
+                    lines = fh.read().decode("utf-8", errors="replace").splitlines()
+                else:
+                    head_lines = fh.read(SESSION_HEAD_SCAN_BYTES).decode("utf-8", errors="replace").splitlines()[:-1]
+                    fh.seek(max(SESSION_HEAD_SCAN_BYTES, size - SESSION_TAIL_SCAN_BYTES))
+                    fh.readline()
+                    tail_lines = fh.read().decode("utf-8", errors="replace").splitlines()
+                    lines = head_lines + tail_lines
+        except OSError:
+            return (False, False, False)
+
+        user_prompts: list[str] = []
+        for raw in lines:
+            stripped = raw.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped)
+            except Exception:
+                continue
+            if isinstance(obj, dict) and is_user_turn_boundary(obj):
+                text = str(obj.get("content") or "").strip()
+                if text:
+                    user_prompts.append(text)
+
+        prior_prompts = user_prompts[:-1] if len(user_prompts) > 1 else []
+        found_exh = False
+        found_con = False
+        found_mem = False
+        for prompt in prior_prompts:
+            if cls.is_exhaustive_execution_prompt(prompt):
+                found_exh = True
+            if cls.is_multi_constraint_prompt(prompt):
+                found_con = True
+            if cls.is_memory_grounded_prompt(prompt):
+                found_mem = True
+        return (found_exh, found_con, found_mem)
+
+    @classmethod
+    def build_pre_invocation_directives(cls, user_input: str, transcript_path: str = "") -> list[str]:
+        is_exhaustive, is_constraints, is_memory = cls.resolve_session_flags(user_input, transcript_path)
         directives: list[str] = []
 
         if is_exhaustive or is_constraints or is_memory:
@@ -172,25 +258,27 @@ class CampaignExecutionPolicy:
 
         if is_exhaustive:
             directives.append(
-                "AUTO-SLASH [/goal + /run-workflow] - EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION & MULTI-AGENT FLEET: "
-                "The user mandated NON-STOP high-volume execution across ALL matching items and channels. NEVER crawl "
-                "serially in 1 single main agent filling 1 field per turn, and NEVER stop after 1-5 items! "
-                "(1) TURN-1 QUEUE & DISCOVERY PARTITIONING: Read `run-workflow/SKILL.md`, workspace memories/recipes, "
-                "deduplication ledgers (.csv/.json), and unsent queues on Turn 1; collect/discover fresh targets across "
-                "ALL channels (unsent queues, primary portals, regional/agency boards, and ATS search dorks) and "
-                "partition verified targets into disjoint slices so two workers NEVER touch the same URL or tabId; "
-                "(2) VISIBLE MULTI-AGENT PARALLEL WAVES (`run_workflow` / `invoke_subagent`): Launch waves of 6-12 "
-                "concurrent worker agents (`run_workflow` loop `for wave in waves: await parallel(wave, run_worker)` "
-                "scaling across 50-150+ visible worker agent cards, or parallel `invoke_subagent(TypeName='self')` "
-                "lanes) - all child workers automatically share this conversation's blue Chrome Tab Group! "
+                "AUTO-SLASH [/goal + AUTONOMOUS SAME-MODEL AGENT FLEET] - EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION: "
+                "High-volume continuous execution is active. NEVER crawl serially in 1 single main agent filling 1 "
+                "field per turn, NEVER stop after 1-5 items, and NEVER wait for the user to mention agents! "
+                "(1) TURN-1 QUEUE & DISCOVERY PARTITIONING: Check workspace memories/recipes, deduplication ledgers "
+                "(.csv/.json), and unsent queues on Turn 1; collect/discover fresh targets across ALL channels "
+                "(unsent queues, primary portals, regional/agency boards, and ATS search dorks) and partition "
+                "verified targets into disjoint slices so two workers NEVER touch the same URL or tabId; "
+                "(2) AUTONOMOUS SAME-MODEL PARALLEL AGENTS (`invoke_subagent` OR `run_workflow`): Spawn waves of "
+                "6-12 concurrent worker agents automatically - either directly via parallel "
+                "`invoke_subagent(TypeName='self', Model='inherit', Role=..., Prompt=...)` calls (zero orchestrator "
+                "script needed!) OR via `run_workflow` (`await parallel(wave, ...)` with `model='inherit'` scaling "
+                "across 50-150+ visible worker cards). ALWAYS keep `Model='inherit'` (`model='inherit'`) so EVERY "
+                "agent runs on the exact model the user selected (NEVER downgrade to flash/flash_lite!), and all "
+                "child agents automatically share this conversation's single blue Chrome Tab Group! "
                 "(3) FAST SINGLE-TURN WORKER FORM EXECUTION & FAULT ISOLATION: Give each worker self-contained rules "
                 "(exact tier -> verified file path, spatial/mode/floor predicate, 1-step `chrome_select_option` for "
                 "comboboxes, split `[Country +code] + [local Phone without +code]`, batched `chrome_type` + "
                 "`chrome_upload_file`, post-submit `chrome_read_page` receipt check, `chrome_close_tab` on finished "
-                "tabs, and NEVER global `chrome_detach({})` inside a worker). Every `run_workflow` worker MUST catch "
-                "site/form errors or human gates (CAPTCHA/login/2FA/email-code - NEVER bypass CAPTCHAs, park at most "
-                "1 tab per blocked site) and ALWAYS return structured status via `finish` so one blocked site never "
-                "cancels sibling `parallel(...)` agents; log confirmed deliveries atomically and keep pumping waves!"
+                "tabs, and NEVER global `chrome_detach({})` inside a worker). Catch site/form errors or human gates "
+                "(CAPTCHA/login/2FA/email-code - NEVER bypass CAPTCHAs, park at most 1 tab per blocked site) so one "
+                "blocked site never cancels sibling agents; log confirmed deliveries atomically and keep pumping waves!"
             )
 
         return directives
@@ -202,8 +290,9 @@ class CampaignExecutionPolicy:
         raw_user_input: str,
         context_tokens: int,
         modified_files: list[str],
+        transcript_path: str = "",
     ) -> dict[str, Any] | None:
-        if not cls.is_exhaustive_execution_prompt(raw_user_input):
+        if not cls.is_active_exhaustive_session(raw_user_input, transcript_path):
             return None
         if context_tokens >= EXHAUSTIVE_CONTEXT_TOKEN_CEILING:
             return None

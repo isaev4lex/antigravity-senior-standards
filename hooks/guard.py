@@ -98,6 +98,8 @@ class GuardDispatcher:
             verdict = SubagentRoutingPolicy.evaluate(args, last_user_input=last_user)
             if verdict.allowed:
                 verdict = TokenEfficiencyPolicy.evaluate_subagent_cost(args, payload)
+        elif name == "run_workflow":
+            verdict = TokenEfficiencyPolicy.evaluate_run_workflow(args, payload)
         elif name == "schedule":
             verdict = ShellCommandPolicy.evaluate_schedule(args, last_user)
 

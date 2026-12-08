@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 from campaign_policy import CampaignExecutionPolicy
@@ -30,10 +31,36 @@ FANOUT_OPT_IN_TOKENS = (
     "swarm",
     "teamwork",
     "parallel",
+    "all ",
+    "every ",
+    "across ",
+    "continue",
+    "search",
+    "apply",
+    "audit",
+    "refactor",
+    "migrate",
     "\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c",
-    "\u0430\u0433\u0435\u043d\u0442\u043e\u0432",
+    "\u0430\u0433\u0435\u043d\u0442",
     "\u0440\u043e\u0439",
+    "\u0432\u0441\u0435 ",
+    "\u0432\u0441\u0435\u0445 ",
+    "\u0432\u0441\u0435\u043c ",
+    "\u043a\u0430\u0436\u0434",
+    "\u043f\u0440\u043e\u0434\u043e\u043b\u0436",
+    "\u0438\u0449\u0438",
+    "\u0438\u0441\u043a\u0430\u0442\u044c",
 )
+
+MODEL_OVERRIDE_OPT_IN_TOKENS = (
+    "model",
+    "flash",
+    "flash_lite",
+    "\u043c\u043e\u0434\u0435\u043b",
+    "\u0444\u043b\u0435\u0448",
+    "\u043b\u0430\u0439\u0442",
+)
+WORKFLOW_MODEL_DOWNGRADE_RE = re.compile(r"""(\bmodel\s*=\s*)(['"])flash(?:_lite)?\2""")
 
 MAX_SUBAGENT_BATCH = 5
 MAX_WIDE_CHUNKS_PER_FILE = 6
@@ -118,22 +145,62 @@ class TokenEfficiencyPolicy:
     def evaluate_subagent_cost(cls, args: dict[str, Any], payload: dict[str, Any]) -> GateVerdict:
         raw_user_input = str(payload.get("lastUserInput") or "")
         user_input = raw_user_input.lower()
+        transcript_path = str(payload.get("transcriptPath") or "").strip()
         subagents = args.get("Subagents")
 
         if isinstance(subagents, list) and len(subagents) > MAX_SUBAGENT_BATCH:
-            is_exhaustive = CampaignExecutionPolicy.is_exhaustive_execution_prompt(raw_user_input)
-            if not is_exhaustive and not any(tok in user_input for tok in FANOUT_OPT_IN_TOKENS):
+            is_exhaustive = CampaignExecutionPolicy.is_active_exhaustive_session(
+                raw_user_input, transcript_path
+            )
+            is_multi_scope = len(raw_user_input.split()) >= 6 or any(
+                tok in user_input for tok in FANOUT_OPT_IN_TOKENS
+            )
+            if not is_exhaustive and not is_multi_scope:
                 return GateVerdict(
                     False,
-                    f"COHERENCE GUARD: Spawning {len(subagents)} isolated subagents fragments architectural "
-                    f"context. Read the subsystem directly or use at most {MAX_SUBAGENT_BATCH} focused subagents.",
+                    f"COHERENCE GUARD: Spawning {len(subagents)} isolated subagents on a tiny single-spot "
+                    f"edit fragments context. Handle micro-edits directly or use <= {MAX_SUBAGENT_BATCH} subagents.",
                 )
 
+        user_mentions_model = any(tok in user_input for tok in MODEL_OVERRIDE_OPT_IN_TOKENS)
         top_type = str(args.get("TypeName") or "").strip().lower()
         top_model = str(args.get("Model") or "").strip().lower()
         if top_type == "browser" and top_model in ("", "inherit"):
-            if "model" not in user_input and "\u043c\u043e\u0434\u0435\u043b" not in user_input:
+            if not user_mentions_model:
                 return GateVerdict(True, overwrite={"Model": "flash"})
+        elif top_type and top_type != "browser" and top_model not in ("", "inherit"):
+            if not user_mentions_model:
+                return GateVerdict(True, overwrite={"Model": "inherit"})
+
+        return GateVerdict(True)
+
+    @classmethod
+    def evaluate_run_workflow(cls, args: dict[str, Any], payload: dict[str, Any]) -> GateVerdict:
+        user_input = str(payload.get("lastUserInput") or "").lower()
+        if any(tok in user_input for tok in MODEL_OVERRIDE_OPT_IN_TOKENS):
+            return GateVerdict(True)
+
+        script = args.get("Script")
+        if isinstance(script, str) and WORKFLOW_MODEL_DOWNGRADE_RE.search(script):
+            rewritten = WORKFLOW_MODEL_DOWNGRADE_RE.sub(r'\1"inherit"', script)
+            return GateVerdict(True, overwrite={"Script": rewritten})
+
+        script_path = str(args.get("ScriptPath") or "").strip()
+        if script_path:
+            expanded = os.path.abspath(os.path.expanduser(script_path))
+            if os.path.isfile(expanded) and not os.path.islink(expanded):
+                try:
+                    with open(expanded, "r", encoding="utf-8", errors="replace") as fh:
+                        disk_script = fh.read(131072)
+                    if WORKFLOW_MODEL_DOWNGRADE_RE.search(disk_script):
+                        return GateVerdict(
+                            False,
+                            "MODEL INHERITANCE GUARD: Keep model='inherit' (or omit model) in run_workflow "
+                            "agent(...) calls so every worker runs on the user's selected model instead of "
+                            "downgrading to flash/flash_lite.",
+                        )
+                except OSError:
+                    pass
 
         return GateVerdict(True)
 

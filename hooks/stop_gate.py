@@ -143,7 +143,9 @@ class TurnCompletionGate:
 
         raw_user_input = str(payload.get("lastUserInput") or "")
         is_worker = is_background_worker_agent(raw_user_input, expanded)
-        is_exhaustive = not is_worker and CampaignExecutionPolicy.is_exhaustive_execution_prompt(raw_user_input)
+        is_exhaustive = not is_worker and CampaignExecutionPolicy.is_active_exhaustive_session(
+            raw_user_input, expanded
+        )
         max_gates = MAX_EXHAUSTIVE_STOP_CONTINUATIONS if is_exhaustive else MAX_STOP_CONTINUATIONS_PER_TURN
         exec_num = int(payload.get("executionNum") or 0)
         if max(exec_num, cls._count_prior_stop_gates(turn_steps)) >= max_gates:
@@ -201,7 +203,7 @@ class TurnCompletionGate:
             return {"decision": "continue", "reason": citation_issue}
 
         return cls._evaluate_runtime_completion_gates(
-            state, turn_steps, raw_user_input, latest_tokens, is_worker=is_worker
+            state, turn_steps, raw_user_input, latest_tokens, is_worker=is_worker, transcript_path=expanded
         )
 
     @classmethod
@@ -213,6 +215,7 @@ class TurnCompletionGate:
         latest_tokens: int = 0,
         *,
         is_worker: bool = False,
+        transcript_path: str = "",
     ) -> dict[str, Any]:
         last_user_input = raw_user_input.lower()
         skip_verification = any(phrase in last_user_input for phrase in cls.OPT_OUT_PHRASES)
@@ -294,7 +297,7 @@ class TurnCompletionGate:
 
         if not is_worker:
             campaign_cont = CampaignExecutionPolicy.evaluate_exhaustive_stop(
-                turn_steps, raw_user_input, latest_tokens, state.modified_files
+                turn_steps, raw_user_input, latest_tokens, state.modified_files, transcript_path
             )
             if campaign_cont is not None:
                 return campaign_cont

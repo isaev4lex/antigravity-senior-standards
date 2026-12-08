@@ -187,8 +187,12 @@ CORE_FIRST_PRINCIPLES_KERNEL = (
     "Enumerate 100% of explicit user constraints + true optimization goal FIRST (0 dropped rules). Check matching "
     "installed <skills> (SKILL.md), workspace memory/playbooks, deduplication ledgers (.csv/.json/DB), and existing "
     "scripts BEFORE improvising from scratch. NEVER hardcode arbitrary magic numbers (interval_hours=12, fixed sleeps, "
-    "toy whitelists) AND NEVER serialize onto W=1 single IP/worker/reactive post-ban rotation when multi-exit pools, "
-    "concurrency, batching, or sibling-service patterns exist; "
+    "toy whitelists) AND NEVER serialize onto W=1 single IP/worker/tab/agent when multi-exit pools, concurrency, "
+    "batching, or parallel agents apply. Scale agents & browser tabs AUTONOMOUSLY by task shape without waiting for "
+    "the user to ask: 1-2 coupled files/single question -> 1 agent; 3+ independent pages/modules/targets -> parallel "
+    "invoke_subagent(TypeName='self', Model='inherit') + chrome_open_tabs in the shared blue Tab Group; 12-150+ queue "
+    "items -> waves of 6-12 parallel invoke_subagent or run_workflow workers ALWAYS keeping Model='inherit' (NEVER "
+    "downgrade workers to flash/flash_lite unless explicitly requested); "
     "(B) BACK-OF-THE-ENVELOPE MATH & OUTLIER BOTTLENECK ELIMINATION (AMDAHL CHECK) BEFORE SENTENCE 1: Compute cycle "
     "time (T ~= N_active * dt_per_exit / W), idle-waste %, rate/min, and memory/disk growth across N=0/1, N_min, "
     "N_max, and 3x-10x scale inside <thought>. If any stage is a 3x-15x outlier and an available safe internal pool W "
@@ -244,10 +248,11 @@ class RootCausePolicy:
         last_user = str(payload.get("lastUserInput") or "").strip()
         if not last_user:
             return {}
-        if len(last_user) <= 20 and TRIVIAL_ACK_RE.match(last_user):
-            return {}
-
         transcript_path = str(payload.get("transcriptPath") or "").strip()
+        if len(last_user) <= 20 and TRIVIAL_ACK_RE.match(last_user):
+            if not CampaignExecutionPolicy.is_active_exhaustive_session(last_user, transcript_path):
+                return {}
+
         is_fresh, latest_tokens = cls._inspect_fresh_turn_and_tokens(transcript_path)
         if not is_fresh:
             return {}
@@ -351,7 +356,8 @@ class RootCausePolicy:
                 "zero thousands commas ('1280', '1800+', NEVER '1,280', '1,877'), zero '~150 GB (~10-15 GB/day)', "
                 "zero markdown code backticks, zero semicolons, and zero brochure openers ('Stability is solid')."
             )
-        for campaign_directive in CampaignExecutionPolicy.build_pre_invocation_directives(last_user):
+        transcript_path = str(payload.get("transcriptPath") or "").strip()
+        for campaign_directive in CampaignExecutionPolicy.build_pre_invocation_directives(last_user, transcript_path):
             blocks.append(campaign_directive)
         for slash_directive in SlashCommandAutoRouter.build_auto_slash_directives(
             last_user,
@@ -363,10 +369,10 @@ class RootCausePolicy:
         if cls.is_web_form_prompt(last_user):
             blocks.append(
                 "UNIVERSAL WEB FORM, COMBOBOX & SPLIT-PHONE PHYSICS: "
-                "(1) NEVER pass pressEnter=true or press Enter blindly on a custom 'combobox' (Country, Dial Code, "
-                "Location/City, State, School) - click the combobox first to open [role='listbox'] and inspect option "
-                "format ('+<code>' dial codes vs names), type filters with pressEnter=false, wait for [role='option'], "
-                "and click the matching [role='option'] directly; "
+                "(1) Call 1-step chrome_select_option on both native <select> and custom ARIA [role='combobox'] "
+                "(Country, Dial Code, Location/City, State, School) - it auto-opens, waits for async options, filters "
+                "with pressEnter=false (including first-word stem fallback), and clicks the visible [role='option']. "
+                "NEVER pass pressEnter=true or press Enter blindly on a combobox; "
                 "(2) PAIRED COUNTRY/DIAL-CODE + PHONE FIELDS: When a form has a separate Country / '+<code>' selector "
                 "next to Phone, select the dial-code option FIRST, then enter ONLY the local national digits (WITHOUT "
                 "repeating '+<country_code>') into Phone; "
