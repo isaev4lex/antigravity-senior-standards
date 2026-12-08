@@ -90,7 +90,7 @@ class GuardDispatcher:
                     last_user_input=last_user,
                     existing_target=target,
                 )
-        elif name == "call_mcp_tool":
+        elif name == "call_mcp_tool" or name.startswith("mcp_chrome-bridge_local_chrome_"):
             verdict = BrowserAndWorkspacePolicy.evaluate_pre_tool(name, args, payload)
         elif name == "update_steps":
             verdict = DialoguePolicy.evaluate_update_steps(args, last_user)

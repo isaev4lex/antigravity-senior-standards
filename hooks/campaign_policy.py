@@ -1,0 +1,293 @@
+"""Universal multi-constraint compilation, workspace/skill memory grounding, and autonomous wave continuation."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+CAMPAIGN_GATE_MARKER = "SENIOR-STANDARDS EXHAUSTIVE EXECUTION CONTINUATION GATE"
+MAX_EXHAUSTIVE_WAVES_PER_TURN = 18
+EXHAUSTIVE_CONTEXT_TOKEN_CEILING = 190000
+MIN_ACTIONS_BEFORE_EXHAUSTION_CLAIM = 14
+
+CHROME_PASSIVE_ONLY = frozenset({"chrome_detach", "chrome_status"})
+SOURCE_CODE_EXTS = frozenset({".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".c", ".cpp"})
+
+META_QUOTED_PROMPT_RE = re.compile(
+    r"(?:"
+    r"\b(?:i\s+will|i'?m\s+going\s+to|ready\s+for\s+me\s+to)\s+(?:send|paste|post)\s+"
+    r"(?:this|that)\s+(?:message|prompt)\b|"
+    r"\b(?:\u044d\u0442\u043e\s+\u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435\s+\u044f\s+\u043e\u0442\u043f\u0440\u0430\u0432\u043b\u044e|"
+    r"\u043a\u0430\u043a\s+\u0441\u043a\u0430\u0436\u0435\u0448\u044c\s*[-:]?\s*\u043e\u0442\u043f\u0440\u0430\u0432\u043b\u044e\s+\u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435|"
+    r"\u0436\u0434\u0443\s+\u043e\u0442\u0435\u0431\u044f\s+\u0437\u0435\u043b[\u0435\u0451]\u043d\u043e\u0433\u043e\s+\u0441\u0432\u0435\u0442\u0430|"
+    r"\u0436\u0434\u0443\s+\u043e\u0442\s+\u0442\u0435\u0431\u044f\s+\u0437\u0435\u043b[\u0435\u0451]\u043d\u043e\u0433\u043e\s+\u0441\u0432\u0435\u0442\u0430)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+PAUSE_OR_READONLY_PROMPT_RE = re.compile(
+    r"^[\s.!?]*(?:stop|pause|wait|hold\s+on|only\s+explain|just\s+answer|"
+    r"\u0442\u0430\u043a\.?\s*\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0441\u044c|\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0441\u044c|\u0441\u0442\u043e\u043f|"
+    r"\u043f\u043e\u0434\u043e\u0436\u0434\u0438|\u0442\u043e\u043b\u044c\u043a\u043e\s+\u043e\u0442\u0432\u0435\u0442\u044c|\u0442\u043e\u043b\u044c\u043a\u043e\s+\u043e\u0431\u044a\u044f\u0441\u043d\u0438)\b",
+    re.IGNORECASE,
+)
+
+EXHAUSTIVE_EXECUTION_RE = re.compile(
+    r"(?:"
+    r"\b(?:non[- ]?stop|without\s+(?:a\s+)?(?:break|stopping|pausing)|do\s+not\s+stop|don'?t\s+stop|"
+    r"keep\s+(?:going|searching|applying|processing|running)\s+until|"
+    r"(?:search|apply|process|audit|migrate|scan)\s+everywhere|"
+    r"all\s+matching\s+(?:jobs|roles|items|listings|records|endpoints|targets)|"
+    r"until\s+(?:rate[- ]?limit\w*|exhausted|none\s+left|every\s+single))|"
+    r"\b(?:\u0431\u0435\u0437\s+\u043f\u0435\u0440\u0435\u0440\u044b\u0432\w*|\u0431\u0435\u0437\s+\u043e\u0441\u0442\u0430\u043d\u043e\u0432\w*|"
+    r"\u0431\u0435\u0437\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043e\u0447\u043d\w*|\u043d\u043e\u043d[- ]?\u0441\u0442\u043e\u043f\w*|"
+    r"\u043d\u0435\s+\u043e\u0441\u0442\u0430\u043d\u0430\u0432\u043b\u0438\u0432\u0430\u0439\u0441\u044f|"
+    r"\u0432\u0435\u0437\u0434\u0435[\s,]+\u0432\u0435\u0437\u0434\u0435|\u0438\u0441\u043a\u0430\u0442\u044c\s+\u0432\u0435\u0437\u0434\u0435|\u0438\u0449\u0438\s+\u0432\u0435\u0437\u0434\u0435|"
+    r"\u0434\u043e\s+\u0437\u0430\u0432\u0442\u0440\u0430\s+\u043d\u0435\s+\u0437\u0430\u043a\u043e\u043d\u0447\u0438\u0448\u044c|"
+    r"\u0447\u0442\u043e\u0431\u044b\s+\u0432\u0441\u0435\s+(?:\u0432\u0430\u043a\u0430\u043d\u0441\w*|\u043f\u043e\u0434\u0445\u043e\u0434\u044f\u0449\w*)|"
+    r"\u043f\u043e\u043a\u0430\s+\u043d\u0435\s+\u0437\u0430\u043a\u043e\u043d\u0447\u0430\u0442\u0441\u044f|"
+    r"\u0440\u0435\u0439\u0442\s*\u043b\u0438\u043c\u0438\u0442\s+[^\n.!?]{0,25}\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\w*)\b|"
+    r"(?:\u05dc\u05dc\u05d0\s+\u05d4\u05e4\u05e1\u05e7\u05d4|\u05d1\u05dc\u05d9\s+\u05dc\u05e2\u05e6\u05d5\u05e8)"
+    r")",
+    re.IGNORECASE,
+)
+
+MULTI_CONSTRAINT_ROUTING_RE = re.compile(
+    r"(?:"
+    r"\b(?:first\s+priority|second\s+priority|third\s+priority|in\s+the\s+first\s+place|"
+    r"tier\s*1\b[\s\S]{0,120}?\btier\s*2\b|"
+    r"no\s+(?:further|more)\s+(?:north|south|east|west)\s+(?:than|of)|"
+    r"if\s+further\b[\s\S]{0,60}?\b(?:hybrid|remote)|100%\s*remote|"
+    r"salary\s+expectations?|pay\s+floor|net\b[\s\S]{0,60}?\bgross\b|"
+    r"(?:different|separate|own)\s+(?:resume|cv|template|file|config)\s+for)\b|"
+    r"\b(?:\u0432[\s-]+\u043f\u0435\u0440\u0432\u0443\u044e\s+\u043e\u0447\u0435\u0440\u0435\u0434\u044c[\s\S]{0,160}?"
+    r"\u0432\u043e?[\s-]+\u0432\u0442\u043e\u0440\u0443\u044e\s+\u043e\u0447\u0435\u0440\u0435\u0434\u044c|"
+    r"\u043d\u0435\s+(?:\u044e\u0436\u043d\u0435\u0435|\u0441\u0435\u0432\u0435\u0440\u043d\u0435\u0435|\u0432\u043e\u0441\u0442\u043e\u0447\u043d\u0435\u0435|\u0437\u0430\u043f\u0430\u0434\u043d\u0435\u0435)\b|"
+    r"\u0435\u0441\u043b\u0438\s+(?:\u0435\u0449[\u0435\u0451]\s+)?\u0434\u0430\u043b\u044c\u0448\u0435\b[\s\S]{0,50}?(?:\u0433\u0438\u0431\u0440\u0438\u0434|\u0443\u0434\u0430\u043b[\u0435\u0451]\u043d\u043a)|"
+    r"100%\s*\u0443\u0434\u0430\u043b[\u0435\u0451]\u043d\u043a\w*|"
+    r"\u0437\u0430\u0440\u043f\u043b\u0430\u0442\u043d\w+\s+\u043e\u0436\u0438\u0434\u0430\u043d\w*|"
+    r"\u0447\u0438\u0441\u0442\u044b\u043c\u0438\b[\s\S]{0,90}?\u0433\u0440\u044f\u0437\u043d\u044b\u043c\u0438\b|"
+    r"\u0441\u0432\u043e[\u0435\u0451]\s+(?:\u0440\u0435\u0437\u044e\u043c\u0435|\u0444\u0430\u0439\u043b|\u0448\u0430\u0431\u043b\u043e\u043d)[\s\S]{0,90}?"
+    r"\u0434\u0440\u0443\u0433\u043e[\u0435\u0439]\s+(?:\u0440\u0435\u0437\u044e\u043c\u0435|\u0444\u0430\u0439\u043b|\u0448\u0430\u0431\u043b\u043e\u043d))\b"
+    r")",
+    re.IGNORECASE,
+)
+
+MEMORY_OR_SKILL_GROUNDING_RE = re.compile(
+    r"(?:"
+    r"\b(?:remember\s+(?:everything\s+)?from|imported\s+memory|project\s+memory|playbook|unsent\s+queue)\b|"
+    r"\b(?:\u0438\u043c\u043f\u043e\u0440\u0442\w*\s+\u043f\u0430\u043c\u044f\u0442\w*|\u043f\u043e\u043c\u043d\u0438\u0448\u044c\s+[^\n.!?]{0,40}\u0438\u0437\s+\u0441\u0435\u0441\u0441\u0438\w*|"
+    r"\u044d\u0442\u043e\s+\u0432\u0441[\u0435\u0451]\s+\u043f\u043e\u043c\u043d\u0438\u043b|\u0430\s+\u0442\u044b\s+\u0443\u0436\u0435\s+\u0437\u0430\u0431\u044b\u043b)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+PREMATURE_YIELD_REPLY_RE = re.compile(
+    r"(?:"
+    r"\b(?:let\s+me\s+know\s+if\s+(?:i\s+should|you\s+want\s+me\s+to)\s+continue|"
+    r"shall\s+i\s+continue|want\s+me\s+to\s+(?:continue|keep\s+going)|"
+    r"first\s+(?:batch|wave)\s+(?:is\s+)?(?:complete|done|sent))\b|"
+    r"\b(?:\u0433\u043e\u0442\u043e\u0432\s+\u043f\u0440\u043e\u0434\u043e\u043b\u0436\w*|\u043c\u043e\u0433\u0443\s+\u043f\u0440\u043e\u0434\u043e\u043b\u0436\w*|"
+    r"\u0441\u043a\u0430\u0436\u0438[\s,]+\u0435\u0441\u043b\u0438\s+\u043f\u0440\u043e\u0434\u043e\u043b\u0436\w*|\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0442\u044c\s*\?|"
+    r"\u043e\u0442\u043f\u0440\u0430\u0432\u0438\u043b\s+\u043f\u0435\u0440\u0432\u044b\u0435\s+\d+|"
+    r"\u043f\u0435\u0440\u0432\u0430\u044f\s+(?:\u0432\u043e\u043b\u043d\u0430|\u043f\u0430\u0447\u043a\u0430))\b"
+    r")",
+    re.IGNORECASE,
+)
+
+TOTAL_EXHAUSTION_REPLY_RE = re.compile(
+    r"(?:"
+    r"\b(?:all\s+(?:matching\s+)?(?:channels|portals|queues|items|listings|jobs)\s+"
+    r"(?:are\s+|have\s+been\s+)?(?:completely\s+)?exhausted|"
+    r"zero\s+remaining\s+matching\s+(?:items|jobs|listings)|"
+    r"every\s+remaining\s+(?:channel|portal|site)\s+(?:is\s+blocked|requires\s+(?:login|captcha|2fa)))\b|"
+    r"\b(?:\u0432\u0441\u0435\s+(?:\u0434\u043e\u0441\u0442\u0443\u043f\u043d\u044b\u0435\s+|\u043f\u043e\u0434\u0445\u043e\u0434\u044f\u0449\u0438\u0435\s+)?"
+    r"(?:\u043a\u0430\u043d\u0430\u043b\u044b|\u043f\u043e\u0440\u0442\u0430\u043b\u044b|\u043e\u0447\u0435\u0440\u0435\u0434\u0438|\u0432\u0430\u043a\u0430\u043d\u0441\u0438\u0438)\s+"
+    r"(?:\u043f\u043e\u043b\u043d\u043e\u0441\u0442\u044c\u044e\s+)?(?:\u0438\u0441\u0447\u0435\u0440\u043f\u0430\u043d\u044b|\u043f\u0440\u043e\u0439\u0434\u0435\u043d\u044b|\u0437\u0430\u043a\u043e\u043d\u0447\u0438\u043b\u0438\u0441\u044c)|"
+    r"\u0432\u0441\u0435\s+\u043e\u0441\u0442\u0430\u0432\u0448\u0438\u0435\u0441\u044f\s+(?:\u043a\u0430\u043d\u0430\u043b\u044b|\u0441\u0430\u0439\u0442\u044b)\s+"
+    r"(?:\u0443\u043f[\u0435\u0451]\u0440\u043b\u0438\u0441\u044c|\u0442\u0440\u0435\u0431\u0443\u044e\u0442)\s+(?:\u043a\u0430\u043f\u0447|\u0432\u0445\u043e\u0434|\u0430\u0432\u0442\u043e\u0440\u0438\u0437))\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+class CampaignExecutionPolicy:
+    """Compiles multi-constraint task predicates and drives autonomous multi-wave continuation."""
+
+    @staticmethod
+    def is_exhaustive_execution_prompt(user_input: str) -> bool:
+        if not user_input or PAUSE_OR_READONLY_PROMPT_RE.search(user_input):
+            return False
+        if META_QUOTED_PROMPT_RE.search(user_input):
+            return False
+        return bool(EXHAUSTIVE_EXECUTION_RE.search(user_input))
+
+    @staticmethod
+    def is_multi_constraint_prompt(user_input: str) -> bool:
+        if not user_input or META_QUOTED_PROMPT_RE.search(user_input):
+            return False
+        return bool(MULTI_CONSTRAINT_ROUTING_RE.search(user_input))
+
+    @staticmethod
+    def is_memory_grounded_prompt(user_input: str) -> bool:
+        if not user_input or META_QUOTED_PROMPT_RE.search(user_input):
+            return False
+        return bool(MEMORY_OR_SKILL_GROUNDING_RE.search(user_input))
+
+    @classmethod
+    def build_pre_invocation_directives(cls, user_input: str) -> list[str]:
+        is_exhaustive = cls.is_exhaustive_execution_prompt(user_input)
+        is_constraints = cls.is_multi_constraint_prompt(user_input)
+        is_memory = cls.is_memory_grounded_prompt(user_input)
+        directives: list[str] = []
+
+        if is_exhaustive or is_constraints or is_memory:
+            directives.append(
+                "SKILL, WORKSPACE MEMORY & DEDUPLICATION LEDGER GROUNDING (TURN 1 MANDATE): "
+                "(1) ZERO FAKE MEMORY: NEVER rely on vague chat recollection when matching installed <skills> "
+                "(SKILL.md), workspace memory/playbook files (MEMORY.md, submit/search recipes), deduplication "
+                "ledgers (.csv/.json/DB), or existing queue/batch scripts exist on disk - read them on Turn 1 BEFORE "
+                "improvising browser/shell steps; "
+                "(2) REUSE EXISTING PIPELINES & DEDUPLICATE: Check tracking ledgers and unsent queues first so zero "
+                "duplicate targets are re-processed and zero deprecated/uncleaned files are ever attached."
+            )
+
+        if is_constraints or is_exhaustive:
+            directives.append(
+                "MULTI-CONSTRAINT PREDICATE COMPILER, ASSET ROUTING & CONFIRMED-DELIVERY PROTOCOL: "
+                "Compile all user rules into an explicit <thought> Decision Matrix and verify EVERY item against ALL 4 "
+                "invariants before acting: "
+                "(1) STRICT PRIORITY TIERS (Tier 1 -> Tier 2 -> Tier 3; exhaust primary/domestic pool across all "
+                "channels before expanding to fallback/international pool); "
+                "(2) HARD SPATIAL x WORK-MODE x THRESHOLD CONJUNCTION (map item location to permitted mode: "
+                "Core Zone -> On-site/Hybrid/Remote OK; Extended Domestic Zone -> Hybrid/Remote ONLY; Outside Boundary "
+                "or Abroad -> 100% Remote ONLY - HARD-REJECT any On-site or Hybrid item outside its allowed zone! "
+                "Normalize net <-> gross / currency / units before checking pay/budget floors and reject violations); "
+                "(3) EXACT CONDITIONAL ASSET ROUTING (Target Tier/Class -> Exact Verified File Path - double-check "
+                "filePath matches that item's exact tier BEFORE every upload; never click stale pre-saved server radios "
+                "or reuse another tab's mismatched file); "
+                "(4) CONFIRMED DELIVERY PROOF (Clicking Submit != Delivered: ALWAYS inspect post-submit page state via "
+                "chrome_read_page / chrome_get_page_text to confirm 0 '(invalid)' errors, complete any multi-step "
+                "Review/code screen, and see an explicit confirmation receipt BEFORE counting/logging the item)."
+            )
+
+        if is_exhaustive:
+            directives.append(
+                "EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION (ZERO 2-ITEM SURRENDER): "
+                "The user mandated NON-STOP execution across ALL matching items and channels. NEVER stop after 1-5 "
+                "items! Fan out across ALL relevant channels simultaneously (unsent queues, primary portals, regional "
+                "and agency boards, and ATS search dorks) in parallel 6-12-tab waves (chrome_open_tabs -> parallel "
+                "inspect/filter -> parallel fill/upload/submit -> parallel post-submit confirmation read -> log "
+                "confirmed deliveries -> close finished worker tabs). If any site hits a human-only gate (CAPTCHA, "
+                "anti-bot challenge, 2FA, or login expiry - NEVER solve/bypass CAPTCHAs), park AT MOST 1 prepared tab "
+                "for that site in the blue Tab Group, note what button/step needs human click, and IMMEDIATELY keep "
+                "pumping waves across all other channels!"
+            )
+
+        return directives
+
+    @classmethod
+    def evaluate_exhaustive_stop(
+        cls,
+        turn_steps: list[dict[str, Any]],
+        raw_user_input: str,
+        context_tokens: int,
+        modified_files: list[str],
+    ) -> dict[str, Any] | None:
+        if not cls.is_exhaustive_execution_prompt(raw_user_input):
+            return None
+        if context_tokens >= EXHAUSTIVE_CONTEXT_TOKEN_CEILING:
+            return None
+
+        prior_waves, last_gate_idx = cls._count_prior_waves(turn_steps)
+        if prior_waves >= MAX_EXHAUSTIVE_WAVES_PER_TURN:
+            return None
+
+        total_actions = cls._count_work_actions(turn_steps)
+        latest_wave_steps = turn_steps[last_gate_idx + 1 :] if last_gate_idx >= 0 else turn_steps
+        wave_actions = cls._count_work_actions(latest_wave_steps)
+        if wave_actions == 0:
+            return None
+
+        if modified_files and all(cls._is_source_code_path(p) for p in modified_files) and not cls._has_browser_activity(turn_steps):
+            return None
+
+        last_reply = cls._latest_planner_text(turn_steps)
+        if not PREMATURE_YIELD_REPLY_RE.search(last_reply):
+            if TOTAL_EXHAUSTION_REPLY_RE.search(last_reply) and (
+                total_actions >= MIN_ACTIONS_BEFORE_EXHAUSTION_CLAIM or prior_waves >= 2
+            ):
+                return None
+
+        next_wave = prior_waves + 2
+        return {
+            "decision": "continue",
+            "reason": (
+                f"{CAMPAIGN_GATE_MARKER} (Wave {next_wave}/{MAX_EXHAUSTIVE_WAVES_PER_TURN + 1}): "
+                "The user explicitly mandated NON-STOP exhaustive execution across ALL matching items and channels - "
+                "NEVER stop after a small partial batch! Keep at most 1 human-gate tab (CAPTCHA/login/2FA) open per "
+                "blocked site, check your deduplication ledger so nothing is sent twice, strictly enforce ALL "
+                "priority-tier, geographic/work-mode (100% remote outside allowed zones), pay/threshold floor, "
+                "conditional file-routing, and post-submit confirmation invariants, output a 1-line wave progress "
+                "counter, and IMMEDIATELY launch the next parallel 6-12-item wave across remaining queues, portals, "
+                "agency boards, external ATS search dorks, or fallback remote regions!"
+            ),
+        }
+
+    @staticmethod
+    def _count_prior_waves(turn_steps: list[dict[str, Any]]) -> tuple[int, int]:
+        waves = 0
+        last_idx = -1
+        for idx, step in enumerate(turn_steps):
+            if step.get("type") == "SYSTEM_MESSAGE" and CAMPAIGN_GATE_MARKER in str(step.get("content") or ""):
+                waves += 1
+                last_idx = idx
+        return waves, last_idx
+
+    @staticmethod
+    def _count_work_actions(steps: list[dict[str, Any]]) -> int:
+        count = 0
+        for step in steps:
+            if step.get("type") != "PLANNER_RESPONSE":
+                continue
+            for tc in step.get("tool_calls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                name = str(tc.get("name") or "")
+                raw_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                if name in ("run_command", "write_file", "edit_file", "invoke_subagent", "run_workflow", "search_web"):
+                    count += 1
+                elif name == "call_mcp_tool":
+                    tname = str(raw_args.get("ToolName") or "").strip().strip('"')
+                    if tname not in CHROME_PASSIVE_ONLY:
+                        count += 1
+                elif name.startswith("mcp_"):
+                    if not any(name.endswith(p) for p in CHROME_PASSIVE_ONLY):
+                        count += 1
+        return count
+
+    @staticmethod
+    def _has_browser_activity(steps: list[dict[str, Any]]) -> bool:
+        for step in steps:
+            for tc in step.get("tool_calls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                name = str(tc.get("name") or "")
+                raw_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                if name.startswith("mcp_chrome-bridge") or (
+                    name == "call_mcp_tool"
+                    and "chrome-bridge" in str(raw_args.get("ServerName") or "")
+                ):
+                    return True
+        return False
+
+    @staticmethod
+    def _is_source_code_path(path: str) -> bool:
+        dot = path.rfind(".")
+        return dot >= 0 and path[dot:].lower() in SOURCE_CODE_EXTS
+
+    @staticmethod
+    def _latest_planner_text(turn_steps: list[dict[str, Any]]) -> str:
+        for step in reversed(turn_steps):
+            if step.get("type") == "PLANNER_RESPONSE":
+                return str(step.get("content") or "")
+        return ""

@@ -1359,4 +1359,325 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             ]
             self.assertIsNone(DialoguePolicy.verify_no_permission_stalling(bulk_prod_confirm, sched_prompt))
 
+            # 13. Universal Web Form, Combobox, Dial-Code, Split-Phone & Stop Form-Validation Gates
+            form_tpath = os.path.join(tmp, "web_form.jsonl")
+            form_snapshot = (
+                "<untrusted_webpage_content>\n"
+                '{"url":"https://jobs.example.com/apply","tree":'
+                '"combobox \\"Country*\\" [ref_12] display=\\"+1\\" (required)\\n'
+                'textbox \\"Phone*\\" [ref_13] (required)\\n'
+                'combobox \\"Location (City)*\\" [ref_14] (required)"}\n'
+                "</untrusted_webpage_content>"
+            )
+            with open(form_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Apply to role"}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Reading form.",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {
+                                        "ServerName": "chrome-bridge_local_chrome",
+                                        "ToolName": "chrome_read_page",
+                                        "Arguments": {"tabId": 88},
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "GENERIC", "content": form_snapshot}) + "\n")
+
+            # Typing country name into unopened dial-code combobox (+1) is blocked
+            v_dial = BrowserWorkflowPolicy.evaluate_pre_tool(
+                "call_mcp_tool",
+                {
+                    "ServerName": "chrome-bridge_local_chrome",
+                    "ToolName": "chrome_type",
+                    "Arguments": {"tabId": 88, "ref": "ref_12", "text": "United States"},
+                },
+                {"transcriptPath": form_tpath},
+            )
+            self.assertFalse(v_dial.allowed)
+            self.assertIn("DIAL-CODE COMBOBOX GATE", v_dial.reason)
+
+            # Typing +country_code into Phone when a separate Country/Dial-Code picker exists is blocked
+            v_split_phone = BrowserWorkflowPolicy.evaluate_pre_tool(
+                "call_mcp_tool",
+                {
+                    "ServerName": "chrome-bridge_local_chrome",
+                    "ToolName": "chrome_type",
+                    "Arguments": {"tabId": 88, "ref": "ref_13", "text": "+1 415-555-0100"},
+                },
+                {"transcriptPath": form_tpath},
+            )
+            self.assertFalse(v_split_phone.allowed)
+            self.assertIn("SPLIT PHONE INPUT GATE", v_split_phone.reason)
+
+            # Local national phone digits without +country_code are allowed
+            self.assertTrue(
+                BrowserWorkflowPolicy.evaluate_pre_tool(
+                    "call_mcp_tool",
+                    {
+                        "ServerName": "chrome-bridge_local_chrome",
+                        "ToolName": "chrome_type",
+                        "Arguments": {"tabId": 88, "ref": "ref_13", "text": "4155550100"},
+                    },
+                    {"transcriptPath": form_tpath},
+                ).allowed
+            )
+
+            # Passing pressEnter=True on Location (City) async autocomplete combobox is blocked
+            v_cb_enter = BrowserWorkflowPolicy.evaluate_pre_tool(
+                "call_mcp_tool",
+                {
+                    "ServerName": "chrome-bridge_local_chrome",
+                    "ToolName": "chrome_type",
+                    "Arguments": {"tabId": 88, "ref": "ref_14", "text": "San Francisco", "pressEnter": True},
+                },
+                {"transcriptPath": form_tpath},
+            )
+            self.assertFalse(v_cb_enter.allowed)
+            self.assertIn("COMBOBOX INTERACTION GATE", v_cb_enter.reason)
+
+            # Typing with pressEnter=False into combobox followed by chrome_press_key("Enter") is also blocked
+            with open(form_tpath, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Typing city.",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {
+                                        "ServerName": "chrome-bridge_local_chrome",
+                                        "ToolName": "chrome_type",
+                                        "Arguments": {"tabId": 88, "ref": "ref_14", "text": "San Francisco"},
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+            v_key_enter = BrowserWorkflowPolicy.evaluate_pre_tool(
+                "call_mcp_tool",
+                {
+                    "ServerName": "chrome-bridge_local_chrome",
+                    "ToolName": "chrome_press_key",
+                    "Arguments": {"tabId": 88, "key": "Enter"},
+                },
+                {"transcriptPath": form_tpath},
+            )
+            self.assertFalse(v_key_enter.allowed)
+            self.assertIn("COMBOBOX INTERACTION GATE", v_key_enter.reason)
+
+            # Stop gate blocks completion when latest form snapshot still has (invalid) fields after typing
+            invalid_snap = (
+                "<untrusted_webpage_content>\n"
+                '{"url":"https://jobs.example.com/apply","tree":'
+                '"combobox \\"Country*\\" [ref_12] (invalid) error=\\"Select a country\\""}\n'
+                "</untrusted_webpage_content>"
+            )
+            with open(form_tpath, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "GENERIC", "content": invalid_snap}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Detaching.",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {"ServerName": "chrome-bridge_local_chrome", "ToolName": "chrome_detach"},
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Form filled."}) + "\n")
+
+            stop_invalid = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "continuationActive": False,
+                    "transcriptPath": form_tpath,
+                    "lastUserInput": "Fill out the application form",
+                }
+            )
+            self.assertEqual(stop_invalid.get("decision"), "continue")
+            self.assertIn("FORM VALIDATION GATE", str(stop_invalid.get("reason")))
+
+            # Multi-tab isolation: Tab 89 with single-field Phone and NO Country picker MUST allow +country_code
+            single_phone_snap = (
+                "<untrusted_webpage_content>\n"
+                '{"tabId":89,"url":"https://other.example.com/apply","tree":'
+                '"textbox \\"Phone*\\" [ref_13] (required)"}\n'
+                "</untrusted_webpage_content>"
+            )
+            with open(form_tpath, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Reading second tab.",
+                            "tool_calls": [
+                                {
+                                    "name": "mcp_chrome-bridge_local_chrome_chrome_read_page",
+                                    "args": {"tabId": 89},
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "GENERIC", "content": single_phone_snap}) + "\n")
+
+            self.assertTrue(
+                BrowserWorkflowPolicy.evaluate_pre_tool(
+                    "mcp_chrome-bridge_local_chrome_chrome_type",
+                    {"tabId": 89, "ref": "ref_13", "text": "+1 415-555-0100"},
+                    {"transcriptPath": form_tpath},
+                ).allowed
+            )
+
+            # POST-SUBMIT VERIFICATION GATE: clicking Submit on filled Tab 89 blocks immediate chrome_close_tab & Stop
+            with open(form_tpath, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Typing phone and clicking submit.",
+                            "tool_calls": [
+                                {
+                                    "name": "mcp_chrome-bridge_local_chrome_chrome_type",
+                                    "args": {"tabId": 89, "ref": "ref_13", "text": "+1 415-555-0100"},
+                                },
+                                {
+                                    "name": "mcp_chrome-bridge_local_chrome_chrome_click",
+                                    "args": {"tabId": 89, "ref": "ref_99"},
+                                },
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "GENERIC", "content": '{"ok":true}'}) + "\n")
+                fh.write(json.dumps({"type": "GENERIC", "content": '{"ok":true}'}) + "\n")
+
+            v_premature_close = BrowserWorkflowPolicy.evaluate_pre_tool(
+                "mcp_chrome-bridge_local_chrome_chrome_close_tab",
+                {"tabId": 89},
+                {"transcriptPath": form_tpath},
+            )
+            self.assertFalse(v_premature_close.allowed)
+            self.assertIn("POST-SUBMIT VERIFICATION GATE", v_premature_close.reason)
+
+            # 14. Exhaustive Campaign Continuation, Multi-Constraint Predicate Compiler & Meta-Prompt Guard
+            from campaign_policy import CAMPAIGN_GATE_MARKER, CampaignExecutionPolicy
+
+            exhaustive_ru = (
+                "\u0422\u044b \u0434\u043e\u043b\u0436\u0435\u043d \u0438\u0441\u043a\u0430\u0442\u044c "
+                "\u0440\u0430\u0431\u043e\u0442\u0443 \u0411\u0415\u0417 \u041f\u0415\u0420\u0415\u0420\u042b\u0412\u0410! "
+                "\u0418\u0449\u0438 \u0432 \u043f\u0435\u0440\u0432\u0443\u044e \u043e\u0447\u0435\u0440\u0435\u0434\u044c "
+                "tier 1, \u0432\u043e-\u0432\u0442\u043e\u0440\u0443\u044e \u043e\u0447\u0435\u0440\u0435\u0434\u044c tier 2. "
+                "\u0415\u0441\u043b\u0438 \u0434\u0430\u043b\u044c\u0448\u0435 - \u0433\u0438\u0431\u0440\u0438\u0434, "
+                "\u0435\u0441\u043b\u0438 \u0435\u0449\u0451 \u0434\u0430\u043b\u044c\u0448\u0435 - 100% \u0443\u0434\u0430\u043b\u0451\u043d\u043a\u0430. "
+                "\u041d\u0430 tier 2 - \u0441\u0432\u043e\u0451 \u0440\u0435\u0437\u044e\u043c\u0435, \u043d\u0430 tier 1 - \u0434\u0440\u0443\u0433\u043e\u0435 \u0440\u0435\u0437\u044e\u043c\u0435. "
+                "\u0418\u0449\u0435\u0448\u044c \u043d\u043e\u043d\u0441\u0442\u043e\u043f\u043e\u043c \u0432\u0435\u0437\u0434\u0435 \u0432\u0435\u0437\u0434\u0435!"
+            )
+            self.assertTrue(CampaignExecutionPolicy.is_exhaustive_execution_prompt(exhaustive_ru))
+            self.assertTrue(CampaignExecutionPolicy.is_multi_constraint_prompt(exhaustive_ru))
+            self.assertFalse(
+                CampaignExecutionPolicy.is_exhaustive_execution_prompt(
+                    exhaustive_ru + "\n\u042d\u0442\u043e \u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435 \u044f \u043e\u0442\u043f\u0440\u0430\u0432\u043b\u044e \u0432 \u0434\u0440\u0443\u0433\u043e\u0439 \u0447\u0430\u0442."
+                )
+            )
+            self.assertFalse(CampaignExecutionPolicy.is_exhaustive_execution_prompt("\u0422\u0430\u043a. \u041e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0441\u044c."))
+
+            camp_tpath = os.path.join(tmp, "campaign.jsonl")
+            with open(camp_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": exhaustive_ru}) + "\n")
+
+            camp_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": exhaustive_ru, "transcriptPath": camp_tpath}
+            )["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("SKILL, WORKSPACE MEMORY & DEDUPLICATION LEDGER GROUNDING", camp_inj)
+            self.assertIn("MULTI-CONSTRAINT PREDICATE COMPILER", camp_inj)
+            self.assertIn("EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION", camp_inj)
+
+            # Premature 2-item surrender on Wave 1 is blocked even when continuationActive=True on Wave 2
+            with open(camp_tpath, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Opening 2 listings.",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {
+                                        "ServerName": "chrome-bridge_local_chrome",
+                                        "ToolName": "chrome_open_tabs",
+                                        "Arguments": {"urls": ["https://a.example.com/1", "https://a.example.com/2"]},
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "GENERIC", "content": '{"count":2,"tabs":[{"tabId":11},{"tabId":12}]}'}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Closing 2 tabs.",
+                            "tool_calls": [
+                                {"name": "mcp_chrome-bridge_local_chrome_chrome_close_tab", "args": {"tabId": 11}},
+                                {"name": "mcp_chrome-bridge_local_chrome_chrome_close_tab", "args": {"tabId": 12}},
+                                {"name": "mcp_chrome-bridge_local_chrome_chrome_detach", "args": {}},
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Sent 2 items."}) + "\n")
+
+            wave1_stop = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "continuationActive": True,
+                    "executionNum": 1,
+                    "transcriptPath": camp_tpath,
+                    "lastUserInput": exhaustive_ru,
+                }
+            )
+            self.assertEqual(wave1_stop.get("decision"), "continue")
+            self.assertIn(CAMPAIGN_GATE_MARKER, str(wave1_stop.get("reason")))
+
+            # Zero-action wave after gate prevents infinite loop cleanly
+            with open(camp_tpath, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "SYSTEM_MESSAGE", "content": wave1_stop["reason"]}) + "\n")
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "All remaining items require login."}) + "\n")
+            wave2_idle = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "continuationActive": True,
+                    "executionNum": 2,
+                    "transcriptPath": camp_tpath,
+                    "lastUserInput": exhaustive_ru,
+                }
+            )
+            self.assertEqual(wave2_idle.get("decision"), "allow")
+
 

@@ -1,17 +1,92 @@
-"""Universal mechanical gates for parallel multi-tab browser waves and zero single-tab eval grinding."""
+"""Universal mechanical gates for parallel multi-tab browser waves, custom comboboxes, split-phone inputs, post-submit verification, and zero eval grinding."""
 from __future__ import annotations
 
 import json
 import os
 import re
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
 from models import GateVerdict, is_user_turn_boundary
 
+CHROME_DIRECT_PREFIX = "mcp_chrome-bridge_local_chrome_"
+
 AUTH_REDIRECT_URL_RE = re.compile(
     r"(?:/(?:login|signin|sign-in|auth|oauth2?|sso|saml|authorize|callback)\b|"
     r"accounts\.google\.com|login\.microsoftonline\.com|auth0\.com|okta\.com)",
+    re.IGNORECASE,
+)
+
+COMBOBOX_TREE_LINE_RE = re.compile(
+    r'(?:^|[\n"]|\\n)[ \t]*combobox[ \t]+\\?"([^"\\\n]*)\\?"[ \t]+\[(ref_\d+)\]((?:[^\n\\]|\\(?![nrt]))*)',
+    re.IGNORECASE,
+)
+OPTION_TREE_LINE_RE = re.compile(
+    r'(?:^|[\n"]|\\n)[ \t]*option[ \t]+\\?"([^"\\\n]*)\\?"[ \t]+\[(ref_\d+)\]',
+    re.IGNORECASE,
+)
+BUTTON_DIAL_PICKER_RE = re.compile(
+    r'(?:^|[\n"]|\\n)[ \t]*button[ \t]+\\?"([^"\\\n]*(?:\+\d{1,4}\b|\bcountry\b|\bdial\s*code\b|\bcalling\s*code\b)[^"\\\n]*)\\?"[ \t]+\[(ref_\d+)\]',
+    re.IGNORECASE,
+)
+PHONE_TEXTBOX_LINE_RE = re.compile(
+    r'(?:^|[\n"]|\\n)[ \t]*textbox[ \t]+\\?"([^"\\\n]*(?:\bphone\b|\bmobile\b|\btelephone\b|\btel\b|\u0442\u0435\u043b\u0435\u0444\u043e\u043d|\u05d8\u05dc\u05e4\u05d5\u05df|\u05e0\u05d9\u05d9\u05d3)[^"\\\n]*)\\?"[ \t]+\[(ref_\d+)\]',
+    re.IGNORECASE,
+)
+FIND_ROLE_JSON_RE = re.compile(
+    r'\\?"ref\\?"\s*:\s*\\?"(ref_\d+)\\?"[\s\S]{0,160}?\\?"role\\?"\s*:\s*\\?"(combobox|textbox|option)\\?"'
+    r'(?:[\s\S]{0,160}?\\?"label\\?"\s*:\s*\\?"([^"\\\n]*)\\?")?',
+    re.IGNORECASE,
+)
+SNAPSHOT_TAB_ID_RE = re.compile(r'\\?"tabId\\?"\s*:\s*(\d+)')
+DIAL_CODE_HINT_RE = re.compile(r"(?:\+\d{1,4}\b|\bdial\s*code\b|\bcountry\s*code\b|\bcalling\s*code\b)", re.IGNORECASE)
+COUNTRY_LABEL_RE = re.compile(
+    r"\b(?:country|dial\s*code|country\s*code|calling\s*code|\u0441\u0442\u0440\u0430\u043d\w*|\u043a\u043e\u0434\s+\u0441\u0442\u0440\u0430\u043d\w*|\u05de\u05d3\u05d9\u05e0\u05d4)\b",
+    re.IGNORECASE,
+)
+PHONE_LABEL_RE = re.compile(
+    r"\b(?:phone|mobile|telephone|tel|\u0442\u0435\u043b\u0435\u0444\u043e\u043d\w*|\u05d8\u05dc\u05e4\u05d5\u05df|\u05e0\u05d9\u05d9\u05d3)\b",
+    re.IGNORECASE,
+)
+PURE_LETTERS_NAME_RE = re.compile(r"^[A-Za-z\u0400-\u04FF\u0590-\u05FF\s.'-]{2,}$")
+LEADING_PLUS_DIAL_RE = re.compile(r"^\s*\+\s*\d")
+
+ON_PAGE_SEARCH_CONTROL_RE = re.compile(
+    r"(?:"
+    r"\bsearchbox\b[^\n\\]{0,120}\[ref_\d+\]|"
+    r"\b(?:button|textbox|combobox|input)\s+\\?\"[^\"\n\\]{0,80}"
+    r"(?:\u05d7\u05e4\u05e9|\u05d7\u05d9\u05e4\u05d5\u05e9|search|buscar|rechercher|suche|cerca|\u043f\u043e\u0438\u0441\u043a|\u043d\u0430\u0439\u0442\u0438|filter|\u05e1\u05d9\u05e0\u05d5\u05df)"
+    r"[^\"\n\\]{0,80}\\?\"\s+\[ref_\d+\]|"
+    r"(?:^|\n|\\n)\s*(?:\u05d7\u05e4\u05e9\u05d5?\s+\u05e9\u05d9\u05e8\u05d5\u05ea|\u05d7\u05d9\u05e4\u05d5\u05e9\s+\u05d1\u05d0\u05ea\u05e8|"
+    r"search\s+(?:services|site|portal|settings|docs)|\u043f\u043e\u0438\u0441\u043a\s+\u043f\u043e\s+(?:\u0441\u0430\u0439\u0442\u0443|\u043f\u043e\u0440\u0442\u0430\u043b\u0443|\u043a\u0430\u0431\u0438\u043d\u0435\u0442\u0443))"
+    r")",
+    re.IGNORECASE,
+)
+
+UI_ABSENCE_NOUNS = (
+    r"(?:\u043f\u043e\u043b\u044f|\u0440\u0430\u0437\u0434\u0435\u043b\u0430|\u043f\u0443\u043d\u043a\u0442\u0430|"
+    r"\u043a\u043d\u043e\u043f\u043a\u0438|\u0444\u043e\u0440\u043c\u044b|\u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438|"
+    r"\u043e\u043f\u0446\u0438\u0438|\u0432\u043e\u0437\u043c\u043e\u0436\u043d\u043e\u0441\u0442\u0438|\u043c\u0435\u0441\u0442\u0430|"
+    r"\u0444\u0443\u043d\u043a\u0446\u0438\u043e\u043d\u0430\u043b\u0430)"
+)
+
+UI_ABSENCE_CLAIM_RE = re.compile(
+    rf"(?:"
+    rf"\b(?:\u0442\u0430\u043a\u043e\u0433\u043e|\u044d\u0442\u043e\u0433\u043e|\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u043e\u0433\u043e)\s+{UI_ABSENCE_NOUNS}\s+(?:\u0442\u0443\u0442\s+|\u0437\u0434\u0435\u0441\u044c\s+|\u0442\u0430\u043c\s+|\u0432\u043e\u043e\u0431\u0449\u0435\s+)?\u043d\u0435\u0442\u0443?\b|"
+    rf"\b{UI_ABSENCE_NOUNS}\s+[^\n.,;:!?]{{0,40}}?\b(?:\u0432\u043e\u043e\u0431\u0449\u0435\s+|\u0442\u0443\u0442\s+|\u0437\u0434\u0435\u0441\u044c\s+|\u0442\u0430\u043c\s+)?\u043d\u0435\u0442\u0443?\b|"
+    rf"\b\u043d\u0435\u0442\u0443?\s+(?:\u0442\u0430\u043a\u043e\u0433\u043e\s+|\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u043e\u0433\u043e\s+|\u0435\u0434\u0438\u043d\u043e\u0433\u043e\s+|\u0442\u0443\u0442\s+|\u0437\u0434\u0435\u0441\u044c\s+)?{UI_ABSENCE_NOUNS}\b|"
+    r"\b\u043d\u0435\s+(?:\u0445\u0440\u0430\u043d\u0438\u0442|\u043f\u0440\u0435\u0434\u0443\u0441\u043c\u043e\u0442\u0440\u0435\u043d[\u0430\u043e\u044b]?)\b|"
+    r"\b(?:\u043f\u043e\u043c\u0435\u043d\u044f\u0442\u044c|\u0438\u0437\u043c\u0435\u043d\u0438\u0442\u044c|\u043e\u0431\u043d\u043e\u0432\u0438\u0442\u044c|\u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c)\s+(?:[^\n.,;:!?]{0,30}\s+)?\u043d\u0435\u043b\u044c\u0437\u044f\b|"
+    r"\b\u043d\u0435\u043b\u044c\u0437\u044f\s+(?:\u043f\u043e\u043c\u0435\u043d\u044f\u0442\u044c|\u0438\u0437\u043c\u0435\u043d\u0438\u0442\u044c|\u043e\u0431\u043d\u043e\u0432\u0438\u0442\u044c|\u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c)\b|"
+    r"\b(?:\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u043b|\u043f\u0440\u043e\u0441\u043c\u043e\u0442\u0440\u0435\u043b|\u043e\u0431\u043b\u0430\u0437\u0438\u043b)\s+\u0432\u0435\u0441\u044c\s+(?:\u043a\u0430\u0431\u0438\u043d\u0435\u0442|\u0441\u0430\u0439\u0442|\u043f\u043e\u0440\u0442\u0430\u043b)\b|"
+    r"\b(?:there\s+is\s+no\s+(?:way|field|section|option|setting|button|form|tab|menu)|"
+    r"no\s+(?:field|section|option|setting|button|form|place|way)\s+(?:to|for|in)\b|"
+    r"does\s+not\s+(?:store|have|offer|provide|support|expose)\b|"
+    r"(?:checked|searched|inspected)\s+the\s+(?:entire|whole)\s+(?:dashboard|portal|site|account|page)\b|"
+    r"cannot\s+(?:change|update|edit)\b)|"
+    r"(?:\u05d0\u05d9\u05df\s+(?:\u05d0\u05e4\u05e9\u05e8\u05d5\u05ea|\u05e9\u05d3\u05d4|\u05d4\u05d2\u05d3\u05e8\u05d4|\u05db\u05e4\u05ea\u05d5\u05e8)|\u05dc\u05d0\s+\u05e0\u05d9\u05ea\u05df\s+\u05dc\u05e9\u05e0\u05d5\u05ea)"
+    r")",
     re.IGNORECASE,
 )
 
@@ -20,8 +95,27 @@ MAX_CONSECUTIVE_SINGLE_TAB_EVALS = 7
 MAX_TRANSCRIPT_SCAN_BYTES = 393216
 
 
+@dataclass
+class FormControlState:
+    combobox_refs: set[tuple[int, str]] = field(default_factory=set)
+    dial_code_combobox_refs: set[tuple[int, str]] = field(default_factory=set)
+    opened_combobox_refs: set[tuple[int, str]] = field(default_factory=set)
+    option_refs: set[tuple[int, str]] = field(default_factory=set)
+    phone_textbox_refs: set[tuple[int, str]] = field(default_factory=set)
+    tabs_with_country_picker: set[int] = field(default_factory=set)
+    filled_tabs: set[int] = field(default_factory=set)
+    unverified_submitted_tabs: set[int] = field(default_factory=set)
+    last_typed_combobox_by_tab: dict[int, str] = field(default_factory=dict)
+
+    def has_ref(self, bucket: set[tuple[int, str]], tid: int, ref: str) -> bool:
+        return (tid, ref) in bucket or (-1, ref) in bucket
+
+    def tab_has_country_picker(self, tid: int) -> bool:
+        return tid in self.tabs_with_country_picker or -1 in self.tabs_with_country_picker
+
+
 class BrowserWorkflowPolicy:
-    """Enforces domain-agnostic parallel multi-tab execution and prevents single-tab crawling/grinding."""
+    """Enforces parallel multi-tab execution, tab-scoped combobox/phone physics, post-submit verification, and zero eval grinding."""
 
     @classmethod
     def evaluate_pre_tool(
@@ -30,21 +124,38 @@ class BrowserWorkflowPolicy:
         args: dict[str, Any],
         payload: dict[str, Any],
     ) -> GateVerdict:
-        if tool_name != "call_mcp_tool":
+        extracted = cls.extract_chrome_call(tool_name, args)
+        if extracted is None:
             return GateVerdict(True)
+        mcp_tool, mcp_args = extracted
+        return cls._evaluate_browser_action(mcp_tool, mcp_args, payload)
 
-        server = str(args.get("ServerName") or "").strip().strip('"')
-        mcp_tool = str(args.get("ToolName") or "").strip().strip('"')
-        if server != "chrome-bridge_local_chrome":
-            return GateVerdict(True)
-
-        mcp_args = cls._decode_mcp_args(args.get("Arguments"))
-        return cls._check_parallel_browser_waves(mcp_tool, mcp_args, payload)
+    @classmethod
+    def extract_chrome_call(cls, tool_name: str, args: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+        if tool_name == "call_mcp_tool":
+            server = str(args.get("ServerName") or "").strip().strip('"')
+            if server != "chrome-bridge_local_chrome":
+                return None
+            mcp_tool = str(args.get("ToolName") or "").strip().strip('"')
+            return (mcp_tool, cls._decode_mcp_args(args.get("Arguments")))
+        if tool_name.startswith(CHROME_DIRECT_PREFIX):
+            mcp_tool = tool_name[len(CHROME_DIRECT_PREFIX) :]
+            return (mcp_tool, cls._decode_mcp_args(args))
+        return None
 
     @staticmethod
     def _decode_mcp_args(raw: Any) -> dict[str, Any]:
         if isinstance(raw, dict):
-            return raw
+            out: dict[str, Any] = {}
+            for k, v in raw.items():
+                if isinstance(v, str) and len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+                    try:
+                        out[k] = json.loads(v)
+                        continue
+                    except (json.JSONDecodeError, TypeError, ValueError):
+                        pass
+                out[k] = v
+            return out
         if isinstance(raw, str):
             stripped = raw.strip()
             if stripped:
@@ -55,6 +166,15 @@ class BrowserWorkflowPolicy:
                 except (json.JSONDecodeError, TypeError, ValueError):
                     pass
         return {}
+
+    @staticmethod
+    def _clean_ref(raw_ref: Any) -> str:
+        s = str(raw_ref or "").strip().strip("[]")
+        return f"ref_{s}" if s.isdigit() else s
+
+    @staticmethod
+    def _clean_tid(raw_tid: Any) -> int:
+        return raw_tid if isinstance(raw_tid, int) and not isinstance(raw_tid, bool) else -1
 
     @staticmethod
     def _normalize_nav_url(raw_url: str) -> str:
@@ -71,7 +191,7 @@ class BrowserWorkflowPolicy:
             return raw.lower()
 
     @classmethod
-    def _check_parallel_browser_waves(
+    def _evaluate_browser_action(
         cls,
         mcp_tool: str,
         mcp_args: dict[str, Any],
@@ -85,6 +205,202 @@ class BrowserWorkflowPolicy:
         if not turn_steps:
             return GateVerdict(True)
 
+        form_state = cls._collect_form_control_state(turn_steps)
+        form_verdict = cls._check_form_widget_gates(mcp_tool, mcp_args, form_state)
+        if not form_verdict.allowed:
+            return form_verdict
+
+        return cls._check_parallel_waves_and_eval_grind(mcp_tool, mcp_args, turn_steps)
+
+    @classmethod
+    def _collect_form_control_state(cls, turn_steps: list[dict[str, Any]]) -> FormControlState:
+        state = FormControlState()
+        pending_inspect_tids: list[int] = []
+        last_inspect_tid = -1
+
+        for step in turn_steps:
+            stype = step.get("type")
+            if stype == "GENERIC":
+                snap_tid = pending_inspect_tids.pop(0) if pending_inspect_tids else -1
+                content = str(step.get("content") or "")
+                if "<untrusted_webpage_content>" in content:
+                    if snap_tid < 0:
+                        m_tid = SNAPSHOT_TAB_ID_RE.search(content)
+                        snap_tid = int(m_tid.group(1)) if m_tid else last_inspect_tid
+                    cls._ingest_snapshot_controls(content, snap_tid, state)
+                continue
+
+            if stype != "PLANNER_RESPONSE":
+                continue
+
+            pending_inspect_tids.clear()
+            for tc in step.get("tool_calls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                extracted = cls.extract_chrome_call(
+                    str(tc.get("name") or ""),
+                    tc.get("args") if isinstance(tc.get("args"), dict) else {},
+                )
+                if extracted is None:
+                    pending_inspect_tids.append(-1)
+                    continue
+                c_tool, c_args = extracted
+                tid = cls._clean_tid(c_args.get("tabId"))
+                pending_inspect_tids.append(tid)
+                if c_tool in ("chrome_read_page", "chrome_find", "chrome_get_page_text") and tid > 0:
+                    last_inspect_tid = tid
+                cls._apply_step_chrome_state(c_tool, c_args, tid, state)
+        return state
+
+    @classmethod
+    def _apply_step_chrome_state(
+        cls,
+        c_tool: str,
+        c_args: dict[str, Any],
+        tid: int,
+        state: FormControlState,
+    ) -> None:
+        ref = cls._clean_ref(c_args.get("ref"))
+        if c_tool == "chrome_click":
+            if state.has_ref(state.combobox_refs, tid, ref):
+                state.opened_combobox_refs.add((tid, ref))
+            elif tid > 0 and tid in state.filled_tabs and not state.has_ref(state.option_refs, tid, ref):
+                state.unverified_submitted_tabs.add(tid)
+            state.last_typed_combobox_by_tab.pop(tid, None)
+        elif c_tool == "chrome_select_option":
+            if tid > 0:
+                state.filled_tabs.add(tid)
+            state.last_typed_combobox_by_tab.pop(tid, None)
+        elif c_tool == "chrome_upload_file":
+            if tid > 0:
+                state.filled_tabs.add(tid)
+        elif c_tool == "chrome_type":
+            if tid > 0:
+                state.filled_tabs.add(tid)
+            if state.has_ref(state.combobox_refs, tid, ref):
+                state.last_typed_combobox_by_tab[tid] = ref
+            else:
+                state.last_typed_combobox_by_tab.pop(tid, None)
+        elif c_tool in ("chrome_read_page", "chrome_get_page_text"):
+            if tid > 0:
+                state.unverified_submitted_tabs.discard(tid)
+        elif c_tool in ("chrome_navigate", "chrome_open_tab", "chrome_close_tab"):
+            state.last_typed_combobox_by_tab.pop(tid, None)
+            if tid > 0:
+                state.filled_tabs.discard(tid)
+                state.unverified_submitted_tabs.discard(tid)
+
+    @classmethod
+    def _ingest_snapshot_controls(cls, content: str, tid: int, state: FormControlState) -> None:
+        for match in COMBOBOX_TREE_LINE_RE.finditer(content):
+            label, ref, suffix = match.group(1) or "", match.group(2), match.group(3) or ""
+            state.combobox_refs.add((tid, ref))
+            if "(expanded)" in suffix.lower():
+                state.opened_combobox_refs.add((tid, ref))
+            combined = f"{label} {suffix}"
+            if COUNTRY_LABEL_RE.search(label) or DIAL_CODE_HINT_RE.search(combined):
+                state.tabs_with_country_picker.add(tid)
+            if DIAL_CODE_HINT_RE.search(combined):
+                state.dial_code_combobox_refs.add((tid, ref))
+
+        for match in OPTION_TREE_LINE_RE.finditer(content):
+            state.option_refs.add((tid, match.group(2)))
+
+        for _match in BUTTON_DIAL_PICKER_RE.finditer(content):
+            state.tabs_with_country_picker.add(tid)
+
+        for match in PHONE_TEXTBOX_LINE_RE.finditer(content):
+            state.phone_textbox_refs.add((tid, match.group(2)))
+
+        for match in FIND_ROLE_JSON_RE.finditer(content):
+            ref, role, label = match.group(1), (match.group(2) or "").lower(), match.group(3) or ""
+            if role == "combobox":
+                state.combobox_refs.add((tid, ref))
+                if COUNTRY_LABEL_RE.search(label) or DIAL_CODE_HINT_RE.search(label):
+                    state.tabs_with_country_picker.add(tid)
+                if DIAL_CODE_HINT_RE.search(label):
+                    state.dial_code_combobox_refs.add((tid, ref))
+            elif role == "option":
+                state.option_refs.add((tid, ref))
+            elif role == "textbox" and PHONE_LABEL_RE.search(label):
+                state.phone_textbox_refs.add((tid, ref))
+
+    @classmethod
+    def _check_form_widget_gates(
+        cls,
+        mcp_tool: str,
+        mcp_args: dict[str, Any],
+        state: FormControlState,
+    ) -> GateVerdict:
+        tid = cls._clean_tid(mcp_args.get("tabId"))
+        ref = cls._clean_ref(mcp_args.get("ref"))
+
+        if mcp_tool == "chrome_type":
+            typed_text = str(mcp_args.get("text") or "")
+            if state.has_ref(state.combobox_refs, tid, ref) and bool(mcp_args.get("pressEnter")):
+                return GateVerdict(
+                    False,
+                    f"COMBOBOX INTERACTION GATE: Target '{ref}' is a 'combobox' (dropdown / async autocomplete), "
+                    "NOT a plain search input! Passing pressEnter=true blurs or submits the form before options "
+                    "commit. First chrome_click the combobox (or use chrome_select_option) to see its option format, "
+                    "or type with pressEnter=false, wait for [role='option'] via chrome_wait_for, and chrome_click "
+                    "the matching [role='option'] directly.",
+                )
+            if (
+                state.has_ref(state.dial_code_combobox_refs, tid, ref)
+                and not state.has_ref(state.opened_combobox_refs, tid, ref)
+                and PURE_LETTERS_NAME_RE.match(typed_text.strip())
+            ):
+                return GateVerdict(
+                    False,
+                    f"DIAL-CODE COMBOBOX GATE: Target '{ref}' is a country dial-code dropdown (displaying '+<code>'), "
+                    "not a free-text country box! Call chrome_click on it first (or chrome_select_option) to open its "
+                    "[role='listbox'] dial-code options and chrome_click the matching [role='option'] (e.g. '+<code>').",
+                )
+            if (
+                state.has_ref(state.phone_textbox_refs, tid, ref)
+                and state.tab_has_country_picker(tid)
+                and LEADING_PLUS_DIAL_RE.match(typed_text)
+            ):
+                return GateVerdict(
+                    False,
+                    f"SPLIT PHONE INPUT GATE: This form already has a separate Country / Dial-Code selector alongside "
+                    f"Phone ('{ref}')! Never type a '+<country_code>' prefix into Phone when Country/Code is a separate "
+                    "selector (causes duplicate codes or 'Phone is required/invalid' errors). Select the dial-code "
+                    "option in the Country selector via chrome_click -> [role='option'] first, then type ONLY the "
+                    "local national digits (without '+<country_code>') into Phone.",
+                )
+
+        if mcp_tool == "chrome_press_key":
+            key = str(mcp_args.get("key") or "").strip().lower()
+            if key in ("enter", "return") and tid in state.last_typed_combobox_by_tab:
+                cb_ref = state.last_typed_combobox_by_tab[tid]
+                return GateVerdict(
+                    False,
+                    f"COMBOBOX INTERACTION GATE: Never press Enter right after typing into combobox '{cb_ref}' "
+                    "(submits/blurs before dropdown or async autocomplete options commit)! Call "
+                    "chrome_wait_for(selector=\"[role='option']\") or chrome_read_page, then chrome_click the "
+                    "matching [role='option'] directly.",
+                )
+
+        if mcp_tool == "chrome_close_tab" and tid > 0 and tid in state.unverified_submitted_tabs:
+            return GateVerdict(
+                False,
+                f"POST-SUBMIT VERIFICATION GATE: Never close form tabId={tid} immediately after clicking an action "
+                "or submit button without reading the post-click page! Call chrome_read_page or chrome_get_page_text "
+                f"on tabId={tid} first to verify in-flight submission finished, 0 '(invalid)' errors remain, no "
+                "next wizard/Review/verification-code step is waiting, and an explicit confirmation receipt appeared.",
+            )
+
+        return GateVerdict(True)
+
+    @classmethod
+    def _check_parallel_waves_and_eval_grind(
+        cls,
+        mcp_tool: str,
+        mcp_args: dict[str, Any],
+        turn_steps: list[dict[str, Any]],
+    ) -> GateVerdict:
         distinct_tabs: set[int] = set()
         used_parallel_wave = False
         nav_history_by_tab: dict[int, list[str]] = {}
@@ -98,8 +414,7 @@ class BrowserWorkflowPolicy:
             if not chrome_calls:
                 continue
 
-            open_tab_calls_in_step = sum(1 for c_tool, _ in chrome_calls if c_tool == "chrome_open_tab")
-            if open_tab_calls_in_step >= 3:
+            if sum(1 for c_tool, _ in chrome_calls if c_tool == "chrome_open_tab") >= 3:
                 used_parallel_wave = True
 
             for c_tool, c_args in chrome_calls:
@@ -114,7 +429,7 @@ class BrowserWorkflowPolicy:
                     c_url = str(c_args.get("url") or "")
                     norm_url = cls._normalize_nav_url(c_url)
                     if norm_url and not AUTH_REDIRECT_URL_RE.search(c_url):
-                        key_tid = tid if isinstance(tid, int) and not isinstance(tid, bool) else -1
+                        key_tid = cls._clean_tid(tid)
                         nav_history_by_tab.setdefault(key_tid, []).append(norm_url)
 
             if (
@@ -131,7 +446,7 @@ class BrowserWorkflowPolicy:
             cur_url = str(mcp_args.get("url") or "")
             norm_cur = cls._normalize_nav_url(cur_url)
             if norm_cur and not AUTH_REDIRECT_URL_RE.search(cur_url):
-                key_tid = target_tab if isinstance(target_tab, int) and not isinstance(target_tab, bool) else -1
+                key_tid = cls._clean_tid(target_tab)
                 prior_urls = [
                     u for idx_t, urls in nav_history_by_tab.items()
                     if idx_t in (key_tid, -1)
@@ -168,15 +483,14 @@ class BrowserWorkflowPolicy:
     def _extract_step_chrome_calls(cls, step: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         out: list[tuple[str, dict[str, Any]]] = []
         for tc in step.get("tool_calls") or []:
-            if not isinstance(tc, dict) or tc.get("name") != "call_mcp_tool":
+            if not isinstance(tc, dict):
                 continue
-            raw_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
-            srv = str(raw_args.get("ServerName") or "").strip().strip('"')
-            if srv != "chrome-bridge_local_chrome":
-                continue
-            tname = str(raw_args.get("ToolName") or "").strip().strip('"')
-            targs = cls._decode_mcp_args(raw_args.get("Arguments"))
-            out.append((tname, targs))
+            extracted = cls.extract_chrome_call(
+                str(tc.get("name") or ""),
+                tc.get("args") if isinstance(tc.get("args"), dict) else {},
+            )
+            if extracted is not None:
+                out.append(extracted)
         return out
 
     @staticmethod

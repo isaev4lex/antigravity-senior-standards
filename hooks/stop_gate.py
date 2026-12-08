@@ -9,6 +9,14 @@ from typing import Any
 
 from ai_footprint_policy import AiFootprintPolicy
 from ast_security_scanner import AstAndVulnerabilityScanner
+from browser_workflow_policy import (
+    BrowserWorkflowPolicy,
+    COMBOBOX_TREE_LINE_RE,
+    ON_PAGE_SEARCH_CONTROL_RE,
+    OPTION_TREE_LINE_RE,
+    UI_ABSENCE_CLAIM_RE,
+)
+from campaign_policy import CampaignExecutionPolicy
 from dialogue_policy import DialoguePolicy
 from hallucination_guard import CitationLinkVerifier
 from infra_security_policy import InfraSecurityPolicy
@@ -16,7 +24,8 @@ from models import is_user_turn_boundary
 from root_cause_policy import MANDATE_TAG, RootCausePolicy
 
 MAX_TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024
-MAX_STOP_CONTINUATIONS_PER_TURN = 2
+MAX_STOP_CONTINUATIONS_PER_TURN = 3
+MAX_EXHAUSTIVE_STOP_CONTINUATIONS = 19
 HIGH_CONTEXT_TOKEN_CEILING = 250000
 
 VISUAL_UI_EXTENSIONS = frozenset(
@@ -34,47 +43,17 @@ IMAGE_EXTENSIONS = frozenset(
 )
 CHROME_PASSIVE_TOOLS = frozenset({"chrome_detach", "chrome_status", "chrome_list_tabs"})
 CHROME_INSPECT_TOOLS = frozenset({"chrome_read_page", "chrome_get_page_text", "chrome_find"})
-
-ON_PAGE_SEARCH_CONTROL_RE = re.compile(
-    r"(?:"
-    r"\bsearchbox\b[^\n\\]{0,120}\[ref_\d+\]|"
-    r"\b(?:button|textbox|combobox|input)\s+\\?\"[^\"\n\\]{0,80}"
-    r"(?:\u05d7\u05e4\u05e9|\u05d7\u05d9\u05e4\u05d5\u05e9|search|buscar|rechercher|suche|cerca|\u043f\u043e\u0438\u0441\u043a|\u043d\u0430\u0439\u0442\u0438|filter|\u05e1\u05d9\u05e0\u05d5\u05df)"
-    r"[^\"\n\\]{0,80}\\?\"\s+\[ref_\d+\]|"
-    r"(?:^|\n|\\n)\s*(?:\u05d7\u05e4\u05e9\u05d5?\s+\u05e9\u05d9\u05e8\u05d5\u05ea|\u05d7\u05d9\u05e4\u05d5\u05e9\s+\u05d1\u05d0\u05ea\u05e8|"
-    r"search\s+(?:services|site|portal|settings|docs)|\u043f\u043e\u0438\u0441\u043a\s+\u043f\u043e\s+(?:\u0441\u0430\u0439\u0442\u0443|\u043f\u043e\u0440\u0442\u0430\u043b\u0443|\u043a\u0430\u0431\u0438\u043d\u0435\u0442\u0443))"
-    r")",
-    re.IGNORECASE,
-)
-
-UI_ABSENCE_NOUNS = (
-    r"(?:\u043f\u043e\u043b\u044f|\u0440\u0430\u0437\u0434\u0435\u043b\u0430|\u043f\u0443\u043d\u043a\u0442\u0430|"
-    r"\u043a\u043d\u043e\u043f\u043a\u0438|\u0444\u043e\u0440\u043c\u044b|\u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438|"
-    r"\u043e\u043f\u0446\u0438\u0438|\u0432\u043e\u0437\u043c\u043e\u0436\u043d\u043e\u0441\u0442\u0438|\u043c\u0435\u0441\u0442\u0430|"
-    r"\u0444\u0443\u043d\u043a\u0446\u0438\u043e\u043d\u0430\u043b\u0430)"
-)
-
-UI_ABSENCE_CLAIM_RE = re.compile(
-    rf"(?:"
-    rf"\b(?:\u0442\u0430\u043a\u043e\u0433\u043e|\u044d\u0442\u043e\u0433\u043e|\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u043e\u0433\u043e)\s+{UI_ABSENCE_NOUNS}\s+(?:\u0442\u0443\u0442\s+|\u0437\u0434\u0435\u0441\u044c\s+|\u0442\u0430\u043c\s+|\u0432\u043e\u043e\u0431\u0449\u0435\s+)?\u043d\u0435\u0442\u0443?\b|"
-    rf"\b{UI_ABSENCE_NOUNS}\s+[^\n.,;:!?]{{0,40}}?\b(?:\u0432\u043e\u043e\u0431\u0449\u0435\s+|\u0442\u0443\u0442\s+|\u0437\u0434\u0435\u0441\u044c\s+|\u0442\u0430\u043c\s+)?\u043d\u0435\u0442\u0443?\b|"
-    rf"\b\u043d\u0435\u0442\u0443?\s+(?:\u0442\u0430\u043a\u043e\u0433\u043e\s+|\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u043e\u0433\u043e\s+|\u0435\u0434\u0438\u043d\u043e\u0433\u043e\s+|\u0442\u0443\u0442\s+|\u0437\u0434\u0435\u0441\u044c\s+)?{UI_ABSENCE_NOUNS}\b|"
-    r"\b\u043d\u0435\s+(?:\u0445\u0440\u0430\u043d\u0438\u0442|\u043f\u0440\u0435\u0434\u0443\u0441\u043c\u043e\u0442\u0440\u0435\u043d[\u0430\u043e\u044b]?)\b|"
-    r"\b(?:\u043f\u043e\u043c\u0435\u043d\u044f\u0442\u044c|\u0438\u0437\u043c\u0435\u043d\u0438\u0442\u044c|\u043e\u0431\u043d\u043e\u0432\u0438\u0442\u044c|\u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c)\s+(?:[^\n.,;:!?]{0,30}\s+)?\u043d\u0435\u043b\u044c\u0437\u044f\b|"
-    r"\b\u043d\u0435\u043b\u044c\u0437\u044f\s+(?:\u043f\u043e\u043c\u0435\u043d\u044f\u0442\u044c|\u0438\u0437\u043c\u0435\u043d\u0438\u0442\u044c|\u043e\u0431\u043d\u043e\u0432\u0438\u0442\u044c|\u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c)\b|"
-    r"\b(?:\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u043b|\u043f\u0440\u043e\u0441\u043c\u043e\u0442\u0440\u0435\u043b|\u043e\u0431\u043b\u0430\u0437\u0438\u043b)\s+\u0432\u0435\u0441\u044c\s+(?:\u043a\u0430\u0431\u0438\u043d\u0435\u0442|\u0441\u0430\u0439\u0442|\u043f\u043e\u0440\u0442\u0430\u043b)\b|"
-    r"\b(?:there\s+is\s+no\s+(?:way|field|section|option|setting|button|form|tab|menu)|"
-    r"no\s+(?:field|section|option|setting|button|form|place|way)\s+(?:to|for|in)\b|"
-    r"does\s+not\s+(?:store|have|offer|provide|support|expose)\b|"
-    r"(?:checked|searched|inspected)\s+the\s+(?:entire|whole)\s+(?:dashboard|portal|site|account|page)\b|"
-    r"cannot\s+(?:change|update|edit)\b)|"
-    r"(?:\u05d0\u05d9\u05df\s+(?:\u05d0\u05e4\u05e9\u05e8\u05d5\u05ea|\u05e9\u05d3\u05d4|\u05d4\u05d2\u05d3\u05e8\u05d4|\u05db\u05e4\u05ea\u05d5\u05e8)|\u05dc\u05d0\s+\u05e0\u05d9\u05ea\u05df\s+\u05dc\u05e9\u05e0\u05d5\u05ea)"
-    r")",
-    re.IGNORECASE,
-)
-
-
 CHROME_TAB_ID_IN_GENERIC_RE = re.compile(r'"tabId"\s*:\s*(\d+)')
+SNAPSHOT_INVALID_CONTROL_RE = re.compile(
+    r"(?:\[(?:ref_\d+)\][^\n\\]{0,160}\(invalid\)|"
+    r"\b(?:Select a country|Phone is required|Please enter your location|This field is required)\b)",
+    re.IGNORECASE,
+)
+HUMAN_GATE_BLOCKER_RE = re.compile(
+    r"\b(?:captcha|recaptcha|hcaptcha|turnstile|cloudflare|2fa|otp|verification\s+code|"
+    r"sign\s+in|log\s*in|\u043a\u0430\u043f\u0447\w*|\u0432\u043e\u0439\u0442\u0438|\u0430\u0432\u0442\u043e\u0440\u0438\u0437\w*)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -93,6 +72,11 @@ class TurnAuditState:
     untracked_chrome_activity: bool = False
     chrome_inspected_page: bool = False
     chrome_typed_in_page: bool = False
+    chrome_filled_form: bool = False
+    filled_form_tabs: set[int] = field(default_factory=set)
+    invalid_form_tabs: set[int] = field(default_factory=set)
+    unverified_submit_tabs: set[int] = field(default_factory=set)
+    picker_refs: set[tuple[int, str]] = field(default_factory=set)
     page_has_search_ui: bool = False
     has_inspection_tool_call: bool = False
 
@@ -139,7 +123,7 @@ class TurnCompletionGate:
     def evaluate_stop(cls, payload: dict[str, Any]) -> dict[str, Any]:
         if payload.get("terminationReason") != "NO_TOOL_CALL":
             return {"decision": "allow"}
-        if not payload.get("fullyIdle", True) or payload.get("continuationActive", False):
+        if not payload.get("fullyIdle", True):
             return {"decision": "allow"}
 
         transcript_path = str(payload.get("transcriptPath") or "").strip()
@@ -154,13 +138,16 @@ class TurnCompletionGate:
         if not turn_steps:
             return {"decision": "allow"}
 
-        if cls._count_prior_stop_gates(turn_steps) >= MAX_STOP_CONTINUATIONS_PER_TURN:
+        raw_user_input = str(payload.get("lastUserInput") or "")
+        is_exhaustive = CampaignExecutionPolicy.is_exhaustive_execution_prompt(raw_user_input)
+        max_gates = MAX_EXHAUSTIVE_STOP_CONTINUATIONS if is_exhaustive else MAX_STOP_CONTINUATIONS_PER_TURN
+        exec_num = int(payload.get("executionNum") or 0)
+        if max(exec_num, cls._count_prior_stop_gates(turn_steps)) >= max_gates:
             return {"decision": "allow"}
 
         state = cls._collect_turn_state(turn_steps)
-        high_context = cls._latest_context_tokens(turn_steps) >= HIGH_CONTEXT_TOKEN_CEILING
-
-        raw_user_input = str(payload.get("lastUserInput") or "")
+        latest_tokens = cls._latest_context_tokens(turn_steps)
+        high_context = latest_tokens >= HIGH_CONTEXT_TOKEN_CEILING
         if state.modified_files and not high_context:
             for mod_path in state.modified_files:
                 fp_issue = AiFootprintPolicy.audit_file_on_disk(mod_path, raw_user_input)
@@ -209,7 +196,7 @@ class TurnCompletionGate:
         if citation_issue:
             return {"decision": "continue", "reason": citation_issue}
 
-        return cls._evaluate_runtime_completion_gates(state, turn_steps, raw_user_input)
+        return cls._evaluate_runtime_completion_gates(state, turn_steps, raw_user_input, latest_tokens)
 
     @classmethod
     def _evaluate_runtime_completion_gates(
@@ -217,6 +204,7 @@ class TurnCompletionGate:
         state: TurnAuditState,
         turn_steps: list[dict[str, Any]],
         raw_user_input: str,
+        latest_tokens: int = 0,
     ) -> dict[str, Any]:
         last_user_input = raw_user_input.lower()
         skip_verification = any(phrase in last_user_input for phrase in cls.OPT_OUT_PHRASES)
@@ -270,6 +258,38 @@ class TurnCompletionGate:
                     ),
                 }
 
+        human_blocked = cls._last_response_reports_human_blocker(turn_steps)
+        if not skip_verification and state.chrome_filled_form and state.invalid_form_tabs and not human_blocked:
+            return {
+                "decision": "continue",
+                "reason": (
+                    "SENIOR-STANDARDS FORM VALIDATION GATE: Open form snapshot(s) still contain unresolved validation "
+                    "errors ('(invalid)' controls or required-field messages). Fix every invalid combobox, paired "
+                    "country-code + local-phone field, and truncated autocomplete input (click [role='option'] items "
+                    "directly, omit duplicate '+country_code' from split Phone inputs), re-verify clean state via "
+                    "chrome_read_page, and call chrome_detach({}) before finishing."
+                ),
+            }
+
+        if not skip_verification and state.unverified_submit_tabs and not human_blocked:
+            tabs_csv = ", ".join(str(t) for t in sorted(state.unverified_submit_tabs))
+            return {
+                "decision": "continue",
+                "reason": (
+                    f"SENIOR-STANDARDS POST-SUBMIT VERIFICATION GATE: You clicked an action/submit button on filled "
+                    f"form tabId(s) [{tabs_csv}] without reading the post-click page state! Call chrome_read_page or "
+                    "chrome_get_page_text on each submitted tab to verify 0 '(invalid)' errors remain, complete any "
+                    "follow-up Review/Submit/verification-code wizard screen, and confirm an explicit receipt before "
+                    "counting the submission as delivered."
+                ),
+            }
+
+        campaign_cont = CampaignExecutionPolicy.evaluate_exhaustive_stop(
+            turn_steps, raw_user_input, latest_tokens, state.modified_files
+        )
+        if campaign_cont is not None:
+            return campaign_cont
+
         if state.needs_chrome_detach:
             return {
                 "decision": "continue",
@@ -318,12 +338,27 @@ class TurnCompletionGate:
     @classmethod
     def _collect_turn_state(cls, turn_steps: list[dict[str, Any]]) -> TurnAuditState:
         state = TurnAuditState()
+        pending_tids: list[int] = []
+        last_chrome_tid = -1
         for idx, step in enumerate(turn_steps):
             if step.get("type") == "GENERIC":
+                snap_tid = pending_tids.pop(0) if pending_tids else -1
                 content = str(step.get("content") or "")
-                if not state.page_has_search_ui and "<untrusted_webpage_content>" in content:
-                    if ON_PAGE_SEARCH_CONTROL_RE.search(content):
+                if "<untrusted_webpage_content>" in content:
+                    if snap_tid < 0:
+                        m_tid = CHROME_TAB_ID_IN_GENERIC_RE.search(content)
+                        snap_tid = int(m_tid.group(1)) if m_tid else last_chrome_tid
+                    if not state.page_has_search_ui and ON_PAGE_SEARCH_CONTROL_RE.search(content):
                         state.page_has_search_ui = True
+                    for cb_m in COMBOBOX_TREE_LINE_RE.finditer(content):
+                        state.picker_refs.add((snap_tid, cb_m.group(2)))
+                    for opt_m in OPTION_TREE_LINE_RE.finditer(content):
+                        state.picker_refs.add((snap_tid, opt_m.group(2)))
+                    if '"tree"' in content:
+                        if SNAPSHOT_INVALID_CONTROL_RE.search(content):
+                            state.invalid_form_tabs.add(snap_tid)
+                        else:
+                            state.invalid_form_tabs.discard(snap_tid)
                 if state.pending_open_calls > 0 and '"tabId"' in content:
                     opened_ids = [int(m) for m in CHROME_TAB_ID_IN_GENERIC_RE.findall(content)]
                     if opened_ids:
@@ -332,6 +367,7 @@ class TurnCompletionGate:
             tool_calls = step.get("tool_calls")
             if not isinstance(tool_calls, list):
                 continue
+            pending_tids.clear()
             generic_results: list[dict[str, Any]] = []
             probe = idx + 1
             while probe < len(turn_steps) and turn_steps[probe].get("type") == "GENERIC":
@@ -340,27 +376,33 @@ class TurnCompletionGate:
             has_exact_results = len(generic_results) == len(tool_calls)
             for tc_pos, tc in enumerate(tool_calls):
                 if not isinstance(tc, dict):
+                    pending_tids.append(-1)
                     continue
-                if has_exact_results and cls._was_rejected_before_effect(tc, generic_results[tc_pos]):
+                extracted = BrowserWorkflowPolicy.extract_chrome_call(
+                    str(tc.get("name") or ""),
+                    tc.get("args") if isinstance(tc.get("args"), dict) else {},
+                )
+                tc_tid = extracted[1].get("tabId") if extracted else None
+                clean_tid = tc_tid if isinstance(tc_tid, int) and not isinstance(tc_tid, bool) else -1
+                pending_tids.append(clean_tid)
+                if clean_tid > 0:
+                    last_chrome_tid = clean_tid
+                if has_exact_results and cls._was_rejected_before_effect(extracted, generic_results[tc_pos]):
                     continue
-                cls._record_tool_call(state, idx, tc)
+                cls._record_tool_call(state, idx, tc, extracted)
         return state
 
-    @classmethod
-    def _was_rejected_before_effect(cls, tc: dict[str, Any], result_step: dict[str, Any]) -> bool:
+    @staticmethod
+    def _was_rejected_before_effect(
+        extracted: tuple[str, dict[str, Any]] | None,
+        result_step: dict[str, Any],
+    ) -> bool:
         if str(result_step.get("status") or "").upper() != "ERROR":
             return False
         err_blob = f"{result_step.get('error') or ''}\n{result_step.get('content') or ''}".lower()
         if "denied by pre-tool hook" in err_blob:
             return True
-        name = str(tc.get("name") or "")
-        raw_args = tc.get("args")
-        args = cls._unwrap_args(raw_args) if isinstance(raw_args, dict) else {}
-        tool_name = ""
-        if name == "call_mcp_tool" and str(args.get("ServerName") or "") == "chrome-bridge_local_chrome":
-            tool_name = str(args.get("ToolName") or "")
-        elif name.startswith("mcp_chrome-bridge_local_chrome_"):
-            tool_name = name[len("mcp_chrome-bridge_local_chrome_") :]
+        tool_name = extracted[0] if extracted else ""
         return tool_name in ("chrome_open_tab", "chrome_open_tabs") and '"tabid"' not in err_blob
 
     @staticmethod
@@ -369,6 +411,14 @@ class TurnCompletionGate:
             if step.get("type") == "PLANNER_RESPONSE":
                 text = str(step.get("content") or "")
                 return bool(text and UI_ABSENCE_CLAIM_RE.search(text))
+        return False
+
+    @staticmethod
+    def _last_response_reports_human_blocker(turn_steps: list[dict[str, Any]]) -> bool:
+        for step in reversed(turn_steps):
+            if step.get("type") == "PLANNER_RESPONSE":
+                text = str(step.get("content") or "")
+                return bool(text and HUMAN_GATE_BLOCKER_RE.search(text))
         return False
 
     @staticmethod
@@ -391,10 +441,22 @@ class TurnCompletionGate:
         return 0
 
     @classmethod
-    def _record_tool_call(cls, state: TurnAuditState, idx: int, tc: dict[str, Any]) -> None:
+    def _record_tool_call(
+        cls,
+        state: TurnAuditState,
+        idx: int,
+        tc: dict[str, Any],
+        extracted_chrome: tuple[str, dict[str, Any]] | None = None,
+    ) -> None:
         name = str(tc.get("name") or "")
         raw_args = tc.get("args")
         args = cls._unwrap_args(raw_args) if isinstance(raw_args, dict) else {}
+
+        if extracted_chrome is not None:
+            state.has_inspection_tool_call = True
+            state.last_code_verify_idx = idx
+            cls._record_chrome_tool(state, idx, extracted_chrome[0], extracted_chrome[1])
+            return
 
         if name in ("write_file", "edit_file"):
             file_path = str(args.get("Path") or "")
@@ -415,13 +477,14 @@ class TurnCompletionGate:
                 state.last_daemon_start_idx = idx
             return
 
-        if name == "invoke_subagent":
+        if name in ("invoke_subagent", "call_mcp_tool"):
             state.has_inspection_tool_call = True
+            if name == "call_mcp_tool":
+                state.last_code_verify_idx = idx
             return
 
-        if name == "manage_task":
-            if str(args.get("Action") or "").strip().lower() == "kill":
-                state.last_task_kill_idx = idx
+        if name == "manage_task" and str(args.get("Action") or "").strip().lower() == "kill":
+            state.last_task_kill_idx = idx
             return
 
         if name == "read_file":
@@ -429,34 +492,6 @@ class TurnCompletionGate:
             _, ext = os.path.splitext(str(args.get("Path") or "").lower())
             if ext in IMAGE_EXTENSIONS:
                 state.last_visual_inspect_idx = idx
-            return
-
-        if name == "call_mcp_tool":
-            state.has_inspection_tool_call = True
-            state.last_code_verify_idx = idx
-            if str(args.get("ServerName") or "") == "chrome-bridge_local_chrome":
-                mcp_args = cls._decode_nested_obj(args.get("Arguments"))
-                cls._record_chrome_tool(state, idx, str(args.get("ToolName") or ""), mcp_args)
-            return
-
-        if name.startswith("mcp_chrome-bridge_local_chrome_"):
-            state.has_inspection_tool_call = True
-            state.last_code_verify_idx = idx
-            short_tool = name[len("mcp_chrome-bridge_local_chrome_") :]
-            cls._record_chrome_tool(state, idx, short_tool, args)
-
-    @staticmethod
-    def _decode_nested_obj(raw: Any) -> dict[str, Any]:
-        if isinstance(raw, dict):
-            return raw
-        if isinstance(raw, str) and raw.strip():
-            try:
-                parsed = json.loads(raw)
-                if isinstance(parsed, dict):
-                    return parsed
-            except (json.JSONDecodeError, TypeError, ValueError):
-                pass
-        return {}
 
     @staticmethod
     def _record_chrome_tool(state: TurnAuditState, idx: int, tool_name: str, mcp_args: dict[str, Any]) -> None:
@@ -465,8 +500,22 @@ class TurnCompletionGate:
 
         if tool_name in CHROME_INSPECT_TOOLS:
             state.chrome_inspected_page = True
+            if valid_tid is not None and tool_name in ("chrome_read_page", "chrome_get_page_text"):
+                state.unverified_submit_tabs.discard(valid_tid)
         elif tool_name == "chrome_type":
             state.chrome_typed_in_page = True
+            state.chrome_filled_form = True
+            if valid_tid is not None:
+                state.filled_form_tabs.add(valid_tid)
+        elif tool_name in ("chrome_select_option", "chrome_upload_file"):
+            state.chrome_filled_form = True
+            if valid_tid is not None:
+                state.filled_form_tabs.add(valid_tid)
+        elif tool_name == "chrome_click" and valid_tid is not None and valid_tid in state.filled_form_tabs:
+            raw_ref = str(mcp_args.get("ref") or "").strip().strip("[]")
+            norm_ref = f"ref_{raw_ref}" if raw_ref.isdigit() else raw_ref
+            if (valid_tid, norm_ref) not in state.picker_refs and (-1, norm_ref) not in state.picker_refs:
+                state.unverified_submit_tabs.add(valid_tid)
 
         if tool_name == "chrome_screenshot":
             state.last_visual_inspect_idx = idx
@@ -483,7 +532,15 @@ class TurnCompletionGate:
         if tool_name == "chrome_close_tab":
             if valid_tid is not None:
                 state.active_chrome_tabs.discard(valid_tid)
+                state.filled_form_tabs.discard(valid_tid)
+                state.invalid_form_tabs.discard(valid_tid)
+                state.unverified_submit_tabs.discard(valid_tid)
             return
+
+        if tool_name == "chrome_navigate" and valid_tid is not None:
+            state.filled_form_tabs.discard(valid_tid)
+            state.invalid_form_tabs.discard(valid_tid)
+            state.unverified_submit_tabs.discard(valid_tid)
 
         if tool_name in ("chrome_open_tab", "chrome_open_tabs"):
             state.pending_open_calls += 1
@@ -551,32 +608,29 @@ class TurnCompletionGate:
         return out
 
     @staticmethod
-    def _is_project_ui_file(path: str) -> bool:
+    def _norm_non_temp_path(path: str) -> str:
         if not path:
-            return False
+            return ""
         norm = os.path.abspath(os.path.expanduser(path)).replace("\\", "/").lower()
-        if any(
-            m in norm
-            for m in ("/tmp/", "/private/tmp/", "/appdata/local/temp/", "/scratch/", "/.system_generated/")
-        ):
+        for marker in ("/tmp/", "/private/tmp/", "/appdata/local/temp/", "/scratch/", "/.system_generated/"):
+            if marker in norm:
+                return ""
+        return norm
+
+    @classmethod
+    def _is_project_ui_file(cls, path: str) -> bool:
+        norm = cls._norm_non_temp_path(path)
+        if not norm:
             return False
         base = os.path.basename(norm)
         if base.startswith("test_") or ".test." in base or ".spec." in base:
             return False
         _, ext = os.path.splitext(norm)
-        if ext in VISUAL_UI_EXTENSIONS:
-            return True
-        return ext in UI_SCRIPT_EXTENSIONS and bool(set(norm.split("/")) & UI_DIR_SEGMENTS)
+        return ext in VISUAL_UI_EXTENSIONS or (
+            ext in UI_SCRIPT_EXTENSIONS and bool(set(norm.split("/")) & UI_DIR_SEGMENTS)
+        )
 
-    @staticmethod
-    def _is_project_executable_code(path: str) -> bool:
-        if not path:
-            return False
-        norm = os.path.abspath(os.path.expanduser(path)).replace("\\", "/").lower()
-        if any(
-            m in norm
-            for m in ("/tmp/", "/private/tmp/", "/appdata/local/temp/", "/scratch/", "/.system_generated/")
-        ):
-            return False
-        _, ext = os.path.splitext(norm)
-        return ext in EXECUTABLE_CODE_EXTENSIONS
+    @classmethod
+    def _is_project_executable_code(cls, path: str) -> bool:
+        norm = cls._norm_non_temp_path(path)
+        return bool(norm and os.path.splitext(norm)[1] in EXECUTABLE_CODE_EXTENSIONS)

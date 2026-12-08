@@ -16,6 +16,7 @@ import os
 import re
 from typing import Any
 
+from campaign_policy import CampaignExecutionPolicy
 from models import is_user_turn_boundary
 
 MANDATE_TAG = "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]"
@@ -168,28 +169,39 @@ UI_DASHBOARD_IA_RE = re.compile(
     re.IGNORECASE,
 )
 
+WEB_FORM_INTERACTION_RE = re.compile(
+    r"(?:"
+    r"\b(?:fill(?:\s+out|\s+in)?|submit|apply|applications?|job\s+boards?|ats|greenhouse|lever|ashby|workday|"
+    r"sign\s*up|register|checkout|combobox|dropdown)\b|"
+    r"\b(?:\u0437\u0430\u043f\u043e\u043b\u043d\w*|\u043e\u0442\u043a\u043b\u0438\u043a\w*|\u0430\u043d\u043a\u0435\u0442\w*|"
+    r"\u0444\u043e\u0440\u043c[\u0430\u0443\u044b\u0435]|\u043f\u043e\u0434\u0430\u0439|\u0440\u0430\u0437\u043e\u0448\u043b\u0438|\u0432\u0430\u043a\u0430\u043d\u0441\w*)\b|"
+    r"(?:\u05ea\u05de\u05dc\u05d0\s+\u05d8\u05d5\u05e4\u05e1|\u05d4\u05d2\u05e9\u05ea\s+\u05de\u05d5\u05e2\u05de\u05d3\u05d5\u05ea)"
+    r")",
+    re.IGNORECASE,
+)
+
 CORE_FIRST_PRINCIPLES_KERNEL = (
     f"{MANDATE_TAG} FIRST-PRINCIPLES COGNITIVE KERNEL (EXECUTE IN <thought> ON EVERY TURN): "
-    "(A) DERIVE FROM REAL CONSTRAINTS, FULL AVAILABLE CAPACITY (W > 1) & SIBLING PATTERNS - ZERO MAGIC CONSTANTS: "
-    "Enumerate every explicit user requirement + true optimization goal FIRST (0 dropped constraints). NEVER hardcode "
-    "arbitrary magic numbers (e.g. interval_hours=12, fixed sleeps, toy whitelists) AND NEVER serialize onto W=1 "
-    "single IP / single worker / reactive post-ban rotation when multi-exit proxy/SOCKS5 pools, concurrency, batching, "
-    "or proven sibling-service patterns already exist on the same tunnel/host/environment; "
+    "(A) DERIVE FROM REAL CONSTRAINTS, PROJECT SKILLS/MEMORIES & FULL CAPACITY (W > 1) - ZERO MAGIC CONSTANTS: "
+    "Enumerate 100% of explicit user constraints + true optimization goal FIRST (0 dropped rules). Check matching "
+    "installed <skills> (SKILL.md), workspace memory/playbooks, deduplication ledgers (.csv/.json/DB), and existing "
+    "scripts BEFORE improvising from scratch. NEVER hardcode arbitrary magic numbers (interval_hours=12, fixed sleeps, "
+    "toy whitelists) AND NEVER serialize onto W=1 single IP/worker/reactive post-ban rotation when multi-exit pools, "
+    "concurrency, batching, or sibling-service patterns exist; "
     "(B) BACK-OF-THE-ENVELOPE MATH & OUTLIER BOTTLENECK ELIMINATION (AMDAHL CHECK) BEFORE SENTENCE 1: Compute cycle "
-    "time (T ~= N_active * dt_per_exit / W), idle-waste %, rate/min, and memory/disk growth across N=0/1, smallest "
-    "N_min, largest N_max, and 3x-10x scale inside <thought>. If any queue/stage is a 3x-15x outlier (e.g. 15.5h vs 1h) "
-    "and an already-available safe internal pool W collapses it to ~1.5h, WIRE IT IN ON PASS 1 - NEVER ship a W=1 "
-    "bottleneck with a lazy parenthetical teaser ('if we wire pool X it drops to 1.5h') or static knob band-aid ('change 12h to 4h'); "
+    "time (T ~= N_active * dt_per_exit / W), idle-waste %, rate/min, and memory/disk growth across N=0/1, N_min, "
+    "N_max, and 3x-10x scale inside <thought>. If any stage is a 3x-15x outlier and an available safe internal pool W "
+    "collapses it, WIRE IT ON PASS 1 - NEVER ship a W=1 bottleneck with a parenthetical teaser ('if we wire pool X') "
+    "or static knob band-aid ('change 12h to 4h'); "
     "(C) ZERO EGO, ZERO SELF-CONTRADICTION & ZERO PERMISSION-BEGGING STALLING: Audit challenged code/DB as guilty "
     "until proven optimal; never open with 'No, it does NOT do X' if any branch does X. When the user's goal is clear "
-    "or they challenge an unused resource/bottleneck ('Why on 1 IP?! How many VPN configs do you have?!'), EXECUTE "
-    "the safe internal upgrade IN THIS TURN - NEVER waste a turn answering a literal trivia count and begging "
-    "'Should I wire it? / \u0414\u0435\u043b\u0430\u0442\u044c?' (ask first ONLY for destructive deletions, bulk pushes "
-    "to external/neighbor prod DBs, mass outreach, or human sudo password entry); "
+    "or they challenge an unused resource ('Why on 1 IP?!'), EXECUTE the safe internal upgrade IN THIS TURN - NEVER "
+    "stall begging 'Should I wire it? / \u0414\u0435\u043b\u0430\u0442\u044c?' (ask first ONLY for destructive deletions, "
+    "bulk pushes to external/neighbor prod DBs, unrequested mass outreach, or human sudo password entry); "
     "(D) COMPLETE EQUIVALENCE CLASS & TOPOLOGICAL CLARITY: Unify 100% of writers/workers/TOCTOU locks/UI state "
     "behind ONE Single Source of Truth (never hold DB transactions open across network I/O or sleep), quarantine "
-    "broken inputs with explicit reasons, and state physical topology clearly ('WHO -> FROM WHERE -> VIA WHAT -> "
-    "TO WHICH TARGET:PORT', zero vague 'manually', zero U+2014)."
+    "broken inputs with explicit reasons, verify post-submit confirmation before counting items done, and state "
+    "physical topology clearly ('WHO -> FROM WHERE -> VIA WHAT -> TO WHICH TARGET:PORT', zero vague 'manually', zero U+2014)."
 )
 
 
@@ -221,6 +233,10 @@ class RootCausePolicy:
     @staticmethod
     def is_bottleneck_challenge_prompt(user_input: str) -> bool:
         return bool(user_input and BOTTLENECK_CHALLENGE_RE.search(user_input))
+
+    @staticmethod
+    def is_web_form_prompt(user_input: str) -> bool:
+        return bool(user_input and WEB_FORM_INTERACTION_RE.search(user_input))
 
     @classmethod
     def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
@@ -326,6 +342,21 @@ class RootCausePolicy:
                 "chat screenshots 1:1 (never polish into corporate prose); (2) BANNED AI TELLS: zero '(1) ... (2)', "
                 "zero thousands commas ('1280', '1800+', NEVER '1,280', '1,877'), zero '~150 GB (~10-15 GB/day)', "
                 "zero markdown code backticks, zero semicolons, and zero brochure openers ('Stability is solid')."
+            )
+        for campaign_directive in CampaignExecutionPolicy.build_pre_invocation_directives(last_user):
+            blocks.append(campaign_directive)
+        if cls.is_web_form_prompt(last_user):
+            blocks.append(
+                "UNIVERSAL WEB FORM, COMBOBOX & SPLIT-PHONE PHYSICS: "
+                "(1) NEVER pass pressEnter=true or press Enter blindly on a custom 'combobox' (Country, Dial Code, "
+                "Location/City, State, School) - click the combobox first to open [role='listbox'] and inspect option "
+                "format ('+<code>' dial codes vs names), type filters with pressEnter=false, wait for [role='option'], "
+                "and click the matching [role='option'] directly; "
+                "(2) PAIRED COUNTRY/DIAL-CODE + PHONE FIELDS: When a form has a separate Country / '+<code>' selector "
+                "next to Phone, select the dial-code option FIRST, then enter ONLY the local national digits (WITHOUT "
+                "repeating '+<country_code>') into Phone; "
+                "(3) Re-read via chrome_read_page before submitting to verify complete untruncated value='...' and "
+                "ZERO '(invalid)' / red validation errors."
             )
         if is_bug and not is_recurring:
             blocks.append(

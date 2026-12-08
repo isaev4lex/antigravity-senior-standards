@@ -159,7 +159,7 @@ class AiFootprintPolicy:
         m = GIT_AI_WORD_RE.search(msg_and_flags)
         if not m:
             return False
-        if is_ai_cwd:
+        if is_ai_cwd or is_ai_target_dir:
             return False
         return m.group(0).lower() not in last_user_input.lower()
 
