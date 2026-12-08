@@ -201,6 +201,10 @@ class TurnCompletionGate:
         if clarity_issue:
             return {"decision": "continue", "reason": clarity_issue}
 
+        stalling_issue = DialoguePolicy.verify_no_permission_stalling(turn_steps, raw_user_input)
+        if stalling_issue:
+            return {"decision": "continue", "reason": stalling_issue}
+
         citation_issue = CitationLinkVerifier.verify_last_response(turn_steps)
         if citation_issue:
             return {"decision": "continue", "reason": citation_issue}

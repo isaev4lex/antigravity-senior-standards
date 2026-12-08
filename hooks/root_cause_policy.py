@@ -60,6 +60,29 @@ SCHEDULER_PACING_RE = re.compile(
     re.IGNORECASE,
 )
 
+BOTTLENECK_CHALLENGE_RE = re.compile(
+    r"(?:"
+    r"\bwhat\s+do\s+you\s+mean\b[^\n.!?]{0,65}\b(?:can'?t|cannot|on\s+(?:one|1|a\s+single))|"
+    r"\bhow\s+many\b[^\n?]{0,65}\b(?:vpn|proxy|proxies|socks\d*|ips?|exits?|configs?|workers?|threads?)\b"
+    r"[^\n?]{0,35}\bdo\s+(?:you|we)\s+have\b|"
+    r"\bwhy\s+(?:are\s+(?:you|we)|did\s+you|didn'?t\s+you|only)\b[^\n?]{0,65}"
+    r"\b(?:(?:one|single|1)\s+(?:ip|exit|worker|proxy|thread)|wasting\s+time|use\s+the\s+pool|wire\s+(?:it|the\s+pool))\b|"
+    r"\b\u0432\s+\u0441\u043c\u044b\u0441\u043b\u0435\b[^\n.!?]{0,65}"
+    r"\b(?:\u043d\u0435\u043b\u044c\u0437\u044f|\u043e\u0434\u0438\u043d|\u043e\u0434\u043d\u043e\u043c|\u043e\u0434\u043d\u0430)\b|"
+    r"(?:\u0443\s+(?:\u0442\u0435\u0431\u044f|\u043d\u0430\u0441)\s+(?:[^\n?]{0,20}\s+)?\u0441\u043a\u043e\u043b\u044c\u043a\u043e|"
+    r"\u0441\u043a\u043e\u043b\u044c\u043a\u043e\s+(?:[^\n?]{0,20}\s+)?\u0443\s+(?:\u0442\u0435\u0431\u044f|\u043d\u0430\u0441))"
+    r"[^\n?]{0,65}(?:\u043a\u043e\u043d\u0444\u0438\u0433|\u0432\u043f\u043d|vpn|\u043f\u0440\u043e\u043a\u0441\u0438|proxy|socks|"
+    r"\u0432\u044b\u0445\u043e\u0434|\u0430\u0439\u043f\u0438|\bip\b|\u0432\u043e\u0440\u043a\u0435\u0440|\u043f\u043e\u0442\u043e\u043a)|"
+    r"\b(?:\u043f\u043e\u0447\u0435\u043c\u0443|\u0437\u0430\u0447\u0435\u043c|\u043d\u0430\u0445\u0443\u044f|\u0445\u0443\u043b\u0438)\b[^\n?]{0,65}"
+    r"(?:\u043d\u0430\s+\u043e\u0434\u043d\u043e\u043c|1\s*ip|\u043e\u0434\u0438\u043d\s+ip|\u043d\u0435\s+\u043f\u0440\u0438\u043a\u0440\u0443\u0442|"
+    r"\u043d\u0435\s+\u0438\u0441\u043f\u043e\u043b\u044c\u0437|\u0432\u0440\u0435\u043c\u044f\s+\u0442\u0435\u0440\u044f\u0435\u043c|"
+    r"\u044f\s+\u0434\u043e\u043b\u0436\u0435\u043d\s+[^\n?]{0,40}\u043e\u0431\u044a\u044f\u0441\u043d\u044f\u0442\u044c)|"
+    r"(?:\u05de\u05d4\s+\u05d6\u05d0\u05ea\s+\u05d0\u05d5\u05de\u05e8\u05ea\s+\u05d0\u05d9\s+\u05d0\u05e4\u05e9\u05e8|"
+    r"\u05db\u05de\u05d4\s+(?:\u05e4\u05e8\u05d5\u05e7\u05e1\u05d9|\u05e9\u05e8\u05ea\u05d9\u05dd|\u05db\u05ea\u05d5\u05d1\u05d5\u05ea)\s+\u05d9\u05e9)"
+    r")",
+    re.IGNORECASE,
+)
+
 FIRST_PASS_BUG_RE = re.compile(
     r"(?:"
     r"\b(?:bug|fix|broken|crash(?:es|ed|ing)?|fail(?:s|ed|ing|ure)?|traceback|exception|stack\s*trace|"
@@ -146,19 +169,22 @@ UI_DASHBOARD_IA_RE = re.compile(
 
 CORE_FIRST_PRINCIPLES_KERNEL = (
     f"{MANDATE_TAG} FIRST-PRINCIPLES COGNITIVE KERNEL (EXECUTE IN <thought> ON EVERY TURN): "
-    "(A) DERIVE FROM REAL CONSTRAINTS & 100% REQUIREMENT LEDGER - ZERO INVENTED MAGIC CONSTANTS: Enumerate every "
-    "explicit user constraint + true optimization goal (freshness, throughput, safety, UX clarity) FIRST and "
-    "verify 1-by-1 before replying that 0 requirements were silently dropped. NEVER hardcode arbitrary tutorial "
-    "magic numbers (e.g. fixed multi-hour cooldowns like interval_hours=12, arbitrary sleeps, or toy whitelists) "
-    "when behavior must be derived dynamically from live queue size N and physical pacing; "
-    "(B) BACK-OF-THE-ENVELOPE MATH ACROSS EXTREMES BEFORE SENTENCE 1: Plug real numbers (N=0/1, both smallest N_min "
-    "and largest N_max live queues/platforms, and 3x-10x scale) into your design inside <thought> to compute cycle "
-    "time, idle-waste %, rate/min, memory/disk growth, and tail latency. If any queue finishes in 2.5h and sits "
-    "idle for 9.5h while freshness is wanted, fix the architecture - NEVER offer a static knob band-aid ('change 12h to 4h'); "
-    "(C) ZERO EGO / ZERO SUNK-COST DEFENSE / ZERO SELF-CONTRADICTION: When the user questions how something works "
-    "or challenges prior code, audit live code/DB adversarially as guilty until proven optimal. NEVER defend a "
-    "suboptimal prior choice, and NEVER write 'No, it does NOT do X' if ANY queue/branch/case actually does X - "
-    "finish ALL math in <thought> before Sentence 1 so your opening verdict never contradicts your own numbers; "
+    "(A) DERIVE FROM REAL CONSTRAINTS, FULL AVAILABLE CAPACITY (W > 1) & SIBLING PATTERNS - ZERO MAGIC CONSTANTS: "
+    "Enumerate every explicit user requirement + true optimization goal FIRST (0 dropped constraints). NEVER hardcode "
+    "arbitrary magic numbers (e.g. interval_hours=12, fixed sleeps, toy whitelists) AND NEVER serialize onto W=1 "
+    "single IP / single worker / reactive post-ban rotation when multi-exit proxy/SOCKS5 pools, concurrency, batching, "
+    "or proven sibling-service patterns already exist on the same tunnel/host/environment; "
+    "(B) BACK-OF-THE-ENVELOPE MATH & OUTLIER BOTTLENECK ELIMINATION (AMDAHL CHECK) BEFORE SENTENCE 1: Compute cycle "
+    "time (T ~= N_active * dt_per_exit / W), idle-waste %, rate/min, and memory/disk growth across N=0/1, smallest "
+    "N_min, largest N_max, and 3x-10x scale inside <thought>. If any queue/stage is a 3x-15x outlier (e.g. 15.5h vs 1h) "
+    "and an already-available safe internal pool W collapses it to ~1.5h, WIRE IT IN ON PASS 1 - NEVER ship a W=1 "
+    "bottleneck with a lazy parenthetical teaser ('if we wire pool X it drops to 1.5h') or static knob band-aid ('change 12h to 4h'); "
+    "(C) ZERO EGO, ZERO SELF-CONTRADICTION & ZERO PERMISSION-BEGGING STALLING: Audit challenged code/DB as guilty "
+    "until proven optimal; never open with 'No, it does NOT do X' if any branch does X. When the user's goal is clear "
+    "or they challenge an unused resource/bottleneck ('Why on 1 IP?! How many VPN configs do you have?!'), EXECUTE "
+    "the safe internal upgrade IN THIS TURN - NEVER waste a turn answering a literal trivia count and begging "
+    "'Should I wire it? / \u0414\u0435\u043b\u0430\u0442\u044c?' (ask first ONLY for destructive deletions, bulk pushes "
+    "to external/neighbor prod DBs, mass outreach, or human sudo password entry); "
     "(D) COMPLETE EQUIVALENCE CLASS & TOPOLOGICAL CLARITY: Unify 100% of writers/workers/TOCTOU locks/UI state "
     "behind ONE Single Source of Truth (never hold DB transactions open across network I/O or sleep), quarantine "
     "broken inputs with explicit reasons, and state physical topology clearly ('WHO -> FROM WHERE -> VIA WHAT -> "
@@ -191,6 +217,10 @@ class RootCausePolicy:
     def is_scheduler_pacing_prompt(user_input: str) -> bool:
         return bool(user_input and SCHEDULER_PACING_RE.search(user_input))
 
+    @staticmethod
+    def is_bottleneck_challenge_prompt(user_input: str) -> bool:
+        return bool(user_input and BOTTLENECK_CHALLENGE_RE.search(user_input))
+
     @classmethod
     def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
         last_user = str(payload.get("lastUserInput") or "").strip()
@@ -220,12 +250,23 @@ class RootCausePolicy:
     @classmethod
     def _append_domain_protocols(cls, last_user: str, blocks: list[str]) -> None:
         is_recurring = cls.is_recurring_failure_prompt(last_user)
-        is_scheduler = cls.is_scheduler_pacing_prompt(last_user)
+        is_bottleneck = cls.is_bottleneck_challenge_prompt(last_user)
+        is_scheduler = is_bottleneck or cls.is_scheduler_pacing_prompt(last_user)
         is_ui_ia = cls.is_ui_dashboard_ia_prompt(last_user)
-        is_confusion = not is_ui_ia and cls.is_user_confusion_prompt(last_user)
+        is_confusion = not (is_ui_ia or is_bottleneck) and cls.is_user_confusion_prompt(last_user)
         is_human_draft = cls.is_human_message_draft_prompt(last_user)
         is_bug = is_recurring or (not is_human_draft and bool(FIRST_PASS_BUG_RE.search(last_user)))
         is_arch = not (is_bug or is_human_draft) and bool(ARCHITECTURE_BUILD_RE.search(last_user))
+
+        if is_bottleneck:
+            blocks.append(
+                "IMMEDIATE EXECUTION & BOTTLENECK ELIMINATION MANDATE: "
+                "The user is challenging an artificial single-resource bottleneck or unutilized capacity (NOT asking "
+                "a read-only trivia question!). Inspect all available multi-exit SOCKS5/proxy pools, VPN configs, "
+                "concurrency workers, and proven sibling-service patterns on the host, then WIRE AND VERIFY the "
+                "upgrade live IN THIS TURN. STRICTLY BANNED: replying 'Yes, currently 1 IP, 32 exits exist - should "
+                "I wire it? / \u0414\u0435\u043b\u0430\u0442\u044c?' and stopping with zero implementation!"
+            )
 
         if is_recurring:
             blocks.append(
@@ -248,7 +289,12 @@ class RootCausePolicy:
                 "only a short per-target safety floor (e.g. 2-5m) so tiny queues do not hammer 1 target while "
                 "normal queues run 24/7 back-to-back with 0% idle gap and dynamically derived cycle time "
                 "T_cycle ~= max(N_active * dt_safe / W, T_floor); "
-                "(3) quarantine invalid/empty/dead targets out of the active ring so broken rows never waste "
+                "(3) PROACTIVE MULTI-EXIT POOLING (W > 1) OVER BANNED REACTIVE POST-BAN ROTATION: NEVER run 1 exit "
+                "IP until it gets banned/login-walled and only then rotate! Use all available SOCKS5/proxy/VPN exits "
+                "W on the tunnel/environment proactively (per-exit last_used_at + per-IP safe delay + jitter + "
+                "pre-ban health quarantine, reusing proven sibling-service pool patterns) so cycle time divides by W "
+                "on Pass 1 without parenthetical 'if we wire pool X' teasers; "
+                "(4) quarantine invalid/empty/dead targets out of the active ring so broken rows never waste "
                 "anti-ban request budget."
             )
         if is_ui_ia:

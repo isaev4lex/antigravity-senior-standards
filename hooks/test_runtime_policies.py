@@ -1266,4 +1266,68 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 DialoguePolicy.verify_explanation_clarity(contradictory_idle_en) or "",
             )
 
+            # 12. Proactive Multi-Exit Capacity Pooling (W > 1), Bottleneck Teaser Gate & Anti-Stalling Gate
+            challenge_ru = (
+                "\u0414\u0410 \u0412 \u0421\u041c\u042b\u0421\u041b\u0415 \u041d\u0410 \u041e\u0414\u041d\u041e\u041c "
+                "\u0410\u0419\u041f\u0418 \u041d\u0415\u041b\u042c\u0417\u042f?!!! \u0423 \u0422\u0415\u0411\u042f "
+                "\u0421\u041a\u041e\u041b\u042c\u041a\u041e \u041a\u041e\u041d\u0424\u0418\u0413\u0423\u0420\u0410\u0426\u0418\u0419 "
+                "\u0412\u041f\u041d\u0410?! \u041e\u0414\u041d\u0410?!!!"
+            )
+            chal_tpath = os.path.join(tmp, "chal_turn.jsonl")
+            with open(chal_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": challenge_ru}) + "\n")
+            chal_msg = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": challenge_ru, "transcriptPath": chal_tpath}
+            )["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("IMMEDIATE EXECUTION & BOTTLENECK ELIMINATION MANDATE", chal_msg)
+            self.assertIn("PROACTIVE MULTI-EXIT POOLING (W > 1)", chal_msg)
+
+            stalling_reply_ru = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "\u0421\u0435\u0439\u0447\u0430\u0442 \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442 1 \u0432\u044b\u0445\u043e\u0434\u043d\u043e\u0439 IP \u0437\u0430 \u0440\u0430\u0437, "
+                        "\u043d\u043e \u043d\u0430 \u0442\u0443\u043d\u043d\u0435\u043b\u0435 \u0443\u0436\u0435 \u0434\u043e\u0441\u0442\u0443\u043f\u043d\u044b 32+ SOCKS5-\u0432\u044b\u0445\u043e\u0434\u043e\u0432.\n"
+                        "\u0415\u0441\u043b\u0438 \u0434\u0430\u0451\u0448\u044c \u0434\u043e\u0431\u0440\u043e - \u043f\u0440\u044f\u043c\u043e \u0441\u0435\u0439\u0447\u0430\u0441 \u043f\u0440\u0438\u043a\u0440\u0443\u0447\u0438\u0432\u0430\u044e "
+                        "\u044d\u0442\u043e\u0442 \u043f\u0443\u043b \u0438\u0437 32 \u0432\u044b\u0445\u043e\u0434\u043e\u0432 \u0438 \u0443\u0441\u043a\u043e\u0440\u044f\u044e \u043e\u0447\u0435\u0440\u0435\u0434\u044c \u0441 15.5 \u0447\u0430\u0441\u043e\u0432 \u0434\u043e 1.5 \u0447\u0430\u0441\u0430. \u0414\u0435\u043b\u0430\u0442\u044c?"
+                    ),
+                }
+            ]
+            self.assertIn(
+                "NO-STALLING EXECUTION GATE",
+                DialoguePolicy.verify_no_permission_stalling(stalling_reply_ru, challenge_ru) or "",
+            )
+
+            teaser_reply_ru = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "Queue D (310 items): ~15.5 \u0447\u0430\u0441\u043e\u0432 (310 x 3 \u043c\u0438\u043d - \u043d\u0430 \u043e\u0434\u043d\u043e\u043c IP "
+                        "\u0431\u044b\u0441\u0442\u0440\u0435\u0435 \u043d\u0435\u043b\u044c\u0437\u044f; \u0435\u0441\u043b\u0438 \u043f\u0440\u0438\u043a\u0440\u0443\u0442\u0438\u043c \u043f\u0443\u043b SOCKS5, "
+                        "\u0441\u043e\u0436\u043c\u0451\u0442\u0441\u044f \u0434\u043e ~1.5 \u0447\u0430\u0441\u043e\u0432)."
+                    ),
+                }
+            ]
+            self.assertIn(
+                "BOTTLENECK ELIMINATION GATE",
+                DialoguePolicy.verify_no_permission_stalling(teaser_reply_ru, sched_prompt) or "",
+            )
+
+            self.assertIsNone(
+                DialoguePolicy.verify_no_permission_stalling(
+                    stalling_reply_ru,
+                    "\u0422\u043e\u043b\u044c\u043a\u043e \u043e\u0431\u044a\u044f\u0441\u043d\u0438 \u043a\u0430\u043a\u0438\u0435 \u0432\u0430\u0440\u0438\u0430\u043d\u0442\u044b \u043f\u0440\u043e\u043a\u0441\u0438 \u0435\u0441\u0442\u044c, \u043d\u0435 \u043c\u0435\u043d\u044f\u0439",
+                )
+            )
+            bulk_prod_confirm = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "\u0422\u0435\u0441\u0442 \u043f\u0440\u043e\u0448\u0451\u043b. \u0415\u0441\u043b\u0438 \u0434\u0430\u0451\u0448\u044c \u0434\u043e\u0431\u0440\u043e - "
+                        "\u043c\u043e\u0433\u0443 \u043b\u0438\u0442\u044c \u0432\u0441\u0435 18000 \u0437\u0430\u043f\u0438\u0441\u0435\u0439 \u0432 \u043f\u0440\u043e\u0434. \u0414\u0435\u043b\u0430\u0442\u044c?"
+                    ),
+                }
+            ]
+            self.assertIsNone(DialoguePolicy.verify_no_permission_stalling(bulk_prod_confirm, sched_prompt))
+
 

@@ -464,6 +464,98 @@ class DialoguePolicy:
                 )
         return None
 
+    READ_ONLY_OR_PLAN_OPT_IN_RE = re.compile(
+        r"\b(?:explain\s+only|plan\s+only|don'?t\s+(?:change|edit|modify|deploy|touch)|ask\s+first|"
+        r"what\s+options|pros\s+and\s+cons|"
+        r"\u0442\u043e\u043b\u044c\u043a\u043e\s+(?:\u043e\u0431\u044a\u044f\u0441\u043d\w*|\u043f\u0440\u043e\u0432\u0435\u0440\w*|"
+        r"\u043f\u0440\u043e\u0442\u0435\u0441\u0442\w*|\u043f\u043b\u0430\u043d|\u043f\u043e\u0441\u043c\u043e\u0442\u0440\w*)|"
+        r"\u043d\u0435\s+(?:\u043c\u0435\u043d\u044f\u0439|\u0442\u0440\u043e\u0433\u0430\u0439|\u043b\u0435\u0439|\u0434\u0435\u043f\u043b\u043e\u0439|\u043d\u0430\u043a\u0430\u0442\u044b\u0432\u0430\u0439)|"
+        r"\u0441\u043d\u0430\u0447\u0430\u043b\u0430\s+(?:\u0441\u043f\u0440\u043e\u0441\u0438|\u043f\u043e\u043a\u0430\u0436\u0438|\u0441\u043e\u0433\u043b\u0430\u0441\u0443\u0439)|"
+        r"\u043a\u0430\u043a\u0438\u0435\s+\u0432\u0430\u0440\u0438\u0430\u043d\u0442\u044b)\b",
+        re.IGNORECASE,
+    )
+    HIGH_BLAST_APPROVAL_EXEMPT_RE = re.compile(
+        r"(?:\bsudo\b|\brm\s+-rf\b|\bdrop\s+(?:table|database)\b|\bdelete\s+all\b|\bforce[- ]push\b|"
+        r"\bbilling\b|\bpayment\b|\bmass\s+(?:send|email|apply)\b|"
+        r"\b\u0443\u0434\u0430\u043b(?:\u0438\u0442\u044c|\u0435\u043d\u0438\u0435)\s+(?:\u0432\u0441\u0435|\u0431\u0430\u0437|\u0434\u0430\u043d\u043d)|"
+        r"\b\u043f\u043e\u0442\u0435\u0440\w+\s+\u0434\u0430\u043d\u043d\u044b\u0445\b|"
+        r"\b\u043b\u0438\u0442\u044c\s+[^\n.!?]{0,45}\s+\u0432\s+\u043f\u0440\u043e\u0434\b|"
+        r"\b\u0440\u0430\u0441\u0441\u044b\u043b\u043a\w*\b|\b\u0441\u043e\u0441\u0435\u0434\u043d\w+\s+\u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440)",
+        re.IGNORECASE,
+    )
+    PERMISSION_BEG_TAIL_RE = re.compile(
+        r"(?:"
+        r"\u0435\u0441\u043b\u0438\s+(?:\u0434\u0430[\u0435\u0451]\u0448\u044c|\u0434\u0430\u0448\u044c)\s+(?:\u0434\u043e\u0431\u0440\u043e|\u043e\u0442\u043c\u0430\u0448\u043a\u0443)|"
+        r"(?:\u043f\u0440\u0438\u043a\u0440\u0443\u0447\w*|\u043f\u043e\u0434\u043a\u043b\u044e\u0447\w*|\u0432\u043a\u043b\u044e\u0447\w*|\u0432\u043d\u0435\u0434\u0440\w*|\u0443\u0441\u043a\u043e\u0440\w*)"
+        r"[\s\S]{0,180}?\b(?:\u0434\u0435\u043b\u0430\u0442\u044c|\u043f\u0440\u0438\u043a\u0440\u0443\u0447\u0438\u0432\u0430\u0442\u044c|\u043f\u0440\u0438\u043a\u0440\u0443\u0442\u0438\u0442\u044c|"
+        r"\u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0430\u0442\u044c|\u0432\u043a\u043b\u044e\u0447\u0430\u0442\u044c|\u0432\u043d\u0435\u0434\u0440\u044f\u0442\u044c)\s*\?\s*$|"
+        r"\bif\s+you\s+(?:give\s+(?:the\s+)?(?:green\s+light|go-ahead)|say\s+the\s+word)\b[\s\S]{0,160}?\?\s*$|"
+        r"\b(?:want\s+me\s+to|should\s+i|shall\s+i)\s+(?:go\s+ahead\s+and\s+)?(?:wire|hook\s+up|enable|implement|switch)"
+        r"\s+(?:it|this|the\s+pool|them)\b[^\n]*\?\s*$"
+        r")",
+        re.IGNORECASE,
+    )
+    UNIMPLEMENTED_POOL_TEASER_RE = re.compile(
+        r"(?:"
+        r"\b\u0435\u0441\u043b\u0438\s+(?:\u043f\u0440\u0438\u043a\u0440\u0443\u0442(?:\u0438\u043c|\u0438\u0442\u044c)|"
+        r"\u043f\u043e\u0434\u043a\u043b\u044e\u0447(?:\u0438\u043c|\u0438\u0442\u044c)|\u0432\u043a\u043b\u044e\u0447(?:\u0438\u043c|\u0438\u0442\u044c))\s+"
+        r"(?:\u043f\u0443\u043b|\u043f\u0440\u043e\u043a\u0441\u0438|socks\d*|\u043c\u0443\u043b\u044c\u0442\u0438)[^\n.!?]{0,90}"
+        r"(?:\u0441\u043e\u0436\u043c[\u0435\u0451]\u0442\u0441\u044f|\u0443\u0441\u043a\u043e\u0440\w+|\u0443\u043f\u0430\u0434[\u0435\u0451]\u0442|\u0441\u043d\u0438\u0437\u0438\u0442\u0441\u044f)\s+\u0434\u043e\b|"
+        r"\bif\s+we\s+(?:wire|add|enable|hook\s+up)\s+(?:a\s+|the\s+)?(?:socks\d*|proxy|multi[- ]?exit)\s+pool\b"
+        r"[^\n.!?]{0,90}\b(?:drops?|shrinks?|cuts?)\s+to\b"
+        r")",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def verify_no_permission_stalling(cls, turn_steps: list[dict[str, Any]], raw_user_input: str) -> str | None:
+        from root_cause_policy import ARCHITECTURE_BUILD_RE, FIRST_PASS_BUG_RE, RootCausePolicy
+
+        if not raw_user_input or cls.READ_ONLY_OR_PLAN_OPT_IN_RE.search(raw_user_input):
+            return None
+
+        is_challenge = RootCausePolicy.is_bottleneck_challenge_prompt(raw_user_input)
+        is_action_turn = (
+            is_challenge
+            or RootCausePolicy.is_scheduler_pacing_prompt(raw_user_input)
+            or RootCausePolicy.is_recurring_failure_prompt(raw_user_input)
+            or bool(FIRST_PASS_BUG_RE.search(raw_user_input))
+            or bool(ARCHITECTURE_BUILD_RE.search(raw_user_input))
+        )
+        if not is_action_turn:
+            return None
+
+        last_text = ""
+        for step in turn_steps:
+            if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
+                last_text = str(step.get("content") or "").strip()
+        if not last_text:
+            return None
+
+        prose = re.sub(r"[*_]+", "", FENCED_BLOCK_RE.sub(" ", last_text)).strip()
+        tail = prose[-650:]
+        if cls.HIGH_BLAST_APPROVAL_EXEMPT_RE.search(tail):
+            return None
+
+        if cls.PERMISSION_BEG_TAIL_RE.search(tail):
+            return (
+                "SENIOR-STANDARDS NO-STALLING EXECUTION GATE: The user already demanded the fix/optimization "
+                "(or challenged an unutilized resource/bottleneck), and you stopped to ask permission "
+                "('\u0414\u0435\u043b\u0430\u0442\u044c?' / 'Should I wire it?'). Never waste a turn begging "
+                "permission for safe, reversible internal upgrades (such as multi-exit SOCKS5/proxy pooling, "
+                "concurrency, or proven sibling-service patterns): implement it, verify it live, and report "
+                "the completed result now!"
+            )
+
+        if cls.UNIMPLEMENTED_POOL_TEASER_RE.search(prose):
+            return (
+                "SENIOR-STANDARDS BOTTLENECK ELIMINATION GATE: Your reply leaves a single-IP/single-worker "
+                "bottleneck in place while teasing in prose ('if we wire the SOCKS5/proxy pool it shrinks to...') "
+                "instead of wiring the available multi-exit pool! When multi-exit capacity already exists on the "
+                "tunnel/host and minimum safe cycle time is wanted, wire and verify the pool on Pass 1."
+            )
+        return None
+
     @staticmethod
     def check_no_flattery(text: str) -> str | None:
         head = QUOTED_SPAN_RE.sub(" ", text[:160]).lower()
