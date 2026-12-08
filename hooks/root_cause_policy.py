@@ -18,6 +18,7 @@ from typing import Any
 
 from campaign_policy import CampaignExecutionPolicy
 from models import is_user_turn_boundary
+from slash_command_router import SlashCommandAutoRouter
 
 MANDATE_TAG = "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]"
 MAX_TAIL_BYTES = 262144
@@ -247,11 +248,12 @@ class RootCausePolicy:
             return {}
 
         transcript_path = str(payload.get("transcriptPath") or "").strip()
-        if not cls._is_fresh_uninjected_user_turn(transcript_path):
+        is_fresh, latest_tokens = cls._inspect_fresh_turn_and_tokens(transcript_path)
+        if not is_fresh:
             return {}
 
         blocks: list[str] = [CORE_FIRST_PRINCIPLES_KERNEL]
-        cls._append_domain_protocols(last_user, blocks)
+        cls._append_domain_protocols(last_user, payload, latest_tokens, blocks)
 
         return {
             "injectSteps": [
@@ -265,7 +267,13 @@ class RootCausePolicy:
         }
 
     @classmethod
-    def _append_domain_protocols(cls, last_user: str, blocks: list[str]) -> None:
+    def _append_domain_protocols(
+        cls,
+        last_user: str,
+        payload: dict[str, Any],
+        latest_tokens: int,
+        blocks: list[str],
+    ) -> None:
         is_recurring = cls.is_recurring_failure_prompt(last_user)
         is_bottleneck = cls.is_bottleneck_challenge_prompt(last_user)
         is_scheduler = is_bottleneck or cls.is_scheduler_pacing_prompt(last_user)
@@ -345,6 +353,13 @@ class RootCausePolicy:
             )
         for campaign_directive in CampaignExecutionPolicy.build_pre_invocation_directives(last_user):
             blocks.append(campaign_directive)
+        for slash_directive in SlashCommandAutoRouter.build_auto_slash_directives(
+            last_user,
+            payload,
+            latest_context_tokens=latest_tokens,
+            recurring_bug=is_recurring,
+        ):
+            blocks.append(slash_directive)
         if cls.is_web_form_prompt(last_user):
             blocks.append(
                 "UNIVERSAL WEB FORM, COMBOBOX & SPLIT-PHONE PHYSICS: "
@@ -375,13 +390,13 @@ class RootCausePolicy:
             )
 
     @staticmethod
-    def _is_fresh_uninjected_user_turn(transcript_path: str) -> bool:
+    def _inspect_fresh_turn_and_tokens(transcript_path: str) -> tuple[bool, int]:
         if not transcript_path:
-            return True
+            return (True, 0)
         expanded = os.path.expanduser(transcript_path)
         try:
             if os.path.islink(expanded) or not os.path.isfile(expanded):
-                return False
+                return (False, 0)
             size = os.path.getsize(expanded)
             with open(expanded, "rb") as fh:
                 if size > MAX_TAIL_BYTES:
@@ -389,10 +404,11 @@ class RootCausePolicy:
                     fh.readline()
                 raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
         except OSError:
-            return False
+            return (False, 0)
 
         steps: list[dict[str, Any]] = []
         last_user_idx = -1
+        latest_tokens = 0
         for raw in raw_lines:
             s = raw.strip()
             if not s:
@@ -404,16 +420,20 @@ class RootCausePolicy:
             if not isinstance(obj, dict):
                 continue
             steps.append(obj)
+            if obj.get("type") == "PLANNER_RESPONSE":
+                tok = int(obj.get("input_tokens") or 0) + int(obj.get("cache_read_tokens") or 0)
+                if tok > 0:
+                    latest_tokens = tok
             if is_user_turn_boundary(obj):
                 last_user_idx = len(steps) - 1
 
         if last_user_idx < 0:
-            return False
+            return (False, latest_tokens)
 
         for step in steps[last_user_idx + 1 :]:
             stype = step.get("type")
             if stype == "PLANNER_RESPONSE":
-                return False
+                return (False, latest_tokens)
             if stype == "SYSTEM_MESSAGE" and MANDATE_TAG in str(step.get("content") or ""):
-                return False
-        return True
+                return (False, latest_tokens)
+        return (True, latest_tokens)

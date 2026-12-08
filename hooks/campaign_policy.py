@@ -172,7 +172,7 @@ class CampaignExecutionPolicy:
 
         if is_exhaustive:
             directives.append(
-                "EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION (ZERO 2-ITEM SURRENDER): "
+                "AUTO-SLASH [/goal AUTONOMOUS COMPLETION MODE] - EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION (ZERO 2-ITEM SURRENDER): "
                 "The user mandated NON-STOP execution across ALL matching items and channels. NEVER stop after 1-5 "
                 "items! Fan out across ALL relevant channels simultaneously (unsent queues, primary portals, regional "
                 "and agency boards, and ATS search dorks) in parallel 6-12-tab waves (chrome_open_tabs -> parallel "

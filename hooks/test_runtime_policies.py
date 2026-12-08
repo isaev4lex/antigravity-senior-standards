@@ -1680,4 +1680,144 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             )
             self.assertEqual(wave2_idle.get("decision"), "allow")
 
+            # 15. Universal Zero-False-Positive Slash-Command & Installed Skill Auto-Router
+            from slash_command_router import SlashCommandAutoRouter
+
+            # Adversarial False-Positive Check 1: Job search for cybersecurity + frontend roles on LinkedIn
+            # MUST activate /browser (and /goal via campaign_policy), NEVER /security-review, /product-ui-ux-qa, /plan, /schedule
+            career_cyber_prompt = (
+                "\u0418\u0449\u0430\u0442\u044c \u0440\u0430\u0431\u043e\u0442\u0443 \u0431\u0435\u0437 "
+                "\u043f\u0435\u0440\u0435\u0440\u044b\u0432\u0430 \u043d\u0430 \u043b\u0438\u043d\u043a\u0435\u0434\u0438\u043d! "
+                "\u0412\u0430\u043a\u0430\u043d\u0441\u0438\u0438 \u043a\u0438\u0431\u0435\u0440\u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\u0438\u043a\u0430, "
+                "frontend UI engineer \u0438 devops, \u0437\u0430\u0440\u043f\u043b\u0430\u0442\u043d\u044b\u0435 \u043e\u0436\u0438\u0434\u0430\u043d\u0438\u044f 28000."
+            )
+            career_dirs = "\n".join(
+                SlashCommandAutoRouter.build_auto_slash_directives(career_cyber_prompt, {"cwd": tmp})
+            )
+            self.assertIn("[/browser", career_dirs)
+            self.assertNotIn("[/security-review", career_dirs)
+            self.assertNotIn("[/product-ui-ux-qa", career_dirs)
+            self.assertNotIn("[/production-engineering", career_dirs)
+            self.assertNotIn("[/plan", career_dirs)
+            self.assertNotIn("[/schedule", career_dirs)
+
+            # Adversarial False-Positive Check 2: Pure translation mentioning vulnerabilities -> 0 modes
+            translate_sec = (
+                "\u041f\u0435\u0440\u0435\u0432\u0435\u0434\u0438: We found an IDOR vulnerability in the auth API."
+            )
+            self.assertEqual(SlashCommandAutoRouter.build_auto_slash_directives(translate_sec, {"cwd": tmp}), [])
+
+            # Adversarial False-Positive Check 3: Simple everyday constant tweak -> 0 slash modes
+            self.assertEqual(
+                SlashCommandAutoRouter.build_auto_slash_directives(
+                    "Change DEFAULT_PAGE_SIZE from 20 to 50 in settings.py", {"cwd": tmp}
+                ),
+                [],
+            )
+
+            # True Positive 1: Real code/API security discussion or audit -> /security-review
+            sec_ru = (
+                "\u041f\u0440\u043e\u0432\u0435\u0440\u044c \u044d\u0442\u043e\u0442 \u043c\u043e\u0434\u0443\u043b\u044c "
+                "\u0430\u0432\u0442\u043e\u0440\u0438\u0437\u0430\u0446\u0438\u0438 \u043f\u043e "
+                "\u043a\u0438\u0431\u0435\u0440\u0431\u0435\u0437\u0443 \u0438 \u043d\u0430 IDOR"
+            )
+            sec_dirs = "\n".join(SlashCommandAutoRouter.build_auto_slash_directives(sec_ru, {"cwd": tmp}))
+            self.assertIn("[/security-review ACTIVATED]", sec_dirs)
+            self.assertNotIn("[/product-ui-ux-qa", sec_dirs)
+
+            # True Positive 2: Concurrency deadlock/race + background worker -> /boost + /production-engineering
+            boost_dirs = "\n".join(
+                SlashCommandAutoRouter.build_auto_slash_directives(
+                    "Refactor the background worker queue to eliminate the intermittent deadlock and race condition",
+                    {"cwd": tmp},
+                )
+            )
+            self.assertIn("[/boost DEEP REASONING PIPELINE ACTIVATED]", boost_dirs)
+            self.assertIn("[/production-engineering ACTIVATED]", boost_dirs)
+
+            # True Positive 3: UI dashboard build -> /product-ui-ux-qa
+            ui_dirs = "\n".join(
+                SlashCommandAutoRouter.build_auto_slash_directives(
+                    "\u0421\u0434\u0435\u043b\u0430\u0439 \u0434\u0430\u0448\u0431\u043e\u0440\u0434 \u0438 \u043c\u043e\u0434\u0430\u043b\u043a\u0443 \u0444\u0438\u043b\u044c\u0442\u0440\u043e\u0432",
+                    {"cwd": tmp},
+                )
+            )
+            self.assertIn("[/product-ui-ux-qa ACTIVATED]", ui_dirs)
+
+            # True Positive 4: Explicit /plan, /grill-me, /learn, /schedule, /project-guru, /compact
+            self.assertIn(
+                "[/plan MODE ACTIVATED]",
+                "\n".join(
+                    SlashCommandAutoRouter.build_auto_slash_directives(
+                        "Do not edit any code yet - draft an implementation plan first", {"cwd": tmp}
+                    )
+                ),
+            )
+            self.assertIn(
+                "[/grill-me INTERVIEW ACTIVATED]",
+                "\n".join(
+                    SlashCommandAutoRouter.build_auto_slash_directives(
+                        "\u0417\u0430\u0434\u0430\u0439 \u043c\u043d\u0435 \u0443\u0442\u043e\u0447\u043d\u044f\u044e\u0449\u0438\u0435 \u0432\u043e\u043f\u0440\u043e\u0441\u044b \u043f\u0435\u0440\u0435\u0434 \u043d\u0430\u0447\u0430\u043b\u043e\u043c",
+                        {"cwd": tmp},
+                    )
+                ),
+            )
+            self.assertIn(
+                "[/learn PERSISTENCE ACTIVATED]",
+                "\n".join(
+                    SlashCommandAutoRouter.build_auto_slash_directives(
+                        "\u0421\u043e\u0445\u0440\u0430\u043d\u0438 \u044d\u0442\u043e \u0432 \u043f\u0440\u0430\u0432\u0438\u043b\u0430",
+                        {"cwd": tmp},
+                    )
+                ),
+            )
+            self.assertIn(
+                "[/schedule & /automation ACTIVATED]",
+                "\n".join(
+                    SlashCommandAutoRouter.build_auto_slash_directives(
+                        "Every Monday at 9am summarize open issues", {"cwd": tmp}
+                    )
+                ),
+            )
+            self.assertIn(
+                "[/project-guru ACTIVATED]",
+                "\n".join(
+                    SlashCommandAutoRouter.build_auto_slash_directives(
+                        "Study the entire codebase and become an expert in this project", {"cwd": tmp}
+                    )
+                ),
+            )
+            self.assertIn(
+                "[/compact CONTEXT DISCIPLINE]",
+                "\n".join(
+                    SlashCommandAutoRouter.build_auto_slash_directives(
+                        "Continue auditing", {"cwd": tmp}, latest_context_tokens=195000
+                    )
+                ),
+            )
+
+            # True Positive 5: Dynamic workspace-bound SKILL.md preload with 0 leakage to sibling workspaces
+            ws_a = os.path.join(tmp, "proj_alpha")
+            ws_b = os.path.join(tmp, "proj_beta")
+            skill_dir = os.path.join(ws_a, ".agents", "skills", "alpha-billing")
+            os.makedirs(skill_dir, exist_ok=True)
+            os.makedirs(ws_b, exist_ok=True)
+            with open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    "---\n"
+                    "name: alpha-billing\n"
+                    f'description: "Billing ledger runbook ({ws_a}). Load whenever working on AlphaLedger."\n'
+                    "---\n"
+                    "# Alpha Billing Protocol\nAlways reconcile ledger_entries before payout.\n"
+                )
+            ws_a_dirs = "\n".join(
+                SlashCommandAutoRouter.build_auto_slash_directives("Run payout check", {"cwd": ws_a})
+            )
+            self.assertIn("[/alpha-billing PROJECT SKILL PRELOADED", ws_a_dirs)
+            self.assertIn("Always reconcile ledger_entries before payout.", ws_a_dirs)
+            self.assertEqual(
+                SlashCommandAutoRouter.build_auto_slash_directives("Run payout check", {"cwd": ws_b}),
+                [],
+            )
+
 

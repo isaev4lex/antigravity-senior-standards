@@ -72,7 +72,7 @@ flowchart LR
 | Component | Path | Purpose |
 | :--- | :--- | :--- |
 | **Always-On Rules** | `rules/AGENTS.md` | Compact (`~21 KB`, zero loader truncation) Principal Systems Architecture, Abductive-Deductive Causal Falsification, 5-Axis Product Physics, OWASP Top 10+, Apple HIG, and Zero-AI-Footprint rules. |
-| **Lifecycle Hooks** | `hooks.json` -> `scripts/guard.py` -> `hooks/*.py` | 14 modular OOP cognitive & static-verification engines across `PreInvocation`, `PreToolUse`, and `Stop`. |
+| **Lifecycle Hooks** | `hooks.json` -> `scripts/guard.py` -> `hooks/*.py` | 15 modular OOP cognitive, zero-false-positive slash-command auto-routing (`/goal`, `/boost`, `/security-review`, `/product-ui-ux-qa`, `/production-engineering`, `/project-guru`, `/plan`, `/grill-me`, `/run-workflow`, `/teamwork`, `/learn`, `/schedule`, `/browser`, `/compact`, plus installed workspace/plugin skills), and static-verification engines across `PreInvocation`, `PreToolUse`, and `Stop`. |
 | **Subagent** | `agents/principal-auditor.md` | Independent adversarial line-by-line Architecture, Concurrency, Security & UX Auditor (`principal-auditor`) running at full `inherit` model capability. |
 | **Skill: `/production-engineering`** | `skills/production-engineering/SKILL.md` | End-to-end production lifecycle runbook: optimistic DB leases, CAS fencing, 3-state external health, zero-data-loss cutover, and deprecation locks. |
 | **Skill: `/product-ui-ux-qa`** | `skills/product-ui-ux-qa/SKILL.md` + `scripts/audit_dom_geometry.js` | Operational dashboard information architecture ("3-second cold-eyes comprehension"), Apple-grade visual hierarchy, optical centering, structured `+ Add` list editors, mobile bottom sheets, and 15-metric automated DOM & KPI comprehension auditor. |
