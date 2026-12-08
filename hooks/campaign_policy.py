@@ -12,8 +12,7 @@ CAMPAIGN_GATE_MARKER = "SENIOR-STANDARDS EXHAUSTIVE EXECUTION CONTINUATION GATE"
 MAX_EXHAUSTIVE_WAVES_PER_TURN = 18
 EXHAUSTIVE_CONTEXT_TOKEN_CEILING = 190000
 MIN_ACTIONS_BEFORE_EXHAUSTION_CLAIM = 14
-SESSION_HEAD_SCAN_BYTES = 196608
-SESSION_TAIL_SCAN_BYTES = 393216
+MAX_SESSION_SCAN_BYTES = 32 * 1024 * 1024
 
 CHROME_PASSIVE_ONLY = frozenset({"chrome_detach", "chrome_status"})
 SOURCE_CODE_EXTS = frozenset({".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".c", ".cpp"})
@@ -178,41 +177,33 @@ class CampaignExecutionPolicy:
     @classmethod
     def _scan_prior_session_flags(cls, transcript_path: str) -> tuple[bool, bool, bool]:
         expanded = os.path.expanduser(transcript_path)
+        user_prompts: list[str] = []
         try:
             if os.path.islink(expanded) or not os.path.isfile(expanded):
                 return (False, False, False)
             size = os.path.getsize(expanded)
             with open(expanded, "rb") as fh:
-                if size <= SESSION_HEAD_SCAN_BYTES + SESSION_TAIL_SCAN_BYTES:
-                    lines = fh.read().decode("utf-8", errors="replace").splitlines()
-                else:
-                    head_lines = fh.read(SESSION_HEAD_SCAN_BYTES).decode("utf-8", errors="replace").splitlines()[:-1]
-                    fh.seek(max(SESSION_HEAD_SCAN_BYTES, size - SESSION_TAIL_SCAN_BYTES))
+                if size > MAX_SESSION_SCAN_BYTES:
+                    fh.seek(size - MAX_SESSION_SCAN_BYTES)
                     fh.readline()
-                    tail_lines = fh.read().decode("utf-8", errors="replace").splitlines()
-                    lines = head_lines + tail_lines
+                for raw_line in fh:
+                    if b'"USER_INPUT"' not in raw_line:
+                        continue
+                    try:
+                        obj = json.loads(raw_line.decode("utf-8", errors="replace"))
+                    except Exception:
+                        continue
+                    if isinstance(obj, dict) and is_user_turn_boundary(obj):
+                        text = str(obj.get("content") or "").strip()
+                        if text:
+                            user_prompts.append(text)
         except OSError:
             return (False, False, False)
 
-        user_prompts: list[str] = []
-        for raw in lines:
-            stripped = raw.strip()
-            if not stripped:
-                continue
-            try:
-                obj = json.loads(stripped)
-            except Exception:
-                continue
-            if isinstance(obj, dict) and is_user_turn_boundary(obj):
-                text = str(obj.get("content") or "").strip()
-                if text:
-                    user_prompts.append(text)
-
-        prior_prompts = user_prompts[:-1] if len(user_prompts) > 1 else []
         found_exh = False
         found_con = False
         found_mem = False
-        for prompt in prior_prompts:
+        for prompt in user_prompts:
             if cls.is_exhaustive_execution_prompt(prompt):
                 found_exh = True
             if cls.is_multi_constraint_prompt(prompt):
