@@ -5,6 +5,7 @@ import json
 import os
 from typing import Any
 
+from campaign_policy import CampaignExecutionPolicy
 from models import GateVerdict, is_user_turn_boundary
 
 LOCKFILE_BASENAMES = frozenset(
@@ -115,11 +116,13 @@ class TokenEfficiencyPolicy:
 
     @classmethod
     def evaluate_subagent_cost(cls, args: dict[str, Any], payload: dict[str, Any]) -> GateVerdict:
-        user_input = str(payload.get("lastUserInput") or "").lower()
+        raw_user_input = str(payload.get("lastUserInput") or "")
+        user_input = raw_user_input.lower()
         subagents = args.get("Subagents")
 
         if isinstance(subagents, list) and len(subagents) > MAX_SUBAGENT_BATCH:
-            if not any(tok in user_input for tok in FANOUT_OPT_IN_TOKENS):
+            is_exhaustive = CampaignExecutionPolicy.is_exhaustive_execution_prompt(raw_user_input)
+            if not is_exhaustive and not any(tok in user_input for tok in FANOUT_OPT_IN_TOKENS):
                 return GateVerdict(
                     False,
                     f"COHERENCE GUARD: Spawning {len(subagents)} isolated subagents fragments architectural "

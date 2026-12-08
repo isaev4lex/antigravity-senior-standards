@@ -40,6 +40,16 @@ GREP_COMMAND_RE = re.compile(
 
 SCRIPT_WALK_RE = re.compile(r"\b(?:os\.walk|glob\.glob|iglob|rglob)\b")
 SCRIPT_FILE_IO_RE = re.compile(r"\b(?:open|read_text|write_text)\b")
+STRUCTURED_DATA_PARSE_RE = re.compile(
+    r"(?:\b(?:json\.loads?|csv\.(?:reader|DictReader)|sqlite3\.connect)\b|"
+    r"\.(?:json|jsonl|csv|tsv|sqlite|db)\b)",
+    re.IGNORECASE,
+)
+SOURCE_CODE_SCAN_OR_WRITE_RE = re.compile(
+    r"(?:\.(?:py|js|mjs|cjs|ts|tsx|jsx|go|rs|java|rb|php|css|scss|vue|svelte|html)\b|"
+    r"\b(?:write_text|\.write\s*\(|re\.sub|os\.replace)\b)",
+    re.IGNORECASE,
+)
 
 RSYNC_DELETE_RE = re.compile(r"\brsync\b[^\n;|&]*\s--delete(?:-[a-z]+)?\b")
 
@@ -216,12 +226,16 @@ class ShellCommandPolicy:
         for match in INLINE_SCRIPT_CAPTURE_RE.finditer(sanitized):
             script_body = match.group(1) if match.group(1) is not None else (match.group(2) or "")
             if SCRIPT_WALK_RE.search(script_body) and SCRIPT_FILE_IO_RE.search(script_body):
-                return GateVerdict(
-                    False,
-                    "BLOCKED BY SENIOR-STANDARDS: Never use Python/Perl/Ruby scripts to walk/search/patch "
-                    "project files as a grep substitute. List filenames with ls/find, then read whole files "
-                    "with read_file and edit with edit_file.",
+                is_data_ledger_read = bool(STRUCTURED_DATA_PARSE_RE.search(script_body)) and not bool(
+                    SOURCE_CODE_SCAN_OR_WRITE_RE.search(script_body)
                 )
+                if not is_data_ledger_read:
+                    return GateVerdict(
+                        False,
+                        "BLOCKED BY SENIOR-STANDARDS: Never use Python/Perl/Ruby scripts to walk/search/patch "
+                        "project files as a grep substitute. List filenames with ls/find, then read whole files "
+                        "with read_file and edit with edit_file.",
+                    )
 
         shell_surface = INLINE_SCRIPT_ARG_RE.sub(" __SCRIPT__ ", sanitized)
         shell_surface = BENIGN_QUOTED_ARG_RE.sub(" __MSG__ ", shell_surface)

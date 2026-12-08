@@ -13,7 +13,7 @@ import os
 import re
 from typing import Any
 
-from models import EM_DASH_CHAR, GateVerdict, is_user_turn_boundary
+from models import EM_DASH_CHAR, GateVerdict, is_background_worker_agent, is_user_turn_boundary
 
 MAX_TAIL_BYTES = 1048576
 MAX_CONSECUTIVE_SILENT_PLANNER_STEPS = 2
@@ -106,6 +106,9 @@ class DialoguePolicy:
             flattery_err = cls.check_no_flattery(latest_text)
             if flattery_err:
                 return GateVerdict(False, flattery_err)
+            return GateVerdict(True)
+
+        if is_background_worker_agent(str(payload.get("lastUserInput") or ""), expanded):
             return GateVerdict(True)
 
         if len(planner_steps) == 1:

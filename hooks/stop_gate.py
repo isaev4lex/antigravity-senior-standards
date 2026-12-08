@@ -20,7 +20,7 @@ from campaign_policy import CampaignExecutionPolicy
 from dialogue_policy import DialoguePolicy
 from hallucination_guard import CitationLinkVerifier
 from infra_security_policy import InfraSecurityPolicy
-from models import is_user_turn_boundary
+from models import has_completed_workflow_finish, is_background_worker_agent, is_user_turn_boundary
 from root_cause_policy import MANDATE_TAG, RootCausePolicy
 
 MAX_TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024
@@ -138,8 +138,12 @@ class TurnCompletionGate:
         if not turn_steps:
             return {"decision": "allow"}
 
+        if has_completed_workflow_finish(turn_steps):
+            return {"decision": "allow"}
+
         raw_user_input = str(payload.get("lastUserInput") or "")
-        is_exhaustive = CampaignExecutionPolicy.is_exhaustive_execution_prompt(raw_user_input)
+        is_worker = is_background_worker_agent(raw_user_input, expanded)
+        is_exhaustive = not is_worker and CampaignExecutionPolicy.is_exhaustive_execution_prompt(raw_user_input)
         max_gates = MAX_EXHAUSTIVE_STOP_CONTINUATIONS if is_exhaustive else MAX_STOP_CONTINUATIONS_PER_TURN
         exec_num = int(payload.get("executionNum") or 0)
         if max(exec_num, cls._count_prior_stop_gates(turn_steps)) >= max_gates:
@@ -162,7 +166,7 @@ class TurnCompletionGate:
             return {"decision": "continue", "reason": infra_reply_issue}
 
         if high_context:
-            if state.needs_chrome_detach:
+            if state.needs_chrome_detach and not is_worker:
                 return {
                     "decision": "continue",
                     "reason": (
@@ -196,7 +200,9 @@ class TurnCompletionGate:
         if citation_issue:
             return {"decision": "continue", "reason": citation_issue}
 
-        return cls._evaluate_runtime_completion_gates(state, turn_steps, raw_user_input, latest_tokens)
+        return cls._evaluate_runtime_completion_gates(
+            state, turn_steps, raw_user_input, latest_tokens, is_worker=is_worker
+        )
 
     @classmethod
     def _evaluate_runtime_completion_gates(
@@ -205,6 +211,8 @@ class TurnCompletionGate:
         turn_steps: list[dict[str, Any]],
         raw_user_input: str,
         latest_tokens: int = 0,
+        *,
+        is_worker: bool = False,
     ) -> dict[str, Any]:
         last_user_input = raw_user_input.lower()
         skip_verification = any(phrase in last_user_input for phrase in cls.OPT_OUT_PHRASES)
@@ -284,13 +292,14 @@ class TurnCompletionGate:
                 ),
             }
 
-        campaign_cont = CampaignExecutionPolicy.evaluate_exhaustive_stop(
-            turn_steps, raw_user_input, latest_tokens, state.modified_files
-        )
-        if campaign_cont is not None:
-            return campaign_cont
+        if not is_worker:
+            campaign_cont = CampaignExecutionPolicy.evaluate_exhaustive_stop(
+                turn_steps, raw_user_input, latest_tokens, state.modified_files
+            )
+            if campaign_cont is not None:
+                return campaign_cont
 
-        if state.needs_chrome_detach:
+        if state.needs_chrome_detach and not is_worker:
             return {
                 "decision": "continue",
                 "reason": (

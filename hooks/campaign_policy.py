@@ -172,15 +172,25 @@ class CampaignExecutionPolicy:
 
         if is_exhaustive:
             directives.append(
-                "AUTO-SLASH [/goal AUTONOMOUS COMPLETION MODE] - EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION (ZERO 2-ITEM SURRENDER): "
-                "The user mandated NON-STOP execution across ALL matching items and channels. NEVER stop after 1-5 "
-                "items! Fan out across ALL relevant channels simultaneously (unsent queues, primary portals, regional "
-                "and agency boards, and ATS search dorks) in parallel 6-12-tab waves (chrome_open_tabs -> parallel "
-                "inspect/filter -> parallel fill/upload/submit -> parallel post-submit confirmation read -> log "
-                "confirmed deliveries -> close finished worker tabs). If any site hits a human-only gate (CAPTCHA, "
-                "anti-bot challenge, 2FA, or login expiry - NEVER solve/bypass CAPTCHAs), park AT MOST 1 prepared tab "
-                "for that site in the blue Tab Group, note what button/step needs human click, and IMMEDIATELY keep "
-                "pumping waves across all other channels!"
+                "AUTO-SLASH [/goal + /run-workflow] - EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION & MULTI-AGENT FLEET: "
+                "The user mandated NON-STOP high-volume execution across ALL matching items and channels. NEVER crawl "
+                "serially in 1 single main agent filling 1 field per turn, and NEVER stop after 1-5 items! "
+                "(1) TURN-1 QUEUE & DISCOVERY PARTITIONING: Read `run-workflow/SKILL.md`, workspace memories/recipes, "
+                "deduplication ledgers (.csv/.json), and unsent queues on Turn 1; collect/discover fresh targets across "
+                "ALL channels (unsent queues, primary portals, regional/agency boards, and ATS search dorks) and "
+                "partition verified targets into disjoint slices so two workers NEVER touch the same URL or tabId; "
+                "(2) VISIBLE MULTI-AGENT PARALLEL WAVES (`run_workflow` / `invoke_subagent`): Launch waves of 6-12 "
+                "concurrent worker agents (`run_workflow` loop `for wave in waves: await parallel(wave, run_worker)` "
+                "scaling across 50-150+ visible worker agent cards, or parallel `invoke_subagent(TypeName='self')` "
+                "lanes) - all child workers automatically share this conversation's blue Chrome Tab Group! "
+                "(3) FAST SINGLE-TURN WORKER FORM EXECUTION & FAULT ISOLATION: Give each worker self-contained rules "
+                "(exact tier -> verified file path, spatial/mode/floor predicate, 1-step `chrome_select_option` for "
+                "comboboxes, split `[Country +code] + [local Phone without +code]`, batched `chrome_type` + "
+                "`chrome_upload_file`, post-submit `chrome_read_page` receipt check, `chrome_close_tab` on finished "
+                "tabs, and NEVER global `chrome_detach({})` inside a worker). Every `run_workflow` worker MUST catch "
+                "site/form errors or human gates (CAPTCHA/login/2FA/email-code - NEVER bypass CAPTCHAs, park at most "
+                "1 tab per blocked site) and ALWAYS return structured status via `finish` so one blocked site never "
+                "cancels sibling `parallel(...)` agents; log confirmed deliveries atomically and keep pumping waves!"
             )
 
         return directives
@@ -228,8 +238,9 @@ class CampaignExecutionPolicy:
                 "blocked site, check your deduplication ledger so nothing is sent twice, strictly enforce ALL "
                 "priority-tier, geographic/work-mode (100% remote outside allowed zones), pay/threshold floor, "
                 "conditional file-routing, and post-submit confirmation invariants, output a 1-line wave progress "
-                "counter, and IMMEDIATELY launch the next parallel 6-12-item wave across remaining queues, portals, "
-                "agency boards, external ATS search dorks, or fallback remote regions!"
+                "counter, and IMMEDIATELY launch the next parallel multi-agent wave (`run_workflow` `parallel(...)` "
+                "of 6-12 concurrent worker agents or parallel `invoke_subagent` lanes + `chrome_open_tabs`) across "
+                "remaining queues, portals, agency boards, external ATS search dorks, or fallback remote regions!"
             ),
         }
 

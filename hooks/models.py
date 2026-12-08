@@ -2,16 +2,58 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import sys
 from dataclasses import dataclass
 from typing import Any
 
 EM_DASH_CHAR = chr(0x2014)
 USER_TURN_SOURCES = frozenset({"USER_EXPLICIT", "SYSTEM_SDK"})
+WORKFLOW_FINISH_PROMPT_MARKER = "When you are done, call the finish tool with your result."
+WORKFLOW_FINISHED_GENERIC_MARKER = "Task is complete. Summarize what you did and do not call any more tools."
+SUBAGENT_SENDER_RE = re.compile(
+    r"\bsender=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
 
 
 def is_user_turn_boundary(step: dict[str, Any]) -> bool:
     return step.get("type") == "USER_INPUT" and step.get("source") in USER_TURN_SOURCES
+
+
+def is_background_worker_agent(raw_user_input: str = "", transcript_path: str = "") -> bool:
+    if raw_user_input and WORKFLOW_FINISH_PROMPT_MARKER in raw_user_input:
+        return True
+    if not transcript_path:
+        return False
+    expanded = os.path.expanduser(transcript_path)
+    try:
+        if os.path.islink(expanded) or not os.path.isfile(expanded):
+            return False
+        with open(expanded, "rb") as fh:
+            head = fh.read(4096).decode("utf-8", errors="replace")
+        for line in head.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            first = json.loads(stripped)
+            if not isinstance(first, dict):
+                return False
+            if first.get("type") == "USER_INPUT":
+                return WORKFLOW_FINISH_PROMPT_MARKER in str(first.get("content") or "")
+            if first.get("type") == "SYSTEM_MESSAGE":
+                return bool(SUBAGENT_SENDER_RE.search(str(first.get("content") or "")))
+            return False
+    except Exception:
+        return False
+    return False
+
+
+def has_completed_workflow_finish(turn_steps: list[dict[str, Any]]) -> bool:
+    for step in reversed(turn_steps):
+        if step.get("type") == "GENERIC" and WORKFLOW_FINISHED_GENERIC_MARKER in str(step.get("content") or ""):
+            return True
+    return False
 
 
 @dataclass(frozen=True)

@@ -1828,4 +1828,108 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             )
             self.assertGreater(win_83_score, 100)
 
+    def test_multi_agent_workflow_workers_and_data_queue_readers(self) -> None:
+        from dialogue_policy import DialoguePolicy
+        from shell_policy import ShellCommandPolicy
+        from slash_command_router import SlashCommandAutoRouter
+        from stop_gate import TurnCompletionGate
+        from token_policy import TokenEfficiencyPolicy
+
+        queue_cmd = (
+            'python3 -c "import glob, json, os; '
+            "files = sorted(glob.glob('/tmp/queue/items-*.json')); "
+            'print(sum(len(json.load(open(f))) for f in files))"'
+        )
+        self.assertTrue(ShellCommandPolicy.evaluate(queue_cmd, "Process queue non-stop").allowed)
+
+        grep_sub_cmd = (
+            'python3 -c "import glob; '
+            "files = glob.glob('src/**/*.py', recursive=True); "
+            'print([f for f in files if \'def foo\' in open(f).read()])"'
+        )
+        self.assertFalse(ShellCommandPolicy.evaluate(grep_sub_cmd, "Find foo").allowed)
+
+        exhaustive_prompt = "Process all matching listings non-stop everywhere until none left"
+        fanout_verdict = TokenEfficiencyPolicy.evaluate_subagent_cost(
+            {"Subagents": [{"TypeName": "self"} for _ in range(10)]},
+            {"lastUserInput": exhaustive_prompt},
+        )
+        self.assertTrue(fanout_verdict.allowed)
+        auto_dirs = "\n".join(SlashCommandAutoRouter.build_auto_slash_directives(exhaustive_prompt, {"cwd": "/tmp"}))
+        self.assertIn("[/run-workflow & /teamwork ACTIVATED]", auto_dirs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_tr = os.path.join(tmp, "wf_worker.jsonl")
+            wf_prompt = (
+                "Process assigned target URL non-stop.\n\n"
+                "When you are done, call the finish tool with your result."
+            )
+            wf_steps = [
+                {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": wf_prompt},
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "name": "call_mcp_tool",
+                            "args": {
+                                "ServerName": '"chrome-bridge_local_chrome"',
+                                "ToolName": '"chrome_open_tab"',
+                                "Arguments": '{"url":"https://example.com"}',
+                            },
+                        }
+                    ],
+                },
+            ]
+            with open(wf_tr, "w", encoding="utf-8") as fh:
+                for st in wf_steps:
+                    fh.write(json.dumps(st) + "\n")
+
+            pre_verdict = DialoguePolicy.evaluate_pre_tool(
+                {"transcriptPath": wf_tr, "lastUserInput": wf_prompt}
+            )
+            self.assertTrue(pre_verdict.allowed)
+
+            wf_steps.extend(
+                [
+                    {
+                        "step_index": 2,
+                        "source": "MODEL",
+                        "type": "GENERIC",
+                        "status": "DONE",
+                        "content": '{"tabId": 101, "url": "https://example.com"}',
+                    },
+                    {
+                        "step_index": 3,
+                        "source": "MODEL",
+                        "type": "PLANNER_RESPONSE",
+                        "content": "",
+                        "tool_calls": [{"name": "finish", "args": {"result": '{"status":"applied"}'}}],
+                    },
+                    {
+                        "step_index": 4,
+                        "source": "MODEL",
+                        "type": "GENERIC",
+                        "status": "DONE",
+                        "content": "Task is complete. Summarize what you did and do not call any more tools.",
+                    },
+                    {"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Done."},
+                ]
+            )
+            with open(wf_tr, "w", encoding="utf-8") as fh:
+                for st in wf_steps:
+                    fh.write(json.dumps(st) + "\n")
+
+            stop_res = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "transcriptPath": wf_tr,
+                    "lastUserInput": wf_prompt,
+                }
+            )
+            self.assertEqual(stop_res.get("decision"), "allow")
+
 

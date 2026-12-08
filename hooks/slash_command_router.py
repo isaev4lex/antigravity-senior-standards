@@ -13,7 +13,7 @@ import os
 import re
 from typing import Any
 
-from campaign_policy import META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE
+from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE
 
 MAX_SKILL_FRONTMATTER_BYTES = 2048
 MAX_SKILL_PRELOAD_CHARS = 8800
@@ -403,13 +403,18 @@ class SlashCommandAutoRouter:
                 "design questions via 'ask_question' with your '(Recommended)' option listed first."
             )
 
-        if not ({"run-workflow", "teamwork", "swarm"} & explicit_cmds) and WORKFLOW_OR_TEAMWORK_RE.search(user_input):
+        is_exhaustive = CampaignExecutionPolicy.is_exhaustive_execution_prompt(user_input)
+        if not ({"run-workflow", "teamwork", "swarm"} & explicit_cmds) and (
+            is_exhaustive or WORKFLOW_OR_TEAMWORK_RE.search(user_input)
+        ):
             wf_md = os.path.expanduser("~/.gemini/antigravity/builtin/skills/run-workflow/SKILL.md")
             directives.append(
-                f"AUTO-SLASH [/run-workflow & /teamwork ACTIVATED]: Multi-module parallel agent orchestration "
-                f"requested. Read '{wf_md}' (if present) and fan out independent module work via 'run_workflow' or "
-                "parallel 'invoke_subagent' calls (Model='inherit'), aggregating and verifying results (never call "
-                "the 'swarm' tool unless the user explicitly typed '/swarm')."
+                f"AUTO-SLASH [/run-workflow & /teamwork ACTIVATED]: High-throughput parallel multi-agent execution "
+                f"enabled. Read '{wf_md}' on Turn 1 and orchestrate disjoint worker slices via 'run_workflow' "
+                "(waves of 6-10 concurrent `agent(..., type_name='self', role=..., schema=...)` calls inside "
+                "`await parallel(wave, ...)` loops scaling across dozens/100+ items, where every worker catches site "
+                "errors and returns structured JSON via `finish` so 1 failed target never cancels siblings) or "
+                "parallel 'invoke_subagent' lanes (never call 'swarm' unless the user explicitly typed '/swarm')."
             )
 
         if not ({"schedule", "automation"} & explicit_cmds) and SCHEDULE_OR_AUTOMATION_RE.search(user_input):
