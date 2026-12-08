@@ -237,7 +237,8 @@ class TurnCompletionGate:
                     "isolated 'browser' subagent): chrome_open_tab -> chrome_cdp('Emulation.setDeviceMetricsOverride', "
                     "{width: 1440, height: 900, deviceScaleFactor: 2, mobile: false}) & {width: 390, height: 844, "
                     "deviceScaleFactor: 2, mobile: true} -> chrome_eval(audit_dom_geometry.js) -> "
-                    "chrome_screenshot(format='png', savePath=...) + read_file -> chrome_close_tab + chrome_detach({})"
+                    "chrome_screenshot(format='png', savePath=...) + read_file -> "
+                    "chrome_cdp('Emulation.clearDeviceMetricsOverride', {}) + chrome_detach({})"
                     if has_bridge
                     else "Render the live UI at BOTH Desktop (1440px) AND Mobile (390px) widths, run "
                     "product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all 15 defect counts === 0), "

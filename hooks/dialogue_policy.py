@@ -403,6 +403,21 @@ class DialoguePolicy:
         r"\binstead\s+of\s+(?:port\s+)?:?\d+)",
         re.IGNORECASE,
     )
+    DENY_IDLE_WAIT_RE = re.compile(
+        r"(?:\b\u043d\u0435\s+(?:\u0441\u0438\u0434\u0438\u0442\s+\u0438\s+\u043d\u0435\s+|\u043f\u0440\u043e\u0441\u0442\u043e\s+\u0442\u0430\u043a\s+\u043d\u0435\s+)?"
+        r"(?:\u0436\u0434[\u0435\u0451]\u0442|\u043f\u0440\u043e\u0441\u0442\u0430\u0438\u0432\u0430\w*)\b|"
+        r"\bdoes(?:\s+not|n't)\s+(?:sit\s+(?:idle\s+|around\s+)?and\s+)?(?:wait|idle)\b)",
+        re.IGNORECASE,
+    )
+    ADMIT_IDLE_WAIT_RE = re.compile(
+        r"(?:(?:\u043f\u0440\u043e\u0445\u043e\u0434\w*|\u0437\u0430\u043a\u0430\u043d\u0447\u0438\u0432\u0430\w*|\u0434\u0435\u043b\u0430\w+\s+\u043a\u0440\u0443\u0433)"
+        r"(?:[^\n.!?]|\.(?=\d)){0,85}\b\u0438\s+\u0436\u0434[\u0435\u0451\u0443]\u0442\b|"
+        r"\b\u043f\u043e\u0442\u043e\u043c\s+~?\d+(?:[.,]\d+)?\s*(?:\u0447|\u0447\u0430\u0441\w*)\s+"
+        r"(?:\u0436\u0434[\u0435\u0451]\u0442|\u043f\u0440\u043e\u0441\u0442\u0430\u0438\u0432\u0430\w*|\u0434\u043e\b)|"
+        r"(?:finish(?:es)?|complete[sd]?)(?:[^\n.!?]|\.(?=\d)){0,85}\band\s+(?:sits?\s+)?waits?\b|"
+        r"\bthen\s+waits?\s+~?\d+(?:[.,]\d+)?\s*(?:h|hrs?|hours?)\b)",
+        re.IGNORECASE,
+    )
 
     @classmethod
     def verify_explanation_clarity(cls, turn_steps: list[dict[str, Any]]) -> str | None:
@@ -414,6 +429,17 @@ class DialoguePolicy:
             return None
 
         prose = FENCED_BLOCK_RE.sub(" ", last_text)
+        plain_prose = re.sub(r"[*_]+", "", prose)
+        if cls.DENY_IDLE_WAIT_RE.search(plain_prose) and cls.ADMIT_IDLE_WAIT_RE.search(plain_prose):
+            return (
+                "SENIOR-STANDARDS SELF-CONTRADICTION GATE: Your reply claims at the top that the system "
+                "'does NOT sit and wait', then admits later in the same message that queues finish their pass "
+                "and sit waiting for hours until a fixed interval expires! Never defend a suboptimal hardcoded "
+                "cooldown: state upfront that fixed per-item intervals leave shorter queues idle after a pass, "
+                "and replace static multi-hour timers with work-conserving dynamic scheduling (oldest-checked "
+                "first, paced strictly by randomized anti-ban inter-request delay + a short safety floor)."
+            )
+
         for sentence in re.split(r"(?<=[.!?])\s+|\n+", prose):
             if cls.VAGUE_MANUAL_ACTION_RE.search(sentence):
                 if not cls.CONCRETE_MECHANISM_OR_ORIGIN_RE.search(sentence):

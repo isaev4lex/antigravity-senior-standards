@@ -370,6 +370,43 @@ class TestAstAndVulnerabilityScanner(unittest.TestCase):
         )
         self.assertIsNone(self._scan_temp("_audit_clean.py", clean_py))
 
+        self.assertIn(
+            "ASYNC BLOCKING GATE",
+            self._scan_temp(
+                "_audit_async_sleep.py",
+                "import time\nasync def poll_loop():\n    time.sleep(2)\n",
+            )
+            or "",
+        )
+        self.assertIn(
+            "ASYNC BLOCKING GATE",
+            self._scan_temp(
+                "_audit_async_req.py",
+                "import requests\nasync def fetch_item():\n    return requests.get('https://example.com/items', timeout=5.0)\n",
+            )
+            or "",
+        )
+        self.assertIsNone(
+            self._scan_temp(
+                "_audit_async_ok.py",
+                "import asyncio\nimport time\nasync def poll_loop():\n    def sync_cb():\n        time.sleep(1)\n    await asyncio.sleep(1)\n    return sync_cb\n",
+            )
+        )
+        self.assertIn(
+            "TRANSACTION LOCK GATE",
+            self._scan_temp(
+                "_audit_atomic_http.py",
+                "import requests\ndef process_row(transaction):\n    with transaction.atomic():\n        requests.post('https://example.com/hook', timeout=5.0)\n",
+            )
+            or "",
+        )
+        self.assertIsNone(
+            self._scan_temp(
+                "_audit_atomic_on_commit.py",
+                "import requests\ndef process_row(transaction):\n    with transaction.atomic():\n        transaction.on_commit(lambda: requests.post('https://example.com/hook', timeout=5.0))\n",
+            )
+        )
+
 
 class TestTurnCompletionGate(unittest.TestCase):
     def test_code_and_visual_qa_gates(self) -> None:

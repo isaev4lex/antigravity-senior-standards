@@ -1,10 +1,13 @@
 """
-Universal First-Principles Cognitive Escalation Engine (RootCausePolicy):
-1. Recurring-Failure Escalation: Forces full-codebase caller/lock/UI sweeps and forbids memory-only excuses.
-2. Causal Falsification & SSOT Bug Protocol: Forces >=2 competing hypotheses, discriminating live probes,
-   and 100% sibling-caller / TOCTOU / UI-parity resolution on Pass 1.
-3. Principal Architecture & Adversarial Pre-Edit Simulation: Forces boundary, concurrency, partial-failure,
-   OWASP ownership, and adaptive UX simulation before writing complex features or refactors.
+Universal First-Principles Cognitive Engine (RootCausePolicy v4.1):
+Fires on EVERY substantive fresh user turn right before <thought> (including inside already-open
+long-running chats where static rules were snapshotted earlier), stacking:
+- Core First-Principles Kernel: Objective & constraint derivation (zero arbitrary magic constants),
+  mandatory back-of-the-envelope quantitative math across all queue/input sizes BEFORE Sentence 1,
+  zero sunk-cost self-defense / zero self-contradiction, and full equivalence-class SSOT permanence.
+- Composable Domain Protocols: Recurring-Bug Escalation, Scheduler/Queue Pacing Physics, Cold-Eyes
+  Dashboard Information Architecture, Topological Clarity, Live Human Chat Voice, Causal Bug
+  Falsification, and 5-Boundary Pre-Edit Architectural Simulation.
 """
 from __future__ import annotations
 
@@ -18,6 +21,13 @@ from models import is_user_turn_boundary
 MANDATE_TAG = "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]"
 MAX_TAIL_BYTES = 262144
 
+TRIVIAL_ACK_RE = re.compile(
+    r"^[\s.!?]*(?:ok|okay|k|yes|no|yep|thanks|thank\s+you|thx|go|lgtm|"
+    r"\u0434\u0430|\u043d\u0435\u0442|\u043e\u043a|\u043e\u043a\u0435\u0439|\u0430\u0433\u0430|\u0443\u0433\u0443|"
+    r"\u0441\u043f\u0430\u0441\u0438\u0431\u043e|\u0441\u044f\u043f|\u043f\u043e\u043d\u044f\u043b|\u0445\u043e\u0440\u043e\u0448\u043e|\u043d\u043e\u0440\u043c|\u0433\u043e|\u0434\u0430\u0432\u0430\u0439)[\s.!?]*$",
+    re.IGNORECASE,
+)
+
 RECURRING_FAILURE_RE = re.compile(
     r"(?:"
     r"\b(?:how\s+many\s+times|yet\s+again|still\s+(?:broken|failing|happening|crashing|occurs?)|"
@@ -29,8 +39,23 @@ RECURRING_FAILURE_RE = re.compile(
     r"\b(?:[2345]|\u0434\u0432\u0430|\u0442\u0440\u0438|\u0447\u0435\u0442\u044b\u0440\u0435)\s+\u0440\u0430\u0437\u0430\b[^\n]{0,80}(?:\u043e\u0448\u0438\u0431\u043a|\u0438\u0441\u043f\u0440\u0430\u0432|\u0447\u0438\u043d\u0438\u043b|\u043f\u043e\u0432\u0442\u043e\u0440)|"
     r"\u0442\u0430\s+\u0436[\u0435\u0430]\s+(?:\u0441\u0430\u043c\u0430\u044f\s+)?\u043e\u0448\u0438\u0431\u043a\u0430|"
     r"\u043e\u0448\u0438\u0431\u043a\u0430\s+\u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u043e\s+\u0432\u043e\u0437\u043d\u0438\u043a\u0430\u0435\u0442|"
-    r"\b(?:\u043e\u043f\u044f\u0442\u044c|\u0441\u043d\u043e\u0432\u0430)\s+(?:\u0442\u0430\u043a\u0430\u044f\s+\u0436\u0435|\u0442\u0430\s+\u0436\u0435|\u044d\u0442\u0430\s+\u0436\u0435|\u0443\u043f\u0430\u043b|\u0441\u043b\u043e\u043c\u0430\u043b|\u043d\u0435\s+\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442|\u0432\u044b\u043b\u0435\u0437))|"
+    r"\b(?:\u043e\u043f\u044f\u0442\u044c|\u0441\u043d\u043e\u0432\u0430)\s+(?:\u0442\u0430\u043a\u0430\u044f\s+\u0436\u0435|\u0442\u0430\s+\u0436\u0435|\u044d\u0442\u0430\u0436\u0435|\u0443\u043f\u0430\u043b|\u0441\u043b\u043e\u043c\u0430\u043b|\u043d\u0435\s+\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442|\u0432\u044b\u043b\u0435\u0437))|"
     r"(?:\u05e9\u05d5\u05d1\s+\u05d0\u05d5\u05ea\u05d4\s+(?:\u05e9\u05d2\u05d9\u05d0\u05d4|\u05ea\u05e7\u05dc\u05d4)|\u05db\u05de\u05d4\s+\u05e4\u05e2\u05de\u05d9\u05dd\s+\u05ea\u05d9\u05e7\u05e0\u05ea)"
+    r")",
+    re.IGNORECASE,
+)
+
+SCHEDULER_PACING_RE = re.compile(
+    r"(?:"
+    r"\b(?:scheduler|schedule|interval(?:_hours|_minutes|_seconds)?|cooldown|poll(?:ing)?|cron|"
+    r"rate[- ]?limit\w*|anti[- ]?ban|backoff|jitter|round[- ]?robin|scrape\s+interval|re-?check)\b|"
+    r"\b(?:sit(?:s|ting)?\s+(?:idle\s+|and\s+)?wait\w*|how\s+(?:long|often)\s+does\s+it\s+(?:wait|check|poll))\b|"
+    r"\b(?:\u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b\w*|\u043a\u0443\u043b\u0434\u0430\u0443\u043d\w*|\u0442\u0430\u0439\u043c\u0435\u0440\w*|\u0440\u0430\u0441\u043f\u0438\u0441\u0430\u043d\u0438\w*|"
+    r"\u043f\u043e\u0432\u0442\u043e\u0440\u043d\w+\s+(?:\u0441\u043a\u0440\u0430\u043f\w*|\u043f\u0440\u043e\u0432\u0435\u0440\u043a\w*|\u043e\u0431\u0445\u043e\u0434\w*)|"
+    r"\u043c\u0438\u043d\u0438\u043c\u0430\u043b\u044c\u043d\w+\s+\u043f\u0440\u043e\u043c\u0435\u0436\u0443\u0442\w*|"
+    r"\u043d\u0435\s+\u0437\u0430\u0431\u0430\u043d\u0438\u043b\w*|\u0431\u0435\u0437\s+\u0431\u0430\u043d\w*|"
+    r"\u0441\u043a\u043e\u043b\u044c\u043a\u043e\s+(?:\u043e\u043d\s+|\u044f\s+)?\u0436\u0434[\u0435\u0451\u0443]\u0442?|"
+    r"\u0441\u0438\u0434\u0438\u0442\s+\u0438\s+\u0436\u0434[\u0435\u0451]\u0442|\u043f\u0440\u043e\u0441\u0442\u0430\u0438\u0432\u0430\w*)\b"
     r")",
     re.IGNORECASE,
 )
@@ -89,6 +114,8 @@ USER_CONFUSION_RE = re.compile(
     r"\b(?:\u043d\u0438\s*\u0445\u0443\u044f\s+\u043d\u0435\s+\u043f\u043e\u043d\u044f\w*|"
     r"\u043d\u0438\u0447\u0435\u0433\u043e\s+\u043d\u0435\s+\u043f\u043e\u043d\u044f\w*|"
     r"\u043a\u0430\u043a\s+\u043f\u043e\u043d\u044f\u0442\u044c|"
+    r"\u0442\u044b\s+\u0447[\u0451\u0435]\s+(?:\u0441\u0434\u0435\u043b\u0430\u043b|\u0438\u0441\u043f\u043e\u043b\u043d\u0438\u043b)|"
+    r"\u043a\u0430\u043a\u0430\u044f-\u0442\u043e\s+\u043a\u0430\u0448\u0430|"
     r"\u043a\u0430\u043a\s+\u044d\u0442\u043e\s+\u043f\u043e\u043d\u0438\u043c\u0430\u0442\u044c)\b|"
     r"\b(?:\u043f\u043e\u043d\u044f\u0442\u043d\u043e|\u043d\u043e\u0440\u043c\u0430\u043b\u044c\u043d\u043e|\u043f\u043e-\u0447\u0435\u043b\u043e\u0432\u0435\u0447\u0435\u0441\u043a\u0438|\u0432\u043c\u0435\u043d\u044f\u0435\u043c\u043e)\s+"
     r"(?:\u043e\u0431\u044a\u044f\u0441\u043d\w*|\u0438\u0437\u044a\u044f\u0441\u043d\w*|\u0440\u0430\u0441\u043f\u0438\u0448\w*)\b|"
@@ -117,9 +144,30 @@ UI_DASHBOARD_IA_RE = re.compile(
     re.IGNORECASE,
 )
 
+CORE_FIRST_PRINCIPLES_KERNEL = (
+    f"{MANDATE_TAG} FIRST-PRINCIPLES COGNITIVE KERNEL (EXECUTE IN <thought> ON EVERY TURN): "
+    "(A) DERIVE FROM REAL CONSTRAINTS & 100% REQUIREMENT LEDGER - ZERO INVENTED MAGIC CONSTANTS: Enumerate every "
+    "explicit user constraint + true optimization goal (freshness, throughput, safety, UX clarity) FIRST and "
+    "verify 1-by-1 before replying that 0 requirements were silently dropped. NEVER hardcode arbitrary tutorial "
+    "magic numbers (e.g. fixed multi-hour cooldowns like interval_hours=12, arbitrary sleeps, or toy whitelists) "
+    "when behavior must be derived dynamically from live queue size N and physical pacing; "
+    "(B) BACK-OF-THE-ENVELOPE MATH ACROSS EXTREMES BEFORE SENTENCE 1: Plug real numbers (N=0/1, both smallest N_min "
+    "and largest N_max live queues/platforms, and 3x-10x scale) into your design inside <thought> to compute cycle "
+    "time, idle-waste %, rate/min, memory/disk growth, and tail latency. If any queue finishes in 2.5h and sits "
+    "idle for 9.5h while freshness is wanted, fix the architecture - NEVER offer a static knob band-aid ('change 12h to 4h'); "
+    "(C) ZERO EGO / ZERO SUNK-COST DEFENSE / ZERO SELF-CONTRADICTION: When the user questions how something works "
+    "or challenges prior code, audit live code/DB adversarially as guilty until proven optimal. NEVER defend a "
+    "suboptimal prior choice, and NEVER write 'No, it does NOT do X' if ANY queue/branch/case actually does X - "
+    "finish ALL math in <thought> before Sentence 1 so your opening verdict never contradicts your own numbers; "
+    "(D) COMPLETE EQUIVALENCE CLASS & TOPOLOGICAL CLARITY: Unify 100% of writers/workers/TOCTOU locks/UI state "
+    "behind ONE Single Source of Truth (never hold DB transactions open across network I/O or sleep), quarantine "
+    "broken inputs with explicit reasons, and state physical topology clearly ('WHO -> FROM WHERE -> VIA WHAT -> "
+    "TO WHICH TARGET:PORT', zero vague 'manually', zero U+2014)."
+)
+
 
 class RootCausePolicy:
-    """Elevates first-turn reasoning to causal falsification, full SSOT sweeps, and pre-edit simulation."""
+    """Always-on pre-reasoning cognitive escalator + composable domain protocols."""
 
     @staticmethod
     def is_recurring_failure_prompt(user_input: str) -> bool:
@@ -139,130 +187,114 @@ class RootCausePolicy:
     def is_ui_dashboard_ia_prompt(user_input: str) -> bool:
         return bool(user_input and UI_DASHBOARD_IA_RE.search(user_input))
 
+    @staticmethod
+    def is_scheduler_pacing_prompt(user_input: str) -> bool:
+        return bool(user_input and SCHEDULER_PACING_RE.search(user_input))
+
     @classmethod
     def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
         last_user = str(payload.get("lastUserInput") or "").strip()
         if not last_user:
             return {}
-
-        is_recurring = cls.is_recurring_failure_prompt(last_user)
-        is_ui_ia = not is_recurring and cls.is_ui_dashboard_ia_prompt(last_user)
-        is_confusion = not (is_recurring or is_ui_ia) and cls.is_user_confusion_prompt(last_user)
-        is_human_draft = not (is_recurring or is_ui_ia or is_confusion) and cls.is_human_message_draft_prompt(last_user)
-        is_bug = is_recurring or (
-            not (is_ui_ia or is_confusion or is_human_draft) and bool(FIRST_PASS_BUG_RE.search(last_user))
-        )
-        is_arch = not (is_bug or is_ui_ia or is_confusion or is_human_draft) and bool(
-            ARCHITECTURE_BUILD_RE.search(last_user)
-        )
-        if not (is_bug or is_arch or is_ui_ia or is_confusion or is_human_draft):
+        if len(last_user) <= 20 and TRIVIAL_ACK_RE.match(last_user):
             return {}
 
         transcript_path = str(payload.get("transcriptPath") or "").strip()
         if not cls._is_fresh_uninjected_user_turn(transcript_path):
             return {}
 
-        if is_recurring:
-            directive = (
-                f"{MANDATE_TAG} RECURRING-FAILURE ARCHITECTURAL ESCALATION: "
-                "Previous point-fixes patched a single symptom/caller while leaving sibling code paths, "
-                "concurrency locks, or UI state out of sync. Mandatory protocol on this turn: "
-                "(1) NEVER answer from memory claiming an earlier patch already solved everything, and "
-                "NEVER open with placating phrases ('You are right', 'Fair point'); "
-                "(2) run a full-subsystem symbol/caller scan across backend, background tasks/workers, "
-                "AND frontend UI to enumerate 100% of writers, allocators, validators, recovery paths, "
-                "and UI controls touching the shared resource/state; "
-                "(3) check TOCTOU concurrency windows (ensure check-and-claim runs inside an atomic "
-                "lock/transaction) and check whether the UI advertises slots/actions as available when "
-                "another layer holds them; "
-                "(4) report every remaining unpatched sibling path honestly and unify all callers behind "
-                "ONE Single Source of Truth (SSOT) on Pass 1."
-            )
-        elif is_ui_ia:
-            directive = (
-                f"{MANDATE_TAG} PRODUCT INFORMATION ARCHITECTURE & COLD-EYES COMPREHENSION PROTOCOL: "
-                "Zero CSS clipping (clipped === 0) is WORTHLESS if a human opening the screen cannot "
-                "understand the entire living system in 3 seconds without reading backend code! Never "
-                "decorate arbitrary DB columns - architect the UI around complete operational clarity: "
-                "(1) CLOSED-LOOP INPUT ACCOUNTING: Never show an isolated 'Active: X' number in a vacuum - "
-                "show 'Total Provided/Ingested == Actively Monitored Right Now + Problematic/Skipped', with "
-                "a clear drill-down listing EVERY problematic/skipped record and its exact human-readable "
-                "failure reason (e.g. 'Missing platform URL', 'Private/404', 'Auth expired' - never generic 'error'); "
-                "(2) UNAMBIGUOUS TIMING & PACING MECHANICS: Whenever workers, polling, queues, or schedules "
-                "exist, explicitly separate in plain human words: (a) what is actively running RIGHT NOW, "
-                "(b) inter-item step delay (how long we wait after checking one item before moving to the "
-                "next item), and (c) full re-check cycle (how long until the SAME item is checked again), "
-                "broken down per platform/channel with live 'last checked / next check in' indicators; "
-                "(3) VERIFIED OUTPUT, STORAGE & PLATFORM SPLIT: Surface total valid records saved & healthy "
-                "in DB, actual disk/object-storage footprint occupied right now (MB/GB), and a clear "
-                "per-platform/category breakdown; "
-                "(4) SELF-EXPLANATORY KPI SUBTITLES: Every KPI/stat card MUST include a plain-language "
-                "subtitle/denominator ('1280 active of 3157 supplied' - never naked 1-word 'TARGETS: 1280' "
-                "boxes; unexplainedKpiCardCount === 0), verified live at 1440px + 390px."
-            )
-        elif is_confusion:
-            directive = (
-                f"{MANDATE_TAG} CLARITY & ZERO-CONTRADICTION EXPLANATION PROTOCOL: "
-                "The user called out an unclear or seemingly contradictory explanation. Mandatory rules: "
-                "(1) RESOLVE THE APPARENT CONTRADICTION IN SENTENCE 1 USING PHYSICAL TOPOLOGY: Explicitly "
-                "separate vantage points ('From [Host/Laptop] via [curl/script] -> [Endpoint:443] WORKED (200)' "
-                "vs 'Port [:5100] from docs is CLOSED, and from inside [Docker container X] -> egress to [:443] "
-                "is still BLOCKED by container firewall & auto-sender worker is not wired yet'); "
-                "(2) BAN VAGUE WORDS: Never say 'manually' ('\u0432\u0440\u0443\u0447\u043d\u0443\u044e') - "
-                "state the exact tool and machine ('one-off curl directly from the host server'); never drop "
-                "unexplained internal version tags; "
-                "(3) THREE SHORT BLOCKS MAX: What actually ran & from where / What is not wired yet & why / "
-                "One clear next decision."
-            )
-        elif is_human_draft:
-            directive = (
-                f"{MANDATE_TAG} HUMAN-TO-HUMAN LIVE CHAT VOICE PROTOCOL: "
-                "You are drafting a message the user will send as themselves to a real person. It MUST "
-                "read 100% like a human typing live by hand in Slack/Telegram/WhatsApp, NEVER like AI output: "
-                "(1) CLONE USER STYLE FIRST: Inspect any attached chat screenshots or prior messages from "
-                "the user to this recipient and mirror the user's exact grammar, phrasing, sentence length, "
-                "casing, and punctuation 1:1 (do NOT 'correct' or polish their natural voice into textbook prose); "
-                "(2) BANNED AI TELLS: Zero inline '(1) ... (2)' numbering, zero thousands commas in numbers "
-                "(write '1280', '3000', '1800+', NEVER '1,280', '1,877', '3,000'), zero tilde-parenthetical "
-                "stat formulas ('~150 GB (~10-15 GB/day)' -> write 'around 150gb, roughly 10-15gb a day'), "
-                "zero markdown code backticks (`field`), zero semicolons (;), and zero database-dump parentheticals; "
-                "(3) ZERO CORPORATE BROCHURE OPENERS: Never write 'Stability is solid', 'zero crashes', "
-                "'zero backlog', or 'I hope this finds you well' - write natural conversational sentences."
-            )
-        elif is_bug:
-            directive = (
-                f"{MANDATE_TAG} CAUSAL FALSIFICATION & FULL EQUIVALENCE-CLASS PROTOCOL: "
-                "(1) Read live ground truth (source, process/DB state, logs) before forming conclusions, "
-                "then test >= 2 competing causal hypotheses and falsify wrong guesses rather than stopping "
-                "at the first plausible explanation; "
-                "(2) NEVER slap a local retry/if-branch onto only today's failing caller - enumerate 100% "
-                "of writers, allocators, readers, background workers, TOCTOU locks, and frontend UI state "
-                "surfaces sharing this invariant, and unify them behind ONE locked Single Source of Truth; "
-                "(3) verify every caller of any modified function signature and confirm the live runtime "
-                "loaded the fix."
-            )
-        else:
-            directive = (
-                f"{MANDATE_TAG} PRINCIPAL ARCHITECTURE & ADVERSARIAL SIMULATION PROTOCOL: "
-                "Before writing code, mentally stress-test your design across 5 failure boundaries: "
-                "(1) empty/null/Unicode/RTL/malformed inputs & full host format parity (.heic/.avif/UTF-8); "
-                "(2) 2-actor concurrency (parallel requests at t=0ms under atomic DB/CAS locks; zero UI "
-                "focus/scroll hijacking; view-close != state-destruction); "
-                "(3) bounded network/I/O timeouts never held inside open DB transactions; "
-                "(4) strict OWASP object-level ownership & zero client secrets; "
-                "(5) clean modular OOP (<= 140 lines/fn, <= 650 lines/file) and adaptive 390px+1440px UX."
-            )
+        blocks: list[str] = [CORE_FIRST_PRINCIPLES_KERNEL]
+        cls._append_domain_protocols(last_user, blocks)
 
         return {
             "injectSteps": [
                 {
                     "systemMessage": {
-                        "systemMessage": directive,
+                        "systemMessage": "\n\n".join(blocks),
                         "metadata": {"user_markdown": ""},
                     }
                 }
             ]
         }
+
+    @classmethod
+    def _append_domain_protocols(cls, last_user: str, blocks: list[str]) -> None:
+        is_recurring = cls.is_recurring_failure_prompt(last_user)
+        is_scheduler = cls.is_scheduler_pacing_prompt(last_user)
+        is_ui_ia = cls.is_ui_dashboard_ia_prompt(last_user)
+        is_confusion = not is_ui_ia and cls.is_user_confusion_prompt(last_user)
+        is_human_draft = cls.is_human_message_draft_prompt(last_user)
+        is_bug = is_recurring or (not is_human_draft and bool(FIRST_PASS_BUG_RE.search(last_user)))
+        is_arch = not (is_bug or is_human_draft) and bool(ARCHITECTURE_BUILD_RE.search(last_user))
+
+        if is_recurring:
+            blocks.append(
+                "RECURRING-FAILURE ARCHITECTURAL ESCALATION: "
+                "(1) NEVER answer from memory claiming an earlier patch already solved everything, and NEVER open "
+                "with placating phrases ('You are right', 'Fair point'); "
+                "(2) enumerate 100% of writers, allocators, background workers, recovery paths, TOCTOU locks, and "
+                "UI availability indicators touching the shared resource across backend + frontend; "
+                "(3) report every remaining unpatched sibling path honestly and unify all callers behind ONE "
+                "locked Single Source of Truth (SSOT) on Pass 1."
+            )
+        if is_scheduler:
+            blocks.append(
+                "SCHEDULER, QUEUE & ANTI-BAN PACING PHYSICS PROTOCOL: "
+                "(1) NEVER set arbitrary multi-hour static per-item cooldowns (like interval_hours=12) on "
+                "continuous monitoring/scraping queues - when N * dt < cooldown, workers sit dead-idle for hours! "
+                "(2) Design WORK-CONSERVING DYNAMIC SCHEDULING: claim the stalest active item immediately "
+                "(ORDER BY last_checked_at ASC NULLS FIRST) paced strictly by the minimum safe anti-ban delay "
+                "plus randomized human jitter per exit IP/session (and adaptive backoff on 429/challenge), with "
+                "only a short per-target safety floor (e.g. 2-5m) so tiny queues do not hammer 1 target while "
+                "normal queues run 24/7 back-to-back with 0% idle gap and dynamically derived cycle time "
+                "T_cycle ~= max(N_active * dt_safe / W, T_floor); "
+                "(3) quarantine invalid/empty/dead targets out of the active ring so broken rows never waste "
+                "anti-ban request budget."
+            )
+        if is_ui_ia:
+            blocks.append(
+                "PRODUCT INFORMATION ARCHITECTURE & COLD-EYES COMPREHENSION PROTOCOL: "
+                "Zero CSS clipping (clipped === 0) is WORTHLESS if a newcomer cannot understand the whole system "
+                "in 3 seconds without reading code! Mandatory screen accounting: "
+                "(1) CLOSED-LOOP INPUT ACCOUNTING: 'Total Supplied == Actively Monitored Right Now + "
+                "Problematic/Skipped', with drill-down listing EVERY problematic record and its exact human reason; "
+                "(2) UNAMBIGUOUS TIMING MECHANICS: Explicitly separate (a) active right now, (b) inter-item step "
+                "pause before moving to the next item, and (c) dynamic full-pass cycle ETA (~ N_active * dt_step) "
+                "per platform; "
+                "(3) VERIFIED DB OUTPUT, STORAGE FOOTPRINT (MB/GB) & PER-PLATFORM BREAKDOWN; "
+                "(4) SELF-EXPLANATORY KPI SUBTITLES (unexplainedKpiCardCount === 0) verified at 1440px + 390px."
+            )
+        if is_confusion:
+            blocks.append(
+                "CLARITY & ZERO-CONTRADICTION EXPLANATION PROTOCOL: "
+                "(1) Resolve the apparent contradiction in Sentence 1 via physical topology ('From [Host] via "
+                "[curl] -> [Target:443] WORKED' vs 'From inside [Container] -> [:443] is BLOCKED & [:5100] is DEAD') "
+                "or honest math audit; (2) NEVER use vague 'manually' ('\u0432\u0440\u0443\u0447\u043d\u0443\u044e') "
+                "or unexplained internal version numbers."
+            )
+        if is_human_draft:
+            blocks.append(
+                "HUMAN-TO-HUMAN LIVE CHAT VOICE PROTOCOL: "
+                "(1) Clone the user's exact phrasing, grammar, sentence length, casing, and punctuation from any "
+                "chat screenshots 1:1 (never polish into corporate prose); (2) BANNED AI TELLS: zero '(1) ... (2)', "
+                "zero thousands commas ('1280', '1800+', NEVER '1,280', '1,877'), zero '~150 GB (~10-15 GB/day)', "
+                "zero markdown code backticks, zero semicolons, and zero brochure openers ('Stability is solid')."
+            )
+        if is_bug and not is_recurring:
+            blocks.append(
+                "CAUSAL FALSIFICATION & FULL EQUIVALENCE-CLASS PROTOCOL: "
+                "Read live ground truth first, test >= 2 competing causal hypotheses against live state, unify "
+                "100% of sibling callers/workers/locks/UI behind ONE locked SSOT, verify all callers of changed "
+                "signatures, and confirm 'Edited on disk == Loaded in live process'."
+            )
+        if is_arch:
+            blocks.append(
+                "PRINCIPAL ARCHITECTURE & ADVERSARIAL SIMULATION PROTOCOL: "
+                "Before writing code, stress-test across 5 boundaries: (1) empty/Unicode/RTL & full host format "
+                "parity (.heic/.avif/UTF-8); (2) 2-actor concurrency under atomic DB/CAS leases (zero UI focus/scroll "
+                "hijacking, view-close != state-destruction); (3) bounded external I/O timeouts never held inside "
+                "open DB transactions; (4) strict OWASP object ownership; (5) modular OOP (<=140L/fn, <=650L/file)."
+            )
 
     @staticmethod
     def _is_fresh_uninjected_user_turn(transcript_path: str) -> bool:

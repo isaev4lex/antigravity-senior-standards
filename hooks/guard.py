@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Universal Senior Engineering, Security & Apple UX Guard - CLI Hook Dispatcher (v3.16).
+Universal Senior Engineering, Security & Apple UX Guard - CLI Hook Dispatcher (v4.1).
 
 Routes PreToolUse and Stop hook events to modular OOP policies:
 - dialogue_policy.py: DialoguePolicy (enforces reply-before-tools, step updates & zero flattery)

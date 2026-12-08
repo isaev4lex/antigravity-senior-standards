@@ -141,21 +141,26 @@ class AiFootprintPolicy:
     def _has_disallowed_git_ai(cls, command_line: str, last_user_input: str, cwd: str) -> bool:
         if GIT_BOT_TRAILER_RE.search(command_line) or AI_ATTRIBUTION_PROSE_RE.search(command_line):
             return True
-        if GIT_AUTHOR_CONTEXT_RE.search(command_line) and GIT_AI_WORD_RE.search(command_line):
+        is_ai_cwd = bool(cwd) and cls._is_ai_domain_project(os.path.join(os.path.abspath(cwd), "x"))
+        repo_dir_match = re.search(r"(?:\bgit\s+-C\s+|\bcd\s+)([^\s;&|'\"]+)", command_line)
+        is_ai_target_dir = bool(
+            repo_dir_match
+            and cls._is_ai_domain_project(
+                os.path.join(os.path.abspath(os.path.expanduser(repo_dir_match.group(1))), "x")
+            )
+        )
+        msg_and_flags = (
+            re.sub(r"(?:\bgit\s+-C\s+|\bcd\s+)[^\s;&|'\"]+", " ", command_line)
+            if (is_ai_cwd or is_ai_target_dir)
+            else command_line
+        )
+        if GIT_AUTHOR_CONTEXT_RE.search(msg_and_flags) and GIT_AI_WORD_RE.search(msg_and_flags):
             return True
-        m = GIT_AI_WORD_RE.search(command_line)
+        m = GIT_AI_WORD_RE.search(msg_and_flags)
         if not m:
             return False
-        is_ai_cwd = bool(cwd) and cls._is_ai_domain_project(os.path.join(os.path.abspath(cwd), "x"))
         if is_ai_cwd:
             return False
-        repo_dir_match = re.search(r"(?:\bgit\s+-C\s+|\bcd\s+)([^\s;&|'\"]+)", command_line)
-        if repo_dir_match and cls._is_ai_domain_project(
-            os.path.join(os.path.abspath(os.path.expanduser(repo_dir_match.group(1))), "x")
-        ):
-            msg_only = re.sub(r"(?:\bgit\s+-C\s+|\bcd\s+)[^\s;&|'\"]+", " ", command_line)
-            if not GIT_AI_WORD_RE.search(msg_only):
-                return False
         return m.group(0).lower() not in last_user_input.lower()
 
     @classmethod

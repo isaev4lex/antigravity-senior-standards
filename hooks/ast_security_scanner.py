@@ -187,7 +187,18 @@ class AstAndVulnerabilityScanner:
         allow_mutable = "# mutable-default-ok" in source
         allow_swallow = "# swallow-ok" in source
         allow_unbounded = "# timeout-ok" in source
+        allow_sync_in_async = "# sync-in-async-ok" in source
+        allow_atomic_io = "# atomic-io-ok" in source
         for node in ast.walk(tree):
+            if not allow_sync_in_async and isinstance(node, ast.AsyncFunctionDef):
+                async_err = cls._check_blocking_calls_in_async(base, node.name, list(node.body), touched)
+                if async_err:
+                    return async_err
+            if not allow_atomic_io and isinstance(node, (ast.With, ast.AsyncWith)):
+                if any(cls._is_atomic_context(item.context_expr) for item in node.items):
+                    atomic_err = cls._check_io_inside_atomic_block(base, list(node.body), touched)
+                    if atomic_err:
+                        return atomic_err
             if not allow_mutable and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if touched is not None and node.lineno not in touched:
                     continue
@@ -248,6 +259,85 @@ class AstAndVulnerabilityScanner:
             f"(line {node.lineno}) has no 'timeout=' argument and can hang workers indefinitely. "
             "Pass an explicit bounded timeout."
         )
+
+    @classmethod
+    def _check_blocking_calls_in_async(
+        cls,
+        base: str,
+        fn_name: str,
+        nodes: list[ast.AST],
+        touched: set[int] | None,
+    ) -> str | None:
+        for node in nodes:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue
+            if isinstance(node, ast.Call):
+                if touched is None or cls._node_touches_diff(node, touched):
+                    func = node.func
+                    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                        owner, attr = func.value.id, func.attr
+                        if owner == "time" and attr == "sleep":
+                            return (
+                                f"SENIOR-STANDARDS ASYNC BLOCKING GATE: Synchronous 'time.sleep()' inside "
+                                f"'async def {fn_name}()' in '{base}' (line {node.lineno}) freezes the event "
+                                "loop. Use 'await asyncio.sleep(...)' instead."
+                            )
+                        if owner == "requests" and attr in (
+                            "get", "post", "put", "delete", "patch", "head", "options", "request"
+                        ):
+                            return (
+                                f"SENIOR-STANDARDS ASYNC BLOCKING GATE: Synchronous 'requests.{attr}()' inside "
+                                f"'async def {fn_name}()' in '{base}' (line {node.lineno}) blocks the event "
+                                "loop. Use an async HTTP client (httpx.AsyncClient / aiohttp) or "
+                                "'await asyncio.to_thread(...)'."
+                            )
+                        if owner == "subprocess" and attr in SUBPROCESS_CALLS:
+                            return (
+                                f"SENIOR-STANDARDS ASYNC BLOCKING GATE: Synchronous 'subprocess.{attr}()' inside "
+                                f"'async def {fn_name}()' in '{base}' (line {node.lineno}) blocks the event "
+                                "loop. Use 'asyncio.create_subprocess_exec(...)' or 'await asyncio.to_thread(...)'."
+                            )
+            err = cls._check_blocking_calls_in_async(base, fn_name, list(ast.iter_child_nodes(node)), touched)
+            if err:
+                return err
+        return None
+
+    @staticmethod
+    def _is_atomic_context(expr: ast.AST) -> bool:
+        target = expr.func if isinstance(expr, ast.Call) else expr
+        if isinstance(target, ast.Attribute):
+            return target.attr == "atomic"
+        return isinstance(target, ast.Name) and target.id == "atomic"
+
+    @classmethod
+    def _check_io_inside_atomic_block(
+        cls,
+        base: str,
+        nodes: list[ast.AST],
+        touched: set[int] | None,
+    ) -> str | None:
+        for node in nodes:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue
+            if isinstance(node, ast.Call) and (touched is None or cls._node_touches_diff(node, touched)):
+                func = node.func
+                if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                    owner, attr = func.value.id, func.attr
+                    is_http = owner in ("requests", "httpx") and attr in (
+                        "get", "post", "put", "delete", "patch", "head", "options", "request"
+                    )
+                    is_sleep = owner in ("time", "asyncio") and attr == "sleep"
+                    is_subproc = owner == "subprocess" and attr in SUBPROCESS_CALLS
+                    if is_http or is_sleep or is_subproc:
+                        return (
+                            f"SENIOR-STANDARDS TRANSACTION LOCK GATE: Blocking I/O or sleep '{owner}.{attr}()' "
+                            f"inside 'with atomic()' in '{base}' (line {node.lineno}) holds DB locks across "
+                            "external I/O. Claim a short DB lease first, exit atomic(), run external I/O, then persist."
+                        )
+            err = cls._check_io_inside_atomic_block(base, list(ast.iter_child_nodes(node)), touched)
+            if err:
+                return err
+        return None
 
     @classmethod
     def _max_nesting_depth(cls, root: ast.AST, current: int) -> int:

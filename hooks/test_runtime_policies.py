@@ -1207,4 +1207,63 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 auditor_js = fh.read()
             self.assertIn("unexplainedKpiCardCount", auditor_js)
 
+            # 11. Always-On First-Principles Cognitive Kernel + Dynamic Scheduler Physics + Self-Contradiction Gate
+            general_prompt = "Compare B-tree vs LSM-tree write amplification for an ingestion service"
+            gen_tpath = os.path.join(tmp, "general_turn.jsonl")
+            with open(gen_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": general_prompt}) + "\n")
+            gen_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": general_prompt, "transcriptPath": gen_tpath}
+            )
+            self.assertIn(
+                "FIRST-PRINCIPLES COGNITIVE KERNEL",
+                gen_inj["injectSteps"][0]["systemMessage"]["systemMessage"],
+            )
+            self.assertEqual(
+                RootCausePolicy.evaluate_pre_invocation({"lastUserInput": "\u041e\u043a", "transcriptPath": gen_tpath}),
+                {},
+            )
+
+            sched_prompt = (
+                "\u0410 \u043e\u043d \u0441\u0438\u0434\u0438\u0442 \u0438 \u0436\u0434\u0451\u0442 12 \u0447\u0430\u0441\u043e\u0432? "
+                "\u041d\u0443\u0436\u0435\u043d \u043c\u0438\u043d\u0438\u043c\u0430\u043b\u044c\u043d\u044b\u0439 \u043f\u0440\u043e\u043c\u0435\u0436\u0443\u0442\u043e\u043a \u0431\u0435\u0437 \u0431\u0430\u043d\u0430."
+            )
+            sched_tpath = os.path.join(tmp, "sched_turn.jsonl")
+            with open(sched_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": sched_prompt}) + "\n")
+            sched_msg = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": sched_prompt, "transcriptPath": sched_tpath}
+            )["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("FIRST-PRINCIPLES COGNITIVE KERNEL", sched_msg)
+            self.assertIn("SCHEDULER, QUEUE & ANTI-BAN PACING PHYSICS PROTOCOL", sched_msg)
+
+            contradictory_idle_ru = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "\u041d\u0435\u0442, \u043e\u043d **\u041d\u0415** \u0441\u0438\u0434\u0438\u0442 \u0438 \u043d\u0435 \u0436\u0434\u0451\u0442 12 \u0447\u0430\u0441\u043e\u0432 \u043f\u043e\u0441\u043b\u0435 \u043a\u043e\u043d\u0446\u0430 \u0441\u043f\u0438\u0441\u043a\u0430.\n"
+                        "- Queue A (980 x 30s): \u043e\u0434\u0438\u043d \u043a\u0440\u0443\u0433 ~8 \u0447\u0430\u0441\u043e\u0432, \u043f\u043e\u0442\u043e\u043c ~4 \u0447\u0430\u0441\u0430 \u0434\u043e 22:00.\n"
+                        "- Queue C (150 x 1m = ~2.5 \u0447\u0430\u0441\u0430 \u043d\u0430 \u043a\u0440\u0443\u0433) \u043f\u0440\u043e\u0445\u043e\u0434\u044f\u0442 \u0441\u0432\u043e\u0439 \u0441\u043f\u0438\u0441\u043e\u043a \u0438 \u0436\u0434\u0443\u0442, \u043f\u043e\u043a\u0430 \u043f\u0440\u043e\u0439\u0434\u0443\u0442 12 \u0447\u0430\u0441\u043e\u0432."
+                    ),
+                }
+            ]
+            self.assertIn(
+                "SELF-CONTRADICTION GATE",
+                DialoguePolicy.verify_explanation_clarity(contradictory_idle_ru) or "",
+            )
+
+            contradictory_idle_en = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "No, the worker does **NOT** sit and wait after finishing the queue. "
+                        "Pool B completes its list in 2.5h and waits until the 12h cooldown expires."
+                    ),
+                }
+            ]
+            self.assertIn(
+                "SELF-CONTRADICTION GATE",
+                DialoguePolicy.verify_explanation_clarity(contradictory_idle_en) or "",
+            )
+
 
