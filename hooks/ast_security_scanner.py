@@ -66,9 +66,10 @@ class AstAndVulnerabilityScanner:
             seen.add(norm)
 
             lower = norm.replace("\\", "/").lower()
-            if any(
-                m in lower
-                for m in ("/tmp/", "/private/tmp/", "/appdata/local/temp/", "/scratch/", "/.system_generated/")
+            if "/scratch/" in lower or "/.system_generated/" in lower:
+                continue
+            if "/.gemini/" not in lower and any(
+                m in lower for m in ("/tmp/", "/private/tmp/", "/appdata/local/temp/")
             ):
                 continue
             if not os.path.isfile(norm) or os.path.islink(norm):

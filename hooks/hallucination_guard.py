@@ -47,7 +47,7 @@ JS_REL_IMPORT_RE = re.compile(
 )
 JS_RESOLVE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".css", ".scss", ".vue", ".svelte")
 
-FILE_LINK_RE = re.compile(r"\]\(file:///([^)#\s\"'`>]+)")
+FILE_LINK_RE = re.compile(r"\]\(file://(?:/|(?=[A-Za-z]:[/\\]))([^)#\s\"'`>]+)")
 
 
 class LongFileReadGuard:
@@ -304,15 +304,18 @@ class CitationLinkVerifier:
             return None
 
         for match in FILE_LINK_RE.finditer(last_response_text):
-            unquoted = urllib.parse.unquote(match.group(1).lstrip("/"))
+            unquoted = urllib.parse.unquote(match.group(1).replace("\\", "/").lstrip("/"))
             is_win_drive = bool(re.match(r"^[A-Za-z]:/", unquoted))
             raw_p = unquoted if is_win_drive else ("/" + unquoted)
             norm_slash = raw_p.replace("\\", "/").lower()
+            is_temp_outside_gemini = "/.gemini/" not in norm_slash and (
+                norm_slash.startswith(("/tmp/", "/private/tmp/")) or "/appdata/local/temp/" in norm_slash
+            )
             if (
                 "..." in raw_p
                 or "<" in raw_p
-                or norm_slash.startswith(("/tmp/", "/private/tmp/", "/path/to/", "/absolute/path/"))
-                or "/appdata/local/temp/" in norm_slash
+                or norm_slash.startswith(("/path/to/", "/absolute/path/"))
+                or is_temp_outside_gemini
             ):
                 continue
             check_p = raw_p.replace("/", os.sep) if (is_win_drive and os.name == "nt") else raw_p

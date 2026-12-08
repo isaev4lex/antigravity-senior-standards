@@ -158,17 +158,18 @@ class TestAntiHallucinationShield(unittest.TestCase):
 
 class TestDialogueAndLiveSteerPolicies(unittest.TestCase):
     def test_citation_link_verifier_and_live_dialogue_policy(self) -> None:
-        ghost_path = os.path.join(os.path.expanduser("~"), "no_such_file_99999.py")
+        ghost_path = os.path.join(PLUGIN_DIR, "no_such_file_99999.py")
+        ghost_uri = "file:///" + ghost_path.replace("\\", "/").lstrip("/")
         turn_bad = [
             {
                 "type": "PLANNER_RESPONSE",
-                "content": f"Updated [ghost.py](file://{ghost_path}).",
+                "content": f"Updated [ghost.py]({ghost_uri}).",
             }
         ]
         self.assertIn("CITATION GATE", CitationLinkVerifier.verify_last_response(turn_bad) or "")
 
-        real_self = os.path.abspath(__file__)
-        turn_ok = [{"type": "PLANNER_RESPONSE", "content": f"Verified [test](file://{real_self})."}]
+        real_self = "file:///" + os.path.abspath(__file__).replace("\\", "/").lstrip("/")
+        turn_ok = [{"type": "PLANNER_RESPONSE", "content": f"Verified [test]({real_self})."}]
         self.assertIsNone(CitationLinkVerifier.verify_last_response(turn_ok))
 
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
@@ -975,9 +976,11 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             )
             self.assertIn("PRINCIPAL ARCHITECTURE & ADVERSARIAL SIMULATION PROTOCOL", arch_inj["injectSteps"][0]["systemMessage"]["systemMessage"])
 
-            # 6. Windows cross-platform checks (drive-letter file:/// citations, taskkill, missing os.getuid)
+            # 6. Windows cross-platform checks (3-slash and 2-slash drive-letter citations, taskkill, registry autostart)
             win_ghost = [{"type": "PLANNER_RESPONSE", "content": "See [app.py](file:///C:/Users/jane/no_such_999.py)."}]
             self.assertIn("CITATION GATE", CitationLinkVerifier.verify_last_response(win_ghost) or "")
+            win_backslash = [{"type": "PLANNER_RESPONSE", "content": r"See [app.py](file://C:\Users\jane\no_such_999.py)."}]
+            self.assertIn("CITATION GATE", CitationLinkVerifier.verify_last_response(win_backslash) or "")
             self.assertFalse(ShellCommandPolicy.evaluate("taskkill /F /IM chrome.exe", "Fix CSS").allowed)
             self.assertFalse(
                 ShellCommandPolicy.evaluate(

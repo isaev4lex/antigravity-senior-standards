@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -427,7 +428,7 @@ class TestTurnCompletionGate(unittest.TestCase):
         )
         t0 = time.perf_counter()
         proc = subprocess.run(
-            ["python3", guard_script, "pre-tool"],
+            [sys.executable, guard_script, "pre-tool"],
             input=payload,
             text=True,
             capture_output=True,
