@@ -1169,4 +1169,42 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             ]
             self.assertIsNone(DialoguePolicy.verify_explanation_clarity(clear_topological_turn))
 
+            # 10. Cold-Eyes Operational Dashboard Information Architecture Mode + 15th KPI Comprehension Metric
+            dash_prompt_en = "Build a monitoring dashboard for our background worker queue"
+            dash_tpath = os.path.join(tmp, "dash_ia.jsonl")
+            with open(dash_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": dash_prompt_en}) + "\n")
+            dash_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": dash_prompt_en, "transcriptPath": dash_tpath}
+            )
+            self.assertIn(
+                "PRODUCT INFORMATION ARCHITECTURE & COLD-EYES COMPREHENSION PROTOCOL",
+                dash_inj["injectSteps"][0]["systemMessage"]["systemMessage"],
+            )
+
+            rework_dash_ru = (
+                "\u042f \u043d\u0438\u0445\u0443\u044f \u043d\u0435 \u043f\u043e\u043d\u044f\u043b \u0438\u0437 "
+                "\u0442\u043e\u0433\u043e \u0447\u0442\u043e \u0442\u044b \u0441\u0434\u0435\u043b\u0430\u043b. "
+                "\u041c\u043d\u0435 \u043d\u0430\u0434\u043e \u0432\u0438\u0434\u0435\u0442\u044c:\n"
+                "1. \u0421\u043a\u043e\u043b\u044c\u043a\u043e \u0430\u043a\u0442\u0438\u0432\u043d\u043e \u0432 \u0434\u0430\u043d\u043d\u044b\u0439 \u043c\u043e\u043c\u0435\u043d\u0442.\n"
+                "\u041f\u043e\u043d\u044f\u0442\u043d\u043e \u043d\u0430\u0434\u043e \u0441\u0434\u0435\u043b\u0430\u0442\u044c!"
+            )
+            rework_tpath = os.path.join(tmp, "rework_dash.jsonl")
+            with open(rework_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": rework_dash_ru}) + "\n")
+            rework_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": rework_dash_ru, "transcriptPath": rework_tpath}
+            )
+            self.assertIn(
+                "CLOSED-LOOP INPUT ACCOUNTING",
+                rework_inj["injectSteps"][0]["systemMessage"]["systemMessage"],
+            )
+
+            auditor_js_path = os.path.join(
+                PLUGIN_DIR, "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js"
+            )
+            with open(auditor_js_path, "r", encoding="utf-8") as fh:
+                auditor_js = fh.read()
+            self.assertIn("unexplainedKpiCardCount", auditor_js)
+
 

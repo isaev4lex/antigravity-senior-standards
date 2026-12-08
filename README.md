@@ -7,7 +7,7 @@
 A **100% universal, zero-dependency, cross-platform cognitive & compiler-grade verification engine** for **Google Antigravity** (`macOS`, `Linux`, and `Windows`) that upgrades Gemini and agentic models from reactive single-symptom patching to **frontier Principal Systems Architecture, Abductive-Deductive Causal Falsification, OWASP Top 10+ Security, and Apple-grade Adaptive UX**.
 
 - **Unthrottled Frontier Intelligence:** Deep multi-hypothesis reasoning, full `inherit` frontier capability on `research` and `principal-auditor` subagents, and high-signal attention purity (zero lockfile/minified noise).
-- **Deterministic Compiler-Grade Stop Gates:** Pure-Python AST call-signature verification, undefined-symbol & cross-module import resolution, OWASP vulnerability & reliability trap scanning, and 14-metric dual-viewport DOM geometry auditing in `< 40ms`.
+- **Deterministic Compiler-Grade Stop Gates:** Pure-Python AST call-signature verification, undefined-symbol & cross-module import resolution, OWASP vulnerability & reliability trap scanning, and 15-metric dual-viewport DOM geometry & KPI comprehension auditing in `< 40ms`.
 - **Zero Telemetry, Zero Network Calls, Zero Third-Party Packages:** Runs 100% locally via Python 3.9+ stdlib (`0` PyPI packages, `0` npm packages).
 - **Universal Language Mirroring:** Automatically mirrors the user's conversation language (English, Russian, Hebrew, Spanish, German, Japanese, Korean, Arabic, etc.) across live updates and `update_steps`, while keeping 100% of code, identifiers, and minimal *why*-only comments strictly in English.
 
@@ -48,7 +48,7 @@ Out-of-the-box coding agents rely on soft prose prompts that collapse under long
 | **Silent Production Traps, Spaghetti & Vulnerabilities:** Ships `def f(items=[])` mutable defaults, `requests.get()` without `timeout=`, `except Exception: pass`, `180`-line nested functions, `eval`/`shell=True`/SQLi/XSS, or `NOPASSWD` / `chmod 777` shortcuts. | **`AstAndVulnerabilityScanner` + `InfraSecurityPolicy` (`PreToolUse` & `Stop`):** Blocks mutable defaults, unbounded outbound HTTP calls, silent exception swallowing, bare `except:`, functions `> 140` lines or nesting `> 6`, OWASP injection/TLS sinks, and privilege downgrades. |
 | **Attention Pollution & Compaction Spirals:** Dumps `package-lock.json`, `.min.js` bundles, duplicate unchanged file reads, and 45-minute unscoped monolith test suites into context. | **`TokenEfficiencyPolicy` + `ShellCommandPolicy` (`PreToolUse`):** Protects attention signal-to-noise with 2-tier reading (`<= 1,600` lines read whole; `> 1,600`-line monoliths mapped via `ast`/`awk` + targeted function slices), blocks generated noise, scopes test runs to touched subsystems, and preserves full `inherit` intelligence on `research` & `principal-auditor`. |
 | **Silent Black-Box Execution, Sycophancy & 1-Tab Crawling:** Runs 10 tool calls in silence, opens with `"You're absolutely right!"`, crawls 8 URLs sequentially in 1 browser tab, or gives `killall` / `--restart` commands without warning. | **`DialoguePolicy` + `BrowserWorkflowPolicy` (`PreToolUse` & `Stop`):** Enforces Turn-1 plain-language intent, `[finding] -> [what it proves] -> [next check]` updates every 1-2 rounds, multilingual `update_steps` mirroring, zero `U+2014` em-dashes, zero flattery, parallel multi-tab waves, native-language on-page search exhaustion, and disruptive-command warnings. |
-| **Desktop-Only "AI Slop" UI:** Off-center flex headers, faceless `Sign out` buttons, invisible active tabs, raw `"one per line"` `<textarea>` lists, native `<select>`, leaked enum slugs (`a - List (2)`), and broken `390px` mobile layouts. | **`FileAuthoringPolicy` + `product-ui-ux-qa` (`audit_dom_geometry.js` + `VISUAL QA GATE`):** Blocks raw list textareas, native `<select>`, narrow non-`.heic` upload whitelists, wrapped pill bars, and micro targets (`< 32px` / `44px`); requires `1440px` Desktop + `390px` Mobile Retina inspection with all **14 DOM geometry defect metrics equal to `0`**. |
+| **Cryptic Dashboards & Desktop-Only "AI Slop" UI:** Naked 1-word KPI cards without denominators, missing input-funnel accounting or timer distinction, off-center flex headers, faceless `Sign out` buttons, raw `"one per line"` `<textarea>` lists, native `<select>`, and broken `390px` mobile layouts. | **`RootCausePolicy` (`UI_DASHBOARD_IA`) + `FileAuthoringPolicy` + `product-ui-ux-qa` (`audit_dom_geometry.js` + `VISUAL QA GATE`):** Mandates 3-second cold-eyes operational comprehension (closed-loop `Total == Active + Problematic` with per-item reasons, step pause vs full recheck cycle, DB + storage footprint, platform split), blocks raw list textareas & native `<select>`, and enforces `1440px` + `390px` Retina QA across all **15 DOM geometry & UX comprehension metrics (`=== 0`)**. |
 
 ---
 
@@ -56,11 +56,11 @@ Out-of-the-box coding agents rely on soft prose prompts that collapse under long
 
 ```mermaid
 flowchart LR
-  U["User Prompt"] --> PI["PreInvocation Cognitive Escalator\nRootCausePolicy (3 Modes)\n1. Recurring-Bug Full-Subsystem Audit\n2. Causal Falsification & SSOT Sweep\n3. 5-Boundary Architecture Simulation"]
+  U["User Prompt"] --> PI["PreInvocation Cognitive Escalator\nRootCausePolicy (6 Modes)\nRecurring Bug · Causal Falsification · 5-Boundary Sim\nCold-Eyes Dashboard IA · Clarity · Human Chat Voice"]
   PI --> M["Unthrottled Frontier Reasoning\n+ Always-On rules/AGENTS.md"]
   M --> PT["PreToolUse Action Guards\nDialoguePolicy · ContextSignalGuard\nShellCommandPolicy · FileAuthoringPolicy\nInfraSecurityPolicy · AiFootprintPolicy\nLongFileReadGuard · BrowserWorkflowPolicy"]
   PT --> T["Tool Execution"]
-  T --> S["Compiler-Grade Stop Verification\nPythonCallSignatureVerifier · CodeHallucinationScanner\nAstAndVulnerabilityScanner · CitationLinkVerifier\n14-Metric Visual QA & Verification Gates\nZombieTaskGate · RecurringBugAuditGate"]
+  T --> S["Compiler-Grade Stop Verification\nPythonCallSignatureVerifier · CodeHallucinationScanner\nAstAndVulnerabilityScanner · CitationLinkVerifier\n15-Metric Visual QA & Verification Gates\nHumanVoiceGate · ExplanationClarityGate · ZombieTaskGate"]
   S -->|Defect Caught -> Deterministic Self-Repair| M
   S -->|100% Root-Cause Verified on Pass 1| R["Principal-Grade Delivery"]
 ```
@@ -75,7 +75,7 @@ flowchart LR
 | **Lifecycle Hooks** | `hooks.json` -> `scripts/guard.py` -> `hooks/*.py` | 13 modular OOP cognitive & static-verification engines across `PreInvocation`, `PreToolUse`, and `Stop`. |
 | **Subagent** | `agents/principal-auditor.md` | Independent adversarial line-by-line Architecture, Concurrency, Security & UX Auditor (`principal-auditor`) running at full `inherit` model capability. |
 | **Skill: `/production-engineering`** | `skills/production-engineering/SKILL.md` | End-to-end production lifecycle runbook: optimistic DB leases, CAS fencing, 3-state external health, zero-data-loss cutover, and deprecation locks. |
-| **Skill: `/product-ui-ux-qa`** | `skills/product-ui-ux-qa/SKILL.md` + `scripts/audit_dom_geometry.js` | Apple-grade visual hierarchy, optical centering, authenticated header identity, structured `+ Add` list editors, mobile bottom sheets, and 14-metric automated DOM geometry auditor. |
+| **Skill: `/product-ui-ux-qa`** | `skills/product-ui-ux-qa/SKILL.md` + `scripts/audit_dom_geometry.js` | Operational dashboard information architecture ("3-second cold-eyes comprehension"), Apple-grade visual hierarchy, optical centering, structured `+ Add` list editors, mobile bottom sheets, and 15-metric automated DOM & KPI comprehension auditor. |
 | **Skill: `/security-review`** | `skills/security-review/SKILL.md` | Adversarial OWASP Top 10+ review & negative resilience testing (IDOR, RLS, SSRF, race conditions, prototype pollution, human-friendly rate limiting). |
 | **Skill: `/project-guru`** | `skills/project-guru/SKILL.md` | Deep whole-codebase line-by-line mastery protocol for explicit full-repository audits. |
 

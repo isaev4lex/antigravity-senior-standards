@@ -240,7 +240,7 @@ class TurnCompletionGate:
                     "chrome_screenshot(format='png', savePath=...) + read_file -> chrome_close_tab + chrome_detach({})"
                     if has_bridge
                     else "Render the live UI at BOTH Desktop (1440px) AND Mobile (390px) widths, run "
-                    "product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all 14 defect counts === 0), "
+                    "product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all 15 defect counts === 0), "
                     "capture UNBLURRED 2x screenshots, and inspect them via read_file"
                 )
                 return {

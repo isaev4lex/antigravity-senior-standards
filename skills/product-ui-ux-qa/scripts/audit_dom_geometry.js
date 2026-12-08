@@ -25,6 +25,7 @@
       const rawListTextareas = [];
       const enumLeaks = [];
       const orphanedSignOutHeaders = [];
+      const unexplainedKpiCards = [];
       const surfaceRadii = {};
       const nativeSelects = Array.from(document.querySelectorAll("select")).map((el) =>
         DomGeometryAuditor._describe(el)
@@ -146,6 +147,7 @@
 
       DomGeometryAuditor._auditHeaderSymmetry(offCenterHeaders, orphanedSignOutHeaders, maxHeaderCenterDriftPx);
       DomGeometryAuditor._auditTabsAndSegments(unhighlightedTabGroups, wrappedSegmentedControls);
+      DomGeometryAuditor._auditKpiComprehension(unexplainedKpiCards);
 
       return {
         viewport: { width: vw, height: vh, dpr: window.devicePixelRatio, isMobile },
@@ -163,6 +165,7 @@
         unadaptedWideTableCount: unadaptedWideTables.length,
         rawListTextareaCount: rawListTextareas.length,
         enumLeakCount: enumLeaks.length,
+        unexplainedKpiCardCount: unexplainedKpiCards.length,
         surfaceRadii,
         nativeSelects,
         clipped: clipped.slice(0, 20),
@@ -177,6 +180,7 @@
         unadaptedWideTables,
         rawListTextareas,
         enumLeaks,
+        unexplainedKpiCards,
       };
     }
 
@@ -258,6 +262,30 @@
             group: DomGeometryAuditor._describe(grp),
             itemCount: items.length,
             maxBgDelta: Math.round(maxBgDelta),
+          });
+        }
+      }
+    }
+
+    static _auditKpiComprehension(out) {
+      const selector =
+        ".kpi, .kpi-card, .stat-card, .metric-card, .summary-card, [data-kpi], [data-stat-card]";
+      const cards = Array.from(document.querySelectorAll(selector));
+      const unitSet = new Set(["kb", "mb", "gb", "tb", "pb", "ms", "sec", "min", "hr", "hrs", "am", "pm", "utc"]);
+      for (const card of cards) {
+        if (!(card instanceof HTMLElement) || !DomGeometryAuditor._isVisible(card)) continue;
+        if (card.dataset.compactKpiAllowed) continue;
+        if (card.parentElement && card.parentElement.closest(selector)) continue;
+        const raw = (card.innerText || "").trim().replace(/\s+/g, " ");
+        if (!raw || !/\d/.test(raw)) continue;
+        const words = (raw.match(/[A-Za-z\u0400-\u04FF\u0590-\u05FF]{2,}/g) || []).filter(
+          (w) => !unitSet.has(w.toLowerCase())
+        );
+        if (words.length < 3) {
+          out.push({
+            card: DomGeometryAuditor._describe(card),
+            text: raw.slice(0, 80),
+            explanatoryWords: words.length,
           });
         }
       }

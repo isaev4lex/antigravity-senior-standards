@@ -99,6 +99,24 @@ USER_CONFUSION_RE = re.compile(
     re.IGNORECASE,
 )
 
+UI_DASHBOARD_IA_RE = re.compile(
+    r"(?:"
+    r"\b(?:dashboard|admin\s*(?:panel|ui|console)?|monitoring\s*(?:ui|page|view|panel|dashboard)|"
+    r"status\s*page|control\s*panel|analytics\s*(?:ui|page|view)|web\s*(?:ui|interface|viewer))\b|"
+    r"\b(?:build|design|redesign|create|make|overhaul)\b[^\n.!?]{0,45}\b(?:ui|interface|frontend|panel|viewer|screen)\b|"
+    r"\bi\s+need\s+to\s+see\s*:|"
+    r"\b(?:\u0434\u0430\u0448\u0431\u043e\u0440\u0434\w*|\u0430\u0434\u043c\u0438\u043d\u043a\w*|"
+    r"\u0432\u0435\u0431-?(?:\u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\w*|\u043f\u0430\u043d\u0435\u043b\w*|\u043c\u043e\u0440\u0434\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*)|"
+    r"\u0432\u044c\u044e\u0435\u0440\w*|\u043f\u0430\u043d\u0435\u043b\w*\s+(?:\u043c\u043e\u043d\u0438\u0442\u043e\u0440\u0438\u043d\u0433\w*|\u0443\u043f\u0440\u0430\u0432\u043b\u0435\u043d\w*))\b|"
+    r"\b(?:\u0441\u0434\u0435\u043b\u0430\u0439|\u043f\u0435\u0440\u0435\u0434\u0435\u043b\u0430\u0439|\u0441\u043e\u0431\u0435\u0440\u0438|\u043d\u0430\u0440\u0438\u0441\u0443\u0439)\b[^\n.!?]{0,45}"
+    r"\b(?:\u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\w*|\u0434\u0438\u0437\u0430\u0439\u043d\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*|\u043f\u0430\u043d\u0435\u043b\w*|\u044d\u043a\u0440\u0430\u043d\w*)\b|"
+    r"\b\u043c\u043d\u0435\s+\u043d\u0430\u0434\u043e\s+\u0432\u0438\u0434\u0435\u0442\u044c\s*:?|"
+    r"\b\u043f\u043e\u043d\u044f\u0442\u043d\u043e\s+\u043d\u0430\u0434\u043e\s+\u0441\u0434\u0435\u043b\u0430\u0442\u044c\b|"
+    r"(?:\u05d3\u05e9\u05d1\u05d5\u05e8\u05d3|\u05e4\u05d0\u05e0\u05dc\s+\u05e0\u05d9\u05d4\u05d5\u05dc)"
+    r")",
+    re.IGNORECASE,
+)
+
 
 class RootCausePolicy:
     """Elevates first-turn reasoning to causal falsification, full SSOT sweeps, and pre-edit simulation."""
@@ -117,6 +135,10 @@ class RootCausePolicy:
     def is_user_confusion_prompt(user_input: str) -> bool:
         return bool(user_input and USER_CONFUSION_RE.search(user_input))
 
+    @staticmethod
+    def is_ui_dashboard_ia_prompt(user_input: str) -> bool:
+        return bool(user_input and UI_DASHBOARD_IA_RE.search(user_input))
+
     @classmethod
     def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
         last_user = str(payload.get("lastUserInput") or "").strip()
@@ -124,11 +146,16 @@ class RootCausePolicy:
             return {}
 
         is_recurring = cls.is_recurring_failure_prompt(last_user)
-        is_confusion = not is_recurring and cls.is_user_confusion_prompt(last_user)
-        is_human_draft = not (is_recurring or is_confusion) and cls.is_human_message_draft_prompt(last_user)
-        is_bug = is_recurring or (not (is_confusion or is_human_draft) and bool(FIRST_PASS_BUG_RE.search(last_user)))
-        is_arch = not (is_bug or is_confusion or is_human_draft) and bool(ARCHITECTURE_BUILD_RE.search(last_user))
-        if not (is_bug or is_arch or is_confusion or is_human_draft):
+        is_ui_ia = not is_recurring and cls.is_ui_dashboard_ia_prompt(last_user)
+        is_confusion = not (is_recurring or is_ui_ia) and cls.is_user_confusion_prompt(last_user)
+        is_human_draft = not (is_recurring or is_ui_ia or is_confusion) and cls.is_human_message_draft_prompt(last_user)
+        is_bug = is_recurring or (
+            not (is_ui_ia or is_confusion or is_human_draft) and bool(FIRST_PASS_BUG_RE.search(last_user))
+        )
+        is_arch = not (is_bug or is_ui_ia or is_confusion or is_human_draft) and bool(
+            ARCHITECTURE_BUILD_RE.search(last_user)
+        )
+        if not (is_bug or is_arch or is_ui_ia or is_confusion or is_human_draft):
             return {}
 
         transcript_path = str(payload.get("transcriptPath") or "").strip()
@@ -150,6 +177,28 @@ class RootCausePolicy:
                 "another layer holds them; "
                 "(4) report every remaining unpatched sibling path honestly and unify all callers behind "
                 "ONE Single Source of Truth (SSOT) on Pass 1."
+            )
+        elif is_ui_ia:
+            directive = (
+                f"{MANDATE_TAG} PRODUCT INFORMATION ARCHITECTURE & COLD-EYES COMPREHENSION PROTOCOL: "
+                "Zero CSS clipping (clipped === 0) is WORTHLESS if a human opening the screen cannot "
+                "understand the entire living system in 3 seconds without reading backend code! Never "
+                "decorate arbitrary DB columns - architect the UI around complete operational clarity: "
+                "(1) CLOSED-LOOP INPUT ACCOUNTING: Never show an isolated 'Active: X' number in a vacuum - "
+                "show 'Total Provided/Ingested == Actively Monitored Right Now + Problematic/Skipped', with "
+                "a clear drill-down listing EVERY problematic/skipped record and its exact human-readable "
+                "failure reason (e.g. 'Missing platform URL', 'Private/404', 'Auth expired' - never generic 'error'); "
+                "(2) UNAMBIGUOUS TIMING & PACING MECHANICS: Whenever workers, polling, queues, or schedules "
+                "exist, explicitly separate in plain human words: (a) what is actively running RIGHT NOW, "
+                "(b) inter-item step delay (how long we wait after checking one item before moving to the "
+                "next item), and (c) full re-check cycle (how long until the SAME item is checked again), "
+                "broken down per platform/channel with live 'last checked / next check in' indicators; "
+                "(3) VERIFIED OUTPUT, STORAGE & PLATFORM SPLIT: Surface total valid records saved & healthy "
+                "in DB, actual disk/object-storage footprint occupied right now (MB/GB), and a clear "
+                "per-platform/category breakdown; "
+                "(4) SELF-EXPLANATORY KPI SUBTITLES: Every KPI/stat card MUST include a plain-language "
+                "subtitle/denominator ('1280 active of 3157 supplied' - never naked 1-word 'TARGETS: 1280' "
+                "boxes; unexplainedKpiCardCount === 0), verified live at 1440px + 390px."
             )
         elif is_confusion:
             directive = (
