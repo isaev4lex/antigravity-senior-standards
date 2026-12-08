@@ -223,15 +223,24 @@ class TurnCompletionGate:
 
         if not skip_verification and state.last_ui_edit_idx is not None:
             if state.last_visual_inspect_idx is None or state.last_visual_inspect_idx < state.last_ui_edit_idx:
+                has_bridge = os.path.isdir(os.path.expanduser("~/.gemini/config/plugins/chrome-bridge"))
+                tool_hint = (
+                    "Use 'chrome-bridge_local_chrome' MCP directly (NEVER ad-hoc Playwright/Puppeteer or the "
+                    "isolated 'browser' subagent): chrome_open_tab -> chrome_cdp('Emulation.setDeviceMetricsOverride', "
+                    "{width: 1440, height: 900, deviceScaleFactor: 2, mobile: false}) & {width: 390, height: 844, "
+                    "deviceScaleFactor: 2, mobile: true} -> chrome_eval(audit_dom_geometry.js) -> "
+                    "chrome_screenshot(format='png', savePath=...) + read_file -> chrome_close_tab + chrome_detach({})"
+                    if has_bridge
+                    else "Render the live UI at BOTH Desktop (1440px) AND Mobile (390px) widths, run "
+                    "product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all 14 defect counts === 0), "
+                    "capture UNBLURRED 2x screenshots, and inspect them via read_file"
+                )
                 return {
                     "decision": "continue",
                     "reason": (
                         f"SENIOR-STANDARDS VISUAL QA GATE: You modified UI file '{state.last_edited_ui_file}' "
-                        "without inspecting rendered screenshots AFTER your final UI edit. Open/render the live "
-                        "UI at BOTH Desktop (1440px) AND Mobile (390px) widths, run "
-                        "product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all defect counts === 0), "
-                        "capture UNBLURRED 2x screenshots of the main page, mobile view, and every modified "
-                        "drawer/modal/sub-form, and inspect them via read_file before reporting done."
+                        f"without inspecting rendered 1440px + 390px screenshots AFTER your final UI edit. "
+                        f"{tool_hint} before reporting done."
                     ),
                 }
 

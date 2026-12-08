@@ -129,8 +129,9 @@ with open(os.path.join(stage_dir, "hooks.json"), "w", encoding="utf-8") as fh:
   & $PythonBin (Join-Path $PluginDir "scripts\test.py") --installed
   if ($LASTEXITCODE -ne 0) { throw "Self-verification failed" }
 
+  $PluginVer = (Get-Content (Join-Path $PluginDir "plugin.json") -Raw | ConvertFrom-Json).version
   Write-Host ""
-  Write-Host "Senior Standards v4.0.0 installed successfully at:"
+  Write-Host "Senior Standards v$PluginVer installed successfully at:"
   Write-Host "  $PluginDir"
   Write-Host "Open a new conversation in Google Antigravity - all rules, skills, subagents, and cognitive hooks are active."
 } finally {

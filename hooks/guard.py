@@ -94,7 +94,7 @@ class GuardDispatcher:
         elif name == "update_steps":
             verdict = DialoguePolicy.evaluate_update_steps(args, last_user)
         elif name == "invoke_subagent":
-            verdict = SubagentRoutingPolicy.evaluate(args)
+            verdict = SubagentRoutingPolicy.evaluate(args, last_user_input=last_user)
             if verdict.allowed:
                 verdict = TokenEfficiencyPolicy.evaluate_subagent_cost(args, payload)
         elif name == "schedule":

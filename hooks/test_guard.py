@@ -229,25 +229,74 @@ class TestFileAuthoringAndSubagentPolicies(unittest.TestCase):
         self.assertFalse(v_bloat.allowed)
         self.assertIn("COMMENT HYGIENE GATE", v_bloat.reason)
 
-    def test_blocks_isolated_browser_subagent_for_signed_in_sessions(self) -> None:
+    def test_blocks_browser_subagent_and_adhoc_playwright_when_chrome_bridge_installed(self) -> None:
         self.assertFalse(
             SubagentRoutingPolicy.evaluate(
                 {"TypeName": "browser", "Prompt": "Open https://mail.proton.me/u/3/inbox"},
                 chrome_bridge_installed=True,
             ).allowed
         )
-        self.assertTrue(
-            SubagentRoutingPolicy.evaluate(
-                {"TypeName": "browser", "Prompt": "Open https://mail.proton.me/u/3/inbox"},
-                chrome_bridge_installed=False,
-            ).allowed
-        )
-        self.assertTrue(
+        self.assertFalse(
             SubagentRoutingPolicy.evaluate(
                 {"TypeName": "browser", "Prompt": "Open http://localhost:3000 and verify login flow"},
                 chrome_bridge_installed=True,
             ).allowed
         )
+        self.assertTrue(
+            SubagentRoutingPolicy.evaluate(
+                {"TypeName": "browser", "Prompt": "Open http://localhost:3000 and verify login flow"},
+                chrome_bridge_installed=False,
+            ).allowed
+        )
+        self.assertTrue(
+            SubagentRoutingPolicy.evaluate(
+                {"TypeName": "browser", "Prompt": "Open http://localhost:3000"},
+                last_user_input="Check localhost:3000 in built-in browser",
+                chrome_bridge_installed=True,
+            ).allowed
+        )
+
+        # Ad-hoc Playwright/Puppeteer blocked when chrome-bridge is installed and no project config exists
+        self.assertFalse(
+            ShellCommandPolicy.evaluate(
+                "python3 -c 'import playwright; print(1)'",
+                "Redesign modal",
+                chrome_bridge_installed=True,
+            ).allowed
+        )
+        self.assertFalse(
+            ShellCommandPolicy.evaluate(
+                "npx playwright screenshot http://127.0.0.1:8000 /tmp/shot.png",
+                "Check UI",
+                chrome_bridge_installed=True,
+            ).allowed
+        )
+        # Allowed when chrome-bridge is not installed, or user asked for playwright, or repo has playwright.config.ts
+        self.assertTrue(
+            ShellCommandPolicy.evaluate(
+                "npx playwright screenshot http://127.0.0.1:8000 /tmp/shot.png",
+                "Check UI",
+                chrome_bridge_installed=False,
+            ).allowed
+        )
+        self.assertTrue(
+            ShellCommandPolicy.evaluate(
+                "npx playwright test",
+                "Run playwright suite",
+                chrome_bridge_installed=True,
+            ).allowed
+        )
+        with tempfile.TemporaryDirectory() as e2e_repo:
+            with open(os.path.join(e2e_repo, "playwright.config.ts"), "w", encoding="utf-8") as fh:
+                fh.write("export default {};\n")
+            self.assertTrue(
+                ShellCommandPolicy.evaluate(
+                    "npx playwright test",
+                    "Verify login page",
+                    cwd=e2e_repo,
+                    chrome_bridge_installed=True,
+                ).allowed
+            )
 
 
 class TestAstAndVulnerabilityScanner(unittest.TestCase):
@@ -519,7 +568,9 @@ class TestTokenEfficiencyPolicy(unittest.TestCase):
 
     def test_subagent_flash_overwrite_and_fanout_cap(self) -> None:
         call = {"name": "invoke_subagent", "args": {"TypeName": "browser", "Prompt": "Open http://localhost:3000"}}
-        out = GuardDispatcher.run_pre_tool({"toolCall": call, "lastUserInput": "Preview localhost:3000"})
+        out = GuardDispatcher.run_pre_tool(
+            {"toolCall": call, "lastUserInput": "Preview localhost:3000 in built-in browser"}
+        )
         self.assertEqual(out, {"decision": "allow", "overwrite": {"Model": "flash"}})
         subs = {"Subagents": [{"TypeName": "research", "Prompt": f"p{i}"} for i in range(6)]}
         self.assertFalse(TokenEfficiencyPolicy.evaluate_subagent_cost(subs, {"lastUserInput": "Fix color"}).allowed)

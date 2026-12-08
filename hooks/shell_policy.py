@@ -83,15 +83,39 @@ FULL_SUITE_OPT_IN_TOKENS = (
     "\u0432\u0435\u0441\u044c \u0442\u0435\u0441\u0442",
 )
 
-SIGNED_IN_CHROME_PATTERNS = re.compile(
-    r"(?:proton\.me|mail\.google\.com|\bgmail\b|outlook\.live\.com|calendar\.google\.com|calendar\.proton|"
-    r"one\.google\.com|drive\.google\.com|console\.cloud\.google\.com|console\.aws\.amazon\.com|"
-    r"portal\.azure\.com|dash\.cloudflare\.com|github\.com/settings|gitlab\.com|linear\.app|notion\.so|"
-    r"linkedin\.com|\bmy\s+(?:chrome|browser|inbox|mail|calendar|account|dashboard)\b|"
-    r"\u043f\u0440\u043e\u0442\u043e\u043d|\u043f\u043e\u0447\u0442[\u0443\u044b\u0435]|"
-    r"\u043c\u043e[\u0439\u044e\u0435\u043c]\s+(?:\u0431\u0440\u0430\u0443\u0437\u0435\u0440|\u0445\u0440\u043e\u043c|\u0430\u043a\u043a\u0430\u0443\u043d\u0442|\u043a\u0430\u0431\u0438\u043d\u0435\u0442))",
+ADHOC_HEADLESS_BROWSER_RE = re.compile(
+    r"\b(?:playwright|puppeteer|selenium|webdriver|pyppeteer)\b",
     re.IGNORECASE,
 )
+BROWSER_E2E_CONFIG_FILES = (
+    "playwright.config.ts",
+    "playwright.config.js",
+    "playwright.config.mjs",
+    "playwright.config.cjs",
+    "puppeteer.config.js",
+    ".puppeteerrc.cjs",
+    ".puppeteerrc.js",
+)
+HEADLESS_FRAMEWORK_OPT_IN_TOKENS = (
+    "playwright",
+    "puppeteer",
+    "selenium",
+    "webdriver",
+    "e2e",
+    "cypress",
+)
+BUILTIN_BROWSER_OPT_IN_TOKENS = (
+    "built-in browser",
+    "browser subagent",
+    "webview",
+    "\u0432\u0441\u0442\u0440\u043e\u0435\u043d\u043d\u044b\u0439 \u0431\u0440\u0430\u0443\u0437\u0435\u0440",
+)
+
+
+def is_chrome_bridge_installed(override: bool | None = None) -> bool:
+    if override is not None:
+        return override
+    return os.path.isdir(os.path.expanduser("~/.gemini/config/plugins/chrome-bridge"))
 
 DESKTOP_APP_NAMES = (
     r"(?:google\s+chrome|chrome|chromium|safari|firefox|arc|brave|antigravity|"
@@ -179,6 +203,7 @@ class ShellCommandPolicy:
         last_user_input: str = "",
         args: dict[str, Any] | None = None,
         cwd: str = "",
+        chrome_bridge_installed: bool | None = None,
     ) -> GateVerdict:
         if not command_line:
             return GateVerdict(True)
@@ -255,7 +280,7 @@ class ShellCommandPolicy:
         if DJANGO_VERBOSE_SPAM_RE.search(sanitized):
             return GateVerdict(
                 False,
-                "TOKEN GUARD: Never pass '-v 2' or '-v 3' to 'manage.py test' (floods context with "
+                "CONTEXT SIGNAL GUARD: Never pass '-v 2' or '-v 3' to 'manage.py test' (floods attention with "
                 "thousands of migration lines). Use '-v 1' or '-v 0' so only test results and real "
                 "failure tracebacks are printed.",
             )
@@ -266,11 +291,48 @@ class ShellCommandPolicy:
             if os.path.isfile(cand) and not os.path.islink(cand) and os.path.getsize(cand) > MAX_BARE_CAT_BYTES:
                 return GateVerdict(
                     False,
-                    "TOKEN GUARD: Never dump large files via 'cat' in run_command. Use read_file with "
-                    "targeted StartLine/EndLine instead.",
+                    "CONTEXT SIGNAL GUARD: Never dump large files via 'cat' in run_command. Use read_file "
+                    "with targeted StartLine/EndLine instead.",
                 )
 
-        user_lower = last_user_input.lower()
+        return cls._evaluate_local_and_browser_guards(
+            sanitized=sanitized,
+            shell_surface=shell_surface,
+            user_lower=last_user_input.lower(),
+            args=args,
+            cwd=cwd,
+            chrome_bridge_installed=chrome_bridge_installed,
+        )
+
+    @classmethod
+    def _evaluate_local_and_browser_guards(
+        cls,
+        *,
+        sanitized: str,
+        shell_surface: str,
+        user_lower: str,
+        args: dict[str, Any] | None,
+        cwd: str,
+        chrome_bridge_installed: bool | None,
+    ) -> GateVerdict:
+        browser_probe_surface = BENIGN_QUOTED_ARG_RE.sub(" __MSG__ ", sanitized)
+        if (
+            is_chrome_bridge_installed(chrome_bridge_installed)
+            and ADHOC_HEADLESS_BROWSER_RE.search(browser_probe_surface)
+            and not any(tok in user_lower for tok in HEADLESS_FRAMEWORK_OPT_IN_TOKENS)
+            and not cls._project_has_browser_test_config(cwd)
+        ):
+            return GateVerdict(
+                False,
+                "BROWSER QA ROUTING GATE: Live Google Chrome MCP ('chrome-bridge_local_chrome') is installed - "
+                "never install, probe, or launch ad-hoc Playwright/Puppeteer/Selenium browsers for UI inspection "
+                "or screenshots. Use call_mcp_tool(ServerName='chrome-bridge_local_chrome') directly: "
+                "chrome_open_tab -> chrome_cdp(method='Emulation.setDeviceMetricsOverride', "
+                "params={'width': 1440, 'height': 900, 'deviceScaleFactor': 2, 'mobile': False}) & 390x844 "
+                "mobile -> chrome_eval(audit_dom_geometry.js) -> chrome_screenshot(format='png', savePath=...) "
+                "+ read_file -> chrome_close_tab -> chrome_detach.",
+            )
+
         if not SSH_REMOTE_PREFIX_RE.match(sanitized):
             if LOCAL_APP_DISRUPT_RE.search(shell_surface) and not any(
                 tok in user_lower for tok in APP_RESTART_OPT_IN_TOKENS
@@ -347,6 +409,13 @@ class ShellCommandPolicy:
         return GateVerdict(True)
 
     @staticmethod
+    def _project_has_browser_test_config(cwd: str) -> bool:
+        if not cwd:
+            return False
+        norm_cwd = os.path.abspath(os.path.expanduser(cwd))
+        return any(os.path.isfile(os.path.join(norm_cwd, cfg)) for cfg in BROWSER_E2E_CONFIG_FILES)
+
+    @staticmethod
     def _has_unscoped_monolith_test(command_line: str) -> bool:
         for match in DJANGO_TEST_CMD_RE.finditer(command_line):
             tokens = match.group(1).split()
@@ -373,42 +442,41 @@ class ShellCommandPolicy:
 
 
 class SubagentRoutingPolicy:
-    """Prevents launching isolated built-in browser on signed-in Chrome sessions."""
+    """Routes all browser/UI tasks (including localhost & Retina QA) to chrome-bridge_local_chrome when installed."""
 
     @classmethod
     def evaluate(
         cls,
         args: dict[str, Any],
+        last_user_input: str = "",
         chrome_bridge_installed: bool | None = None,
     ) -> GateVerdict:
-        has_bridge = (
-            os.path.isdir(os.path.expanduser("~/.gemini/config/plugins/chrome-bridge"))
-            if chrome_bridge_installed is None
-            else chrome_bridge_installed
-        )
-        if not has_bridge:
+        if not is_chrome_bridge_installed(chrome_bridge_installed):
             return GateVerdict(True)
 
-        candidates: list[tuple[str, str]] = []
+        user_lower = last_user_input.lower()
+        if any(tok in user_lower for tok in BUILTIN_BROWSER_OPT_IN_TOKENS):
+            return GateVerdict(True)
+
+        candidates: list[str] = []
         top_type = str(args.get("TypeName") or "")
-        top_prompt = str(args.get("Prompt") or "")
         if top_type:
-            candidates.append((top_type, top_prompt))
+            candidates.append(top_type)
 
         subagents = args.get("Subagents")
         if isinstance(subagents, list):
             for item in subagents:
                 if isinstance(item, dict):
-                    candidates.append(
-                        (str(item.get("TypeName") or ""), str(item.get("Prompt") or ""))
-                    )
+                    candidates.append(str(item.get("TypeName") or ""))
 
-        for agent_type, prompt in candidates:
-            if agent_type.strip().lower() == "browser" and SIGNED_IN_CHROME_PATTERNS.search(prompt):
+        for agent_type in candidates:
+            if agent_type.strip().lower() == "browser":
                 return GateVerdict(
                     False,
-                    "BLOCKED BY SENIOR-STANDARDS: Never use the isolated built-in 'browser' subagent for "
-                    "signed-in personal Chrome sessions (mail, calendar, social/job portals). Use the live "
-                    "Chrome MCP bridge directly.",
+                    "BROWSER QA ROUTING GATE: 'chrome-bridge_local_chrome' MCP is installed - never delegate "
+                    "websites, signed-in sessions, localhost/127.0.0.1 previews, or 1440px/390px UI QA to the "
+                    "isolated built-in 'browser' subagent. Call 'chrome-bridge_local_chrome' directly "
+                    "(chrome_open_tab / chrome_open_tabs -> chrome_cdp Emulation.setDeviceMetricsOverride -> "
+                    "chrome_eval audit_dom_geometry.js -> chrome_screenshot + read_file -> chrome_detach).",
                 )
         return GateVerdict(True)

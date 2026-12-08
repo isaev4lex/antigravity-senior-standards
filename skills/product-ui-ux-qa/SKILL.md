@@ -57,8 +57,11 @@ Use this skill whenever building, redesigning, or modifying **any user interface
 ## 3. Mandatory Unblurred Multi-Surface Retina Self-QA (Enforced by `Stop` Hook)
 
 Before ending your turn after **any** UI/HTML/CSS/frontend edit (unless the user explicitly opted out):
-1. **Run Automated DOM & UX Geometry Audit at BOTH `1440px` Desktop AND `390px` Mobile:** Evaluate [scripts/audit_dom_geometry.js](./scripts/audit_dom_geometry.js) at both widths and verify **all 14 defect metrics equal `0`** (`pageHorizontalOverflowPx`, `nativeSelectCount`, `clippedCount`, `offViewportCount`, `tinyTargetCount`, `asymmetricInsetCount`, `offCenterHeaderCount`, `orphanedSignOutCount`, `unhighlightedTabGroupCount`, `wrappedSegmentedControlCount`, `iosZoomInputCount`, `unadaptedWideTableCount`, `rawListTextareaCount`, `enumLeakCount`).
-2. **Capture & Read UNBLURRED `2x` Retina Screenshots Across Desktop + Mobile + Drawers:**
-   - Screenshot 1: Desktop (`1440px`) main page **without** any modal/drawer backdrop blur obscuring it.
-   - Screenshot 2: Mobile (`390px`) main page + mobile bottom-sheet drawer verifying stacked cards, touch targets, and zero overflow.
-   - Screenshot 3+: Every modified drawer, modal, inline `+ Add` sub-form (verifying `Cancel` + validation), and scrolled lower section, inspected via `read_file` before reporting done.
+1. **Use `chrome-bridge_local_chrome` MCP Directly When Installed (Zero Ad-Hoc Playwright / Zero Isolated `browser` Subagent):**
+   - Whenever `chrome-bridge_local_chrome` is available, open the live `http://127.0.0.1:<port>/...` URL via `chrome_open_tab` (never install/spawn Playwright, Puppeteer, or Selenium, and never delegate to the isolated built-in `browser` subagent; fall back to `browser` subagent only if `chrome-bridge_local_chrome` is not installed).
+   - Switch viewports cleanly via `chrome_cdp` (`method: "Emulation.setDeviceMetricsOverride"`, `params: { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }` for Desktop and `{ width: 390, height: 844, deviceScaleFactor: 2, mobile: true }` for Mobile).
+2. **Run Automated DOM & UX Geometry Audit at BOTH `1440px` Desktop AND `390px` Mobile:** Evaluate [scripts/audit_dom_geometry.js](./scripts/audit_dom_geometry.js) via `chrome_eval` at both widths and verify **all 14 defect metrics equal `0`** (`pageHorizontalOverflowPx`, `nativeSelectCount`, `clippedCount`, `offViewportCount`, `tinyTargetCount`, `asymmetricInsetCount`, `offCenterHeaderCount`, `orphanedSignOutCount`, `unhighlightedTabGroupCount`, `wrappedSegmentedControlCount`, `iosZoomInputCount`, `unadaptedWideTableCount`, `rawListTextareaCount`, `enumLeakCount`).
+3. **Capture & Read UNBLURRED `2x` Retina Screenshots Across Desktop + Mobile + Drawers, Then Clean Up:**
+   - Screenshot 1 (`chrome_screenshot` `format: "png"`, `savePath: "<artifact_dir>/qa_desktop_2x.png"`): Desktop (`1440px`) main page **without** any modal/drawer backdrop blur obscuring it.
+   - Screenshot 2 (`savePath: "<artifact_dir>/qa_mobile_2x.png"`): Mobile (`390px`) main page + mobile bottom-sheet drawer verifying stacked cards, touch targets, and zero overflow.
+   - Screenshot 3+: Every modified drawer, modal, inline `+ Add` sub-form (verifying `Cancel` + validation), and scrolled lower section, inspected via `read_file`, followed by `chrome_close_tab` on temporary QA tabs and `chrome_detach({})`.

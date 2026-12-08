@@ -155,7 +155,8 @@ mv "${STAGE_DIR}" "${PLUGIN_DIR}"
 echo "==> Running post-install self-verification..."
 "${PYTHON_BIN}" "${PLUGIN_DIR}/scripts/test.py" --installed
 
+PLUGIN_VER="$("${PYTHON_BIN}" -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8'))['version'])" "${PLUGIN_DIR}/plugin.json")"
 echo ""
-echo "Senior Standards v4.0.0 installed successfully at:"
+echo "Senior Standards v${PLUGIN_VER} installed successfully at:"
 echo "  ${PLUGIN_DIR}"
 echo "Open a new conversation in Google Antigravity - all rules, skills, subagents, and cognitive hooks are active."
