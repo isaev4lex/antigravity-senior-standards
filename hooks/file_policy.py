@@ -21,7 +21,7 @@ RAW_LIST_TEXTAREA_RE = re.compile(
     re.IGNORECASE,
 )
 ENUM_PREFIX_UI_LEAK_RE = re.compile(
-    r"(?:>\s*|[`'\"])(?:[a-d]\s+-\s+(?:List|Office\s+LAN|Full\s+tunnel|[A-Z][A-Za-z]+\s*\(\d+\)))"
+    r"(?:>\s*|[`'\"])(?:[a-z]\s+-\s+[A-Z][A-Za-z]+(?:\s+[A-Za-z]+){0,2}\s*\(\d+\))"
 )
 WRAPPED_PILL_TRACK_CSS_RE = re.compile(
     r"\.(?:seg|segmented|segmented-control|page-nav|filter-tabs)\s*\{[^}]*\bflex-wrap\s*:\s*wrap\b",
@@ -109,6 +109,7 @@ class FileAuthoringPolicy:
         authored_text: str,
         is_new_full_write: bool = False,
         last_user_input: str = "",
+        existing_target: str = "",
     ) -> GateVerdict:
         if not path or not authored_text:
             return GateVerdict(True)
@@ -131,12 +132,12 @@ class FileAuthoringPolicy:
         if not infra_verdict.allowed:
             return infra_verdict
 
-        if EM_DASH_CHAR in authored_text:
+        if authored_text.count(EM_DASH_CHAR) > existing_target.count(EM_DASH_CHAR):
             return GateVerdict(
                 False,
                 "BLOCKED BY SENIOR-STANDARDS: Literal em-dash character (U+2014) is strictly banned across "
-                "all code, UI copy, docs, and messages. Use '-' or en-dash (U+2013) instead (or chr(0x2014) / "
-                "\\u2014 escape when matching legacy data in code).",
+                "all newly authored code, UI copy, docs, and messages. Use '-' or en-dash (U+2013) instead "
+                "(or chr(0x2014) / \\u2014 escape when matching legacy data in code).",
             )
 
         _, ext = os.path.splitext(lower_path)
@@ -162,9 +163,9 @@ class FileAuthoringPolicy:
             if ENUM_PREFIX_UI_LEAK_RE.search(authored_text):
                 return GateVerdict(
                     False,
-                    "HUMAN COPY UX GATE: Never expose raw backend enum keys or cryptic count suffixes "
-                    "(e.g. 'a - List (2)', 'b - Office LAN') in UI labels. Render clean human product labels "
-                    "(e.g. 'Split tunnel' with a separate '2 hosts' badge).",
+                    "HUMAN COPY UX GATE: Never expose raw backend enum keys with count suffixes "
+                    "(e.g. 'a - List (2)') in UI labels. Render clean human product labels "
+                    "(e.g. 'Allowlist' with a separate '2 items' badge).",
                 )
 
         if ext in {".css", ".scss"} and not cls.is_test_file(base):

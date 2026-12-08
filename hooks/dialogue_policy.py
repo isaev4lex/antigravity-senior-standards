@@ -498,11 +498,16 @@ class DialoguePolicy:
     UNIMPLEMENTED_POOL_TEASER_RE = re.compile(
         r"(?:"
         r"\b\u0435\u0441\u043b\u0438\s+(?:\u043f\u0440\u0438\u043a\u0440\u0443\u0442(?:\u0438\u043c|\u0438\u0442\u044c)|"
-        r"\u043f\u043e\u0434\u043a\u043b\u044e\u0447(?:\u0438\u043c|\u0438\u0442\u044c)|\u0432\u043a\u043b\u044e\u0447(?:\u0438\u043c|\u0438\u0442\u044c))\s+"
-        r"(?:\u043f\u0443\u043b|\u043f\u0440\u043e\u043a\u0441\u0438|socks\d*|\u043c\u0443\u043b\u044c\u0442\u0438)[^\n.!?]{0,90}"
+        r"\u043f\u043e\u0434\u043a\u043b\u044e\u0447(?:\u0438\u043c|\u0438\u0442\u044c)|"
+        r"\u0432\u043a\u043b\u044e\u0447(?:\u0438\u043c|\u0438\u0442\u044c)|"
+        r"\u0434\u043e\u0431\u0430\u0432(?:\u0438\u043c|\u0438\u0442\u044c))\s+"
+        r"(?:\u043f\u0443\u043b|\u043f\u0440\u043e\u043a\u0441\u0438|socks\d*|\u043c\u0443\u043b\u044c\u0442\u0438|"
+        r"\u0431\u0430\u0442\u0447\w*|\u0438\u043d\u0434\u0435\u043a\u0441\w*|\u043a[\u044d\u0435]\u0448\w*|"
+        r"\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\w*|\u0432\u043e\u0440\u043a\u0435\u0440\w*)[^\n.!?]{0,90}"
         r"(?:\u0441\u043e\u0436\u043c[\u0435\u0451]\u0442\u0441\u044f|\u0443\u0441\u043a\u043e\u0440\w+|\u0443\u043f\u0430\u0434[\u0435\u0451]\u0442|\u0441\u043d\u0438\u0437\u0438\u0442\u0441\u044f)\s+\u0434\u043e\b|"
-        r"\bif\s+we\s+(?:wire|add|enable|hook\s+up)\s+(?:a\s+|the\s+)?(?:socks\d*|proxy|multi[- ]?exit)\s+pool\b"
-        r"[^\n.!?]{0,90}\b(?:drops?|shrinks?|cuts?)\s+to\b"
+        r"\bif\s+we\s+(?:wire|add|enable|hook\s+up|introduce)\s+(?:a\s+|an\s+|the\s+)?"
+        r"(?:(?:socks\d*|proxy|multi[- ]?exit|worker|connection|thread)\s+pool|batch(?:ing)?|index(?:es|ing)?|"
+        r"cach(?:e|ing)|parallel\w*|concurrency)\b[^\n.!?]{0,90}\b(?:drops?|shrinks?|cuts?|falls?)\s+to\b"
         r")",
         re.IGNORECASE,
     )

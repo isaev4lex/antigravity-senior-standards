@@ -88,6 +88,7 @@ class GuardDispatcher:
                     replacement,
                     is_new_full_write=False,
                     last_user_input=last_user,
+                    existing_target=target,
                 )
         elif name == "call_mcp_tool":
             verdict = BrowserAndWorkspacePolicy.evaluate_pre_tool(name, args, payload)

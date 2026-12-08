@@ -1313,6 +1313,35 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 DialoguePolicy.verify_no_permission_stalling(teaser_reply_ru, sched_prompt) or "",
             )
 
+            db_teaser_en = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Endpoint takes 14s (sequential N+1 queries; if we add batching, latency drops to 0.2s).",
+                }
+            ]
+            self.assertIn(
+                "BOTTLENECK ELIMINATION GATE",
+                DialoguePolicy.verify_no_permission_stalling(db_teaser_en, "Fix slow endpoint bug") or "",
+            )
+
+            from file_policy import CYRILLIC_RE
+            from models import EM_DASH_CHAR
+
+            with open(os.path.join(PLUGIN_DIR, "rules", "AGENTS.md"), "r", encoding="utf-8") as fh:
+                agents_md = fh.read()
+            self.assertIsNone(CYRILLIC_RE.search(agents_md), "rules/AGENTS.md must stay 100% international English")
+
+            legacy_with_dash = f"Title {EM_DASH_CHAR} v1\nOld line"
+            updated_preserving_dash = f"Title {EM_DASH_CHAR} v2\nNew line"
+            self.assertTrue(
+                FileAuthoringPolicy.evaluate(
+                    "/any/third_party/README.md",
+                    updated_preserving_dash,
+                    is_new_full_write=False,
+                    existing_target=legacy_with_dash,
+                ).allowed
+            )
+
             self.assertIsNone(
                 DialoguePolicy.verify_no_permission_stalling(
                     stalling_reply_ru,

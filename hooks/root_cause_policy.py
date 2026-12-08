@@ -63,10 +63,11 @@ SCHEDULER_PACING_RE = re.compile(
 BOTTLENECK_CHALLENGE_RE = re.compile(
     r"(?:"
     r"\bwhat\s+do\s+you\s+mean\b[^\n.!?]{0,65}\b(?:can'?t|cannot|on\s+(?:one|1|a\s+single))|"
-    r"\bhow\s+many\b[^\n?]{0,65}\b(?:vpn|proxy|proxies|socks\d*|ips?|exits?|configs?|workers?|threads?)\b"
+    r"\bhow\s+many\b[^\n?]{0,65}\b(?:vpn|proxy|proxies|socks\d*|ips?|exits?|configs?|workers?|threads?|cores?|connections?)\b"
     r"[^\n?]{0,35}\bdo\s+(?:you|we)\s+have\b|"
     r"\bwhy\s+(?:are\s+(?:you|we)|did\s+you|didn'?t\s+you|only)\b[^\n?]{0,65}"
-    r"\b(?:(?:one|single|1)\s+(?:ip|exit|worker|proxy|thread)|wasting\s+time|use\s+the\s+pool|wire\s+(?:it|the\s+pool))\b|"
+    r"\b(?:(?:one|single|1)\s+(?:ip|exit|worker|proxy|thread|connection|query)|sequential\w*|n\+1|wasting\s+time|"
+    r"use\s+(?:the\s+pool|batching|an\s+index|caching)|wire\s+(?:it|the\s+pool))\b|"
     r"\b\u0432\s+\u0441\u043c\u044b\u0441\u043b\u0435\b[^\n.!?]{0,65}"
     r"\b(?:\u043d\u0435\u043b\u044c\u0437\u044f|\u043e\u0434\u0438\u043d|\u043e\u0434\u043d\u043e\u043c|\u043e\u0434\u043d\u0430)\b|"
     r"(?:\u0443\s+(?:\u0442\u0435\u0431\u044f|\u043d\u0430\u0441)\s+(?:[^\n?]{0,20}\s+)?\u0441\u043a\u043e\u043b\u044c\u043a\u043e|"
