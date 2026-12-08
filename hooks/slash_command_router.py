@@ -277,7 +277,7 @@ AGY_META_CUSTOMIZATION_RE = re.compile(
 )
 
 SKILL_PATH_IN_DESC_RE = re.compile(
-    r"(?:~|/(?:Users|home|opt|srv|var|private|tmp)|[A-Za-z]:[\\/])(?:[\\/][A-Za-z0-9._*-]+)+"
+    r"(?:~|/(?:Users|home|opt|srv|var|private|tmp)|[A-Za-z]:(?=[\\/]))(?:[\\/][A-Za-z0-9._~*-]+)+"
 )
 SKILL_LOAD_CLAUSE_RE = re.compile(
     r"(?:MUST\s+load\s+before\s+working\s+(?:in|on)|Load\s+whenever\s+working\s+(?:in|on)|"
@@ -473,7 +473,7 @@ class SlashCommandAutoRouter:
             name = meta["name"]
             if name.lower() in INTERNAL_SKIP_SKILLS or name.lower() in explicit_cmds:
                 continue
-            score = cls._score_external_skill(name, meta["description"], user_input, workspaces)
+            score = cls._score_external_skill(name, meta["description"], skill_path, user_input, workspaces)
             if score > 0:
                 scored.append((score, name, skill_path))
 
@@ -571,12 +571,20 @@ class SlashCommandAutoRouter:
         cls,
         name: str,
         description: str,
+        skill_path: str,
         user_input: str,
         workspaces: list[str],
     ) -> int:
         best_path_score = 0
+        norm_md = os.path.normcase(os.path.realpath(skill_path))
+        for ws in workspaces:
+            for rel_dir in (os.path.join(".agents", "skills"), os.path.join(".agent", "skills")):
+                ws_skills_root = os.path.join(ws, rel_dir) + os.sep
+                if norm_md.startswith(ws_skills_root):
+                    best_path_score = max(best_path_score, 130)
+
         for raw_path in SKILL_PATH_IN_DESC_RE.findall(description):
-            clean_raw = raw_path.rstrip(".,;:)'\"*").rstrip("/")
+            clean_raw = raw_path.rstrip(".,;:)'\"*").rstrip("\\/")
             if not clean_raw or "*" in clean_raw:
                 continue
             norm_skill_dir = os.path.normcase(os.path.realpath(os.path.expanduser(clean_raw))).rstrip("\\/")

@@ -1819,5 +1819,13 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 SlashCommandAutoRouter.build_auto_slash_directives("Run payout check", {"cwd": ws_b}),
                 [],
             )
+            win_83_score = SlashCommandAutoRouter._score_external_skill(
+                "ext-skill",
+                r'Runbook (C:\Users\runner~1\AppData\Local\Temp\proj_alpha).',
+                "/tmp/external/SKILL.md",
+                "Check status",
+                [os.path.normcase(os.path.realpath(r"C:\Users\runner~1\AppData\Local\Temp\proj_alpha"))],
+            )
+            self.assertGreater(win_83_score, 100)
 
 

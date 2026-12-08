@@ -428,7 +428,7 @@ class BrowserWorkflowPolicy:
                 if c_tool in ("chrome_navigate", "chrome_open_tab"):
                     c_url = str(c_args.get("url") or "")
                     norm_url = cls._normalize_nav_url(c_url)
-                    if norm_url and not AUTH_REDIRECT_URL_RE.search(c_url):
+                    if norm_url and norm_url != "reload" and not AUTH_REDIRECT_URL_RE.search(c_url):
                         key_tid = cls._clean_tid(tid)
                         nav_history_by_tab.setdefault(key_tid, []).append(norm_url)
 
@@ -445,7 +445,7 @@ class BrowserWorkflowPolicy:
         if mcp_tool == "chrome_navigate" and not used_parallel_wave and len(distinct_tabs) <= 2:
             cur_url = str(mcp_args.get("url") or "")
             norm_cur = cls._normalize_nav_url(cur_url)
-            if norm_cur and not AUTH_REDIRECT_URL_RE.search(cur_url):
+            if norm_cur and norm_cur != "reload" and not AUTH_REDIRECT_URL_RE.search(cur_url):
                 key_tid = cls._clean_tid(target_tab)
                 prior_urls = [
                     u for idx_t, urls in nav_history_by_tab.items()
