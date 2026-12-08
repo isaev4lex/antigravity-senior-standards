@@ -989,4 +989,63 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 ).allowed
             )
 
+            # 7. Human-to-Human Live Chat Voice Gate (PreInvocation Mode 4 + Stop AI-tell detector)
+            msg_prompt_ru = "\u041d\u0430\u043f\u0438\u0448\u0438 \u0435\u043c\u0443 \u043e\u0442\u0432\u0435\u0442 \u043f\u043e \u043d\u0430\u0433\u0440\u0443\u0437\u043a\u0435"
+            msg_tpath = os.path.join(tmp, "human_draft.jsonl")
+            with open(msg_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": msg_prompt_ru}) + "\n")
+            msg_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": msg_prompt_ru, "transcriptPath": msg_tpath}
+            )
+            self.assertIn(
+                "HUMAN-TO-HUMAN LIVE CHAT VOICE PROTOCOL",
+                msg_inj["injectSteps"][0]["systemMessage"]["systemMessage"],
+            )
+
+            ai_draft_steps = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "\u0412\u043e\u0442 \u0433\u043e\u0442\u043e\u0432\u044b\u0439 \u043e\u0442\u0432\u0435\u0442 \u0434\u043b\u044f John:\n\n"
+                        "> Stability is solid - all 1,280 active items run every 12h with zero backlog "
+                        "(the other 1,877 rows had empty `fields`). Only two things to plan for are "
+                        "(1) worker pool scaling, and (2) object storage - right now 1,280 items take "
+                        "~150 GB (~10-15 GB/day)."
+                    ),
+                }
+            ]
+            self.assertIn(
+                "HUMAN VOICE GATE",
+                DialoguePolicy.verify_human_message_drafts(ai_draft_steps, "Check screenshot") or "",
+            )
+
+            comma_only_draft = [
+                {"type": "PLANNER_RESPONSE", "content": "> Right now we process 1,280 items out of 3,000."}
+            ]
+            self.assertIn(
+                "thousands-comma number",
+                DialoguePolicy.verify_human_message_drafts(comma_only_draft, "Draft a reply to my teammate") or "",
+            )
+
+            human_draft_steps = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "\u0412\u043e\u0442 \u043e\u0442\u0432\u0435\u0442 \u0434\u043b\u044f John:\n\n"
+                        "> hey, been running fine all week without issues and came back up on its own after "
+                        "the reboot. for 3000 items the db and scheduler will handle it fine (right now we run "
+                        "the 1280 rows that had links, the other 1800+ were empty). only things we will need "
+                        "are a bigger proxy pool past 1000 items and more disk space since right now it uses "
+                        "around 150gb, roughly 10-15gb a day"
+                    ),
+                }
+            ]
+            self.assertIsNone(DialoguePolicy.verify_human_message_drafts(human_draft_steps, msg_prompt_ru))
+
+            # Normal technical summary (not a message draft to a person) must NEVER false-positive
+            tech_steps = [
+                {"type": "PLANNER_RESPONSE", "content": "Processed 1,280 records (~150 GB, ~10-15 GB/day)."}
+            ]
+            self.assertIsNone(DialoguePolicy.verify_human_message_drafts(tech_steps, "Check storage usage"))
+
 

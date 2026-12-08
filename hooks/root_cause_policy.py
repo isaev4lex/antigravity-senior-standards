@@ -61,6 +61,25 @@ ARCHITECTURE_BUILD_RE = re.compile(
     re.IGNORECASE,
 )
 
+HUMAN_MESSAGE_DRAFT_RE = re.compile(
+    r"(?:"
+    r"\b(?:draft|write|compose)\s+(?:a\s+|my\s+)?(?:quick\s+|short\s+|casual\s+)?(?:reply|response|message|dm|text|note)\b|"
+    r"\b(?:how|what)\s+(?:should|do|can)\s+i\s+(?:reply|respond|write\s+back|say\s+to\s+(?:him|her|them))\b|"
+    r"\breply\s+to\s+(?:him|her|them|my\s+(?:colleague|teammate|manager|boss|client|recruiter|lead))\b|"
+    r"\b(?:\u043d\u0430\u043f\u0438\u0448[\u0438\u0443](?:\u0442\u0435)?|\u0447\u0435\u0440\u043a\u0430\u043d[\u0438\u0443]|\u043d\u0430\u043a\u0438\u0434\u0430\u0439|\u0441\u0444\u043e\u0440\u043c\u0443\u043b\u0438\u0440\u0443\u0439|\u0441\u043e\u0441\u0442\u0430\u0432\u044c)\s+(?:[^\n.!?]{0,30}\s+)?(?:\u043e\u0442\u0432\u0435\u0442|\u0441\u043e\u043e\u0431\u0449\u0435\u043d\w*|\u0447\u0435\u0440\u043d\u043e\u0432\u0438\u043a|\u0435\u043c\u0443|\u0435\u0439|\u0438\u043c)\b|"
+    r"\b\u043e\u0442\u0432\u0435\u0442\u044c\s+(?:\u0435\u043c\u0443|\u0435\u0439|\u0438\u043c|\u043a\u043e\u043b\u043b\u0435\u0433\w*|\u0440\u0435\u043a\u0440\u0443\u0442\u0435\u0440\w*|\u043c\u0435\u043d\u0435\u0434\u0436\u0435\u0440\w*|\u043a\u043b\u0438\u0435\u043d\u0442\w*|\u0437\u0430\u043a\u0430\u0437\u0447\u0438\u043a\w*)\b|"
+    r"\b(?:\u043a\u0430\u043a|\u0447\u0442\u043e)\s+(?:\u043b\u0443\u0447\u0448\u0435\s+|\u043c\u043d\u0435\s+)?(?:\u0435\u043c\u0443\s+|\u0435\u0439\s+|\u0438\u043c\s+)?\u043e\u0442\u0432\u0435\u0442\u0438\u0442\u044c\b|"
+    r"(?:\u05ea\u05db\u05ea\u05d5\u05d1|\u05ea\u05e0\u05e1\u05d7)\s+(?:\u05dc\u05d5|\u05dc\u05d4|\u05dc\u05d4\u05dd|\u05ea\u05e9\u05d5\u05d1\u05d4|\u05d4\u05d5\u05d3\u05e2\u05d4)"
+    r")",
+    re.IGNORECASE,
+)
+
+FORMAL_DOC_OPT_IN_RE = re.compile(
+    r"\b(?:formal|official|legal|contract|cover\s+letter|"
+    r"\u043e\u0444\u0438\u0446\u0438\u0430\u043b\u044c\u043d\w*|\u044e\u0440\u0438\u0434\u0438\u0447\u0435\u0441\u043a\w*|\u043f\u0440\u0435\u0442\u0435\u043d\u0437\u0438\w*)\b",
+    re.IGNORECASE,
+)
+
 
 class RootCausePolicy:
     """Elevates first-turn reasoning to causal falsification, full SSOT sweeps, and pre-edit simulation."""
@@ -69,6 +88,12 @@ class RootCausePolicy:
     def is_recurring_failure_prompt(user_input: str) -> bool:
         return bool(user_input and RECURRING_FAILURE_RE.search(user_input))
 
+    @staticmethod
+    def is_human_message_draft_prompt(user_input: str) -> bool:
+        if not user_input or FORMAL_DOC_OPT_IN_RE.search(user_input):
+            return False
+        return bool(HUMAN_MESSAGE_DRAFT_RE.search(user_input))
+
     @classmethod
     def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
         last_user = str(payload.get("lastUserInput") or "").strip()
@@ -76,9 +101,10 @@ class RootCausePolicy:
             return {}
 
         is_recurring = cls.is_recurring_failure_prompt(last_user)
-        is_bug = is_recurring or bool(FIRST_PASS_BUG_RE.search(last_user))
-        is_arch = not is_bug and bool(ARCHITECTURE_BUILD_RE.search(last_user))
-        if not (is_bug or is_arch):
+        is_human_draft = not is_recurring and cls.is_human_message_draft_prompt(last_user)
+        is_bug = is_recurring or (not is_human_draft and bool(FIRST_PASS_BUG_RE.search(last_user)))
+        is_arch = not (is_bug or is_human_draft) and bool(ARCHITECTURE_BUILD_RE.search(last_user))
+        if not (is_bug or is_arch or is_human_draft):
             return {}
 
         transcript_path = str(payload.get("transcriptPath") or "").strip()
@@ -100,6 +126,21 @@ class RootCausePolicy:
                 "another layer holds them; "
                 "(4) report every remaining unpatched sibling path honestly and unify all callers behind "
                 "ONE Single Source of Truth (SSOT) on Pass 1."
+            )
+        elif is_human_draft:
+            directive = (
+                f"{MANDATE_TAG} HUMAN-TO-HUMAN LIVE CHAT VOICE PROTOCOL: "
+                "You are drafting a message the user will send as themselves to a real person. It MUST "
+                "read 100% like a human typing live by hand in Slack/Telegram/WhatsApp, NEVER like AI output: "
+                "(1) CLONE USER STYLE FIRST: Inspect any attached chat screenshots or prior messages from "
+                "the user to this recipient and mirror the user's exact grammar, phrasing, sentence length, "
+                "casing, and punctuation 1:1 (do NOT 'correct' or polish their natural voice into textbook prose); "
+                "(2) BANNED AI TELLS: Zero inline '(1) ... (2)' numbering, zero thousands commas in numbers "
+                "(write '1280', '3000', '1800+', NEVER '1,280', '1,877', '3,000'), zero tilde-parenthetical "
+                "stat formulas ('~150 GB (~10-15 GB/day)' -> write 'around 150gb, roughly 10-15gb a day'), "
+                "zero markdown code backticks (`field`), zero semicolons (;), and zero database-dump parentheticals; "
+                "(3) ZERO CORPORATE BROCHURE OPENERS: Never write 'Stability is solid', 'zero crashes', "
+                "'zero backlog', or 'I hope this finds you well' - write natural conversational sentences."
             )
         elif is_bug:
             directive = (

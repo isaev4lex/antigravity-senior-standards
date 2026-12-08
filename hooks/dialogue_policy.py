@@ -261,6 +261,110 @@ class DialoguePolicy:
             "to run it when convenient."
         )
 
+    DRAFT_INTRO_LINE_RE = re.compile(
+        r"(?:"
+        r"(?:\u0432\u043e\u0442\s+)?(?:\u0433\u043e\u0442\u043e\u0432\u044b\u0439|\u043a\u043e\u0440\u043e\u0442\u043a\u0438\u0439|\u0436\u0438\u0432\u043e\u0439|\u0432\u0430\u0440\u0438\u0430\u043d\u0442)?\s*"
+        r"(?:\u043e\u0442\u0432\u0435\u0442\u0430?|\u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435|\u0442\u0435\u043a\u0441\u0442)\s+"
+        r"(?:\u0434\u043b\u044f|\u0435\u043c\u0443|\u0435\u0439|\u0438\u043c|\u043a\u043e\u043b\u043b\u0435\u0433\u0435|\u0440\u0435\u043a\u0440\u0443\u0442\u0435\u0440\u0443)\b|"
+        r"\u043c\u043e\u0436\u0435\u0448\u044c\s+(?:\u043e\u0442\u0432\u0435\u0442\u0438\u0442\u044c|\u043d\u0430\u043f\u0438\u0441\u0430\u0442\u044c|\u0441\u043a\u0438\u043d\u0443\u0442\u044c)[^\n:]{0,40}:|"
+        r"\b(?:here(?:'s|\s+is)\s+(?:a\s+|the\s+)?(?:quick\s+|short\s+|draft\s+|ready\s+)?(?:reply|response|message)\s+(?:for|to|you\s+can\s+send)|"
+        r"you\s+can\s+(?:reply|message|send\s+(?:him|her|them))[^\n:]{0,30}:)"
+        r")",
+        re.IGNORECASE,
+    )
+    INLINE_ENUM_TELL_RE = re.compile(r"\(1\)[\s\S]{2,500}\(2\)|(?:^|\s)1\)\s+\S[\s\S]{2,500}\s2\)\s+\S")
+    COMMA_THOUSANDS_TELL_RE = re.compile(r"\b\d{1,3},\d{3}\+?\b")
+    TILDE_PAREN_STAT_TELL_RE = re.compile(
+        r"~\s*\d+[^\n()]{0,30}\(\s*~\s*\d+|\(\s*~\s*\d+\s*(?:-\s*\d+\s*)?[A-Za-z\u0410-\u044f]+(?:/[A-Za-z\u0410-\u044f]+)+\s*\)"
+    )
+    AI_BROCHURE_OR_SEMICOLON_RE = re.compile(
+        r";\s+[A-Za-z\u0410-\u044f]|"
+        r"\b(?:stability\s+is\s+solid|zero\s+backlog|"
+        r"i\s+hope\s+this\s+(?:message\s+|email\s+)?finds\s+you\s+well|"
+        r"please\s+let\s+me\s+know\s+if\s+you\s+need\s+any\s+further)\b",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def verify_human_message_drafts(cls, turn_steps: list[dict[str, Any]], raw_user_input: str) -> str | None:
+        from root_cause_policy import FORMAL_DOC_OPT_IN_RE, RootCausePolicy
+
+        if FORMAL_DOC_OPT_IN_RE.search(raw_user_input or ""):
+            return None
+
+        last_text = ""
+        for step in turn_steps:
+            if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
+                last_text = str(step.get("content") or "").strip()
+        if not last_text:
+            return None
+
+        explicit_prompt = RootCausePolicy.is_human_message_draft_prompt(raw_user_input)
+        has_draft_intro = bool(cls.DRAFT_INTRO_LINE_RE.search(last_text))
+        if not (explicit_prompt or has_draft_intro):
+            return None
+
+        candidates = cls._extract_draft_blocks(last_text, explicit_prompt=explicit_prompt)
+        for block_text, is_quoted_block in candidates:
+            tell = cls._find_ai_voice_tell(block_text, raw_user_input, is_quoted_block=is_quoted_block)
+            if tell:
+                return (
+                    f"SENIOR-STANDARDS HUMAN VOICE GATE: Your drafted message to a human contains an obvious "
+                    f"AI tell ({tell}). Rewrite the message so it reads 100% like a real person typing by hand "
+                    "in chat (mirror the user's own phrasing/grammar from any screenshots; use plain numbers "
+                    "without thousands commas like '1280' or '1800+'; remove '(1)/(2)', '~X (~Y/day)', "
+                    "semicolons, code backticks, and press-release phrases)."
+                )
+        return None
+
+    @classmethod
+    def _extract_draft_blocks(cls, text: str, *, explicit_prompt: bool) -> list[tuple[str, bool]]:
+        blocks: list[tuple[str, bool]] = []
+        quote_buf: list[str] = []
+        for line in text.splitlines():
+            stripped = line.lstrip()
+            if stripped.startswith(">"):
+                inner = stripped[1:].lstrip()
+                if inner.startswith("[!") and inner.endswith("]"):
+                    continue
+                quote_buf.append(inner)
+            elif quote_buf:
+                joined = "\n".join(quote_buf).strip()
+                if len(joined) >= 25:
+                    blocks.append((joined, True))
+                quote_buf.clear()
+        if quote_buf:
+            joined = "\n".join(quote_buf).strip()
+            if len(joined) >= 25:
+                blocks.append((joined, True))
+
+        for match in FENCED_BLOCK_RE.finditer(text):
+            lang = (match.group(1) or "").strip().lower()
+            body = (match.group(2) or "").strip()
+            if lang in ("", "text", "txt", "md", "markdown") and len(body) >= 25:
+                blocks.append((body, True))
+
+        if not blocks and explicit_prompt and len(text) <= 1200:
+            blocks.append((text, False))
+        return blocks
+
+    @classmethod
+    def _find_ai_voice_tell(
+        cls, draft: str, raw_user_input: str, *, is_quoted_block: bool
+    ) -> str | None:
+        if cls.INLINE_ENUM_TELL_RE.search(draft):
+            return "inline '(1) ... (2)' numbering inside prose"
+        comma_num = cls.COMMA_THOUSANDS_TELL_RE.search(draft)
+        if comma_num and comma_num.group(0) not in (raw_user_input or ""):
+            return f"thousands-comma number '{comma_num.group(0)}' instead of plain '{comma_num.group(0).replace(',', '')}'"
+        if cls.TILDE_PAREN_STAT_TELL_RE.search(draft):
+            return "tilde-parenthetical stat formula '~X (~Y/day)'"
+        if is_quoted_block and re.search(r"`[^`\n]{1,40}`", draft):
+            return "markdown inline code backticks inside a chat message"
+        if cls.AI_BROCHURE_OR_SEMICOLON_RE.search(draft):
+            return "semicolon clause join or AI corporate phrase ('Stability is solid' / 'zero backlog')"
+        return None
+
     @staticmethod
     def check_no_flattery(text: str) -> str | None:
         head = QUOTED_SPAN_RE.sub(" ", text[:160]).lower()
