@@ -43,6 +43,8 @@ class TestUniversalPluginHygiene(unittest.TestCase):
                 with open(full, "r", encoding="utf-8") as fh:
                     text = fh.read()
                 self.assertNotIn(EM_DASH_CHAR, text, f"Found banned U+2014 in {full}")
+        agents_bytes = os.path.getsize(os.path.join(PLUGIN_DIR, "rules", "AGENTS.md"))
+        self.assertLessEqual(agents_bytes, 23800, f"rules/AGENTS.md ({agents_bytes} B) nears 24000-byte loader cap")
 
     def test_zero_cyrillic_and_clean_ast_on_all_plugin_code(self) -> None:
         code_files = [

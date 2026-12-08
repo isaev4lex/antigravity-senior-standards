@@ -365,6 +365,79 @@ class DialoguePolicy:
             return "semicolon clause join or AI corporate phrase ('Stability is solid' / 'zero backlog')"
         return None
 
+    VAGUE_MANUAL_ACTION_RE = re.compile(
+        r"(?:"
+        r"(?:\u0443\u043b\u0435\u0442\u0435\u043b\w*|\u043e\u0442\u043f\u0440\u0430\u0432\u0438\u043b\w*|"
+        r"\u0437\u0430\u043a\u0438\u043d\u0443\u043b\w*|\u043f\u0440\u043e\u0433\u043d\u0430\u043b\w*|"
+        r"\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u043b\w*|\u043f\u0440\u043e\u0442\u0435\u0441\u0442\u0438\u0440\u043e\u0432\u0430\u043b\w*|"
+        r"\u0442\u0435\u0441\u0442\u043e\u0432\w+\s+\S+)\s+(?:[^\n.!?]{0,55}\s+)?\b\u0432\u0440\u0443\u0447\u043d\u0443\u044e\b|"
+        r"\b\u0432\u0440\u0443\u0447\u043d\u0443\u044e\s+(?:\u0443\u043b\u0435\u0442\u0435\u043b\w*|\u043e\u0442\u043f\u0440\u0430\u0432\u0438\u043b\w*|"
+        r"\u0437\u0430\u043a\u0438\u043d\u0443\u043b\w*|\u043f\u0440\u043e\u0433\u043d\u0430\u043b\w*|\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u043b\w*)|"
+        r"\b(?:sent|pushed|triggered|tested|inserted)\s+(?:[^\n.!?]{0,45}\s+)?\bmanually\b"
+        r")",
+        re.IGNORECASE,
+    )
+    CONCRETE_MECHANISM_OR_ORIGIN_RE = re.compile(
+        r"\b(?:curl|wget|httpie|sql|psql|mongosh|ssh|cli|ui|"
+        r"\u0445\u043e\u0441\u0442\w*|host|\u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\w*|container|"
+        r"\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*|browser|\u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\w*|terminal|"
+        r"\u0441\u043a\u0440\u0438\u043f\u0442\w*|script)\b",
+        re.IGNORECASE,
+    )
+    CLAIM_SUCCESS_RE = re.compile(
+        r"(?:\b200\s+(?:ok|success)\b|\bHTTP\s+200\b|\b\u0440\u0435\u0430\u043b\u044c\u043d\u043e\s+\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442\b|"
+        r"\b\u0443\u043b\u0435\u0442\u0435\u043b\b|\b\u0441\u0440\u0430\u0431\u043e\u0442\u0430\u043b\w*\b|\bworks\s+fine\b)",
+        re.IGNORECASE,
+    )
+    CLAIM_PORT_OR_FW_CLOSED_RE = re.compile(
+        r"(?:\b(?:\u043f\u043e\u0440\u0442|port)\b[^\n.!?]{0,50}\b(?:\u0437\u0430\u043a\u0440\u044b\u0442\w*|closed)\b|"
+        r"\b(?:\u043e\u0442\u043a\u0440\u044b\u0442\u044c|\u0440\u0430\u0437\u0440\u0435\u0448\u0438\u0442\u044c|open|allow)\b[^\n.!?]{0,60}"
+        r"\b(?:\u0444\u0430\u0435\u0440\u0432\u043e\u043b\w*|firewall|iptables)\b)",
+        re.IGNORECASE,
+    )
+    TOPOLOGY_CONTRAST_RE = re.compile(
+        r"(?:\b(?:\u0441|\u043d\u0430|\u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e\s+\u0441)\s+\u0445\u043e\u0441\u0442\w*|"
+        r"\b(?:\u0438\u0437\u043d\u0443\u0442\u0440\u0438|\u0438\u0437|\u0432\u043d\u0435)\s+\u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\w*|"
+        r"\b\u0432\u043c\u0435\u0441\u0442\u043e\s+(?:\u043f\u043e\u0440\u0442\u0430\s+)?:?\d+|"
+        r"\bfrom\s+(?:the\s+)?host\b|\b(?:from\s+)?(?:inside|outside)\s+(?:the\s+)?container\b|"
+        r"\binstead\s+of\s+(?:port\s+)?:?\d+)",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def verify_explanation_clarity(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+        last_text = ""
+        for step in turn_steps:
+            if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
+                last_text = str(step.get("content") or "").strip()
+        if not last_text:
+            return None
+
+        prose = FENCED_BLOCK_RE.sub(" ", last_text)
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", prose):
+            if cls.VAGUE_MANUAL_ACTION_RE.search(sentence):
+                if not cls.CONCRETE_MECHANISM_OR_ORIGIN_RE.search(sentence):
+                    return (
+                        "SENIOR-STANDARDS EXPLANATION CLARITY GATE: Your reply says a test/item was sent or "
+                        "run 'manually' ('\u0432\u0440\u0443\u0447\u043d\u0443\u044e') without stating HOW and "
+                        "FROM WHERE. 'Manually' is ambiguous (UI? local machine? host curl? direct DB?). "
+                        "Replace vague '\u0432\u0440\u0443\u0447\u043d\u0443\u044e / manually' with the exact "
+                        "mechanism and vantage point (e.g., 'via a one-off curl directly from the host server "
+                        "to :443, bypassing the container')."
+                    )
+
+        if cls.CLAIM_SUCCESS_RE.search(prose) and cls.CLAIM_PORT_OR_FW_CLOSED_RE.search(prose):
+            if not cls.TOPOLOGY_CONTRAST_RE.search(prose):
+                return (
+                    "SENIOR-STANDARDS EXPLANATION CLARITY GATE: Your reply simultaneously claims an endpoint "
+                    "succeeded (200 / works) AND that a port or container firewall is closed, without "
+                    "explicitly contrasting WHICH vantage point worked vs WHICH path is blocked. Rewrite "
+                    "clearly by naming both origins and ports explicitly (e.g., 'From the host server via "
+                    "curl to :443 -> 200 OK (port :5100 is closed); from inside the Docker container -> "
+                    "outbound :443 is still blocked by the container firewall and auto-delivery is not wired yet')."
+                )
+        return None
+
     @staticmethod
     def check_no_flattery(text: str) -> str | None:
         head = QUOTED_SPAN_RE.sub(" ", text[:160]).lower()

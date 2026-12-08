@@ -80,6 +80,25 @@ FORMAL_DOC_OPT_IN_RE = re.compile(
     re.IGNORECASE,
 )
 
+USER_CONFUSION_RE = re.compile(
+    r"(?:"
+    r"\b(?:what\s+do\s+you\s+mean|makes?\s+no\s+sense|doesn'?t\s+make\s+sense|"
+    r"i\s+don'?t\s+(?:get|understand)\s+(?:it|this|what|how)|"
+    r"explain\s+(?:it\s+)?clearly|can\s+you\s+explain\s+clearly)\b|"
+    r"\byou\s+(?:just\s+)?said\b[\s\S]{1,140}?\b(?:and\s+now|but\s+now|then\s+you\s+say|how\s+can)\b|"
+    r"\b(?:\u043d\u0438\s*\u0445\u0443\u044f\s+\u043d\u0435\s+\u043f\u043e\u043d\u044f\w*|"
+    r"\u043d\u0438\u0447\u0435\u0433\u043e\s+\u043d\u0435\s+\u043f\u043e\u043d\u044f\w*|"
+    r"\u043a\u0430\u043a\s+\u043f\u043e\u043d\u044f\u0442\u044c|"
+    r"\u043a\u0430\u043a\s+\u044d\u0442\u043e\s+\u043f\u043e\u043d\u0438\u043c\u0430\u0442\u044c)\b|"
+    r"\b(?:\u043f\u043e\u043d\u044f\u0442\u043d\u043e|\u043d\u043e\u0440\u043c\u0430\u043b\u044c\u043d\u043e|\u043f\u043e-\u0447\u0435\u043b\u043e\u0432\u0435\u0447\u0435\u0441\u043a\u0438|\u0432\u043c\u0435\u043d\u044f\u0435\u043c\u043e)\s+"
+    r"(?:\u043e\u0431\u044a\u044f\u0441\u043d\w*|\u0438\u0437\u044a\u044f\u0441\u043d\w*|\u0440\u0430\u0441\u043f\u0438\u0448\w*)\b|"
+    r"\b(?:\u043c\u043e\u0436\u0435\u0448\u044c|\u0443\u043c\u0435\u0435\u0448\u044c)\s+(?:\u043f\u043e\u043d\u044f\u0442\u043d\u043e|\u043d\u043e\u0440\u043c\u0430\u043b\u044c\u043d\u043e)\s+\u043e\u0431\u044a\u044f\u0441\u043d\w*\b|"
+    r"\b\u0442\u044b\s+(?:\u0436\u0435\s+)?\u0441\u043a\u0430\u0437\u0430\u043b\w*\b[\s\S]{1,140}?(?:\u043a\u0430\u043a\u0438\u0435\s+\u0442\u043e\u0433\u0434\u0430|\u0430\s+(?:\u043f\u043e\u0442\u043e\u043c|\u0442\u0435\u043f\u0435\u0440\u044c)|\u0438\s+\u043f\u043e\u0442\u043e\u043c\s+\u0433\u043e\u0432\u043e\u0440\u0438\u0448\u044c)|"
+    r"(?:\u05dc\u05d0\s+\u05d4\u05d1\u05e0\u05ea\u05d9|\u05de\u05d4\s+\u05d6\u05d0\u05ea\s+\u05d0\u05d5\u05de\u05e8\u05ea|\u05ea\u05e1\u05d1\u05d9\u05e8\s+\u05d1\u05e8\u05d5\u05e8)"
+    r")",
+    re.IGNORECASE,
+)
+
 
 class RootCausePolicy:
     """Elevates first-turn reasoning to causal falsification, full SSOT sweeps, and pre-edit simulation."""
@@ -94,6 +113,10 @@ class RootCausePolicy:
             return False
         return bool(HUMAN_MESSAGE_DRAFT_RE.search(user_input))
 
+    @staticmethod
+    def is_user_confusion_prompt(user_input: str) -> bool:
+        return bool(user_input and USER_CONFUSION_RE.search(user_input))
+
     @classmethod
     def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
         last_user = str(payload.get("lastUserInput") or "").strip()
@@ -101,10 +124,11 @@ class RootCausePolicy:
             return {}
 
         is_recurring = cls.is_recurring_failure_prompt(last_user)
-        is_human_draft = not is_recurring and cls.is_human_message_draft_prompt(last_user)
-        is_bug = is_recurring or (not is_human_draft and bool(FIRST_PASS_BUG_RE.search(last_user)))
-        is_arch = not (is_bug or is_human_draft) and bool(ARCHITECTURE_BUILD_RE.search(last_user))
-        if not (is_bug or is_arch or is_human_draft):
+        is_confusion = not is_recurring and cls.is_user_confusion_prompt(last_user)
+        is_human_draft = not (is_recurring or is_confusion) and cls.is_human_message_draft_prompt(last_user)
+        is_bug = is_recurring or (not (is_confusion or is_human_draft) and bool(FIRST_PASS_BUG_RE.search(last_user)))
+        is_arch = not (is_bug or is_confusion or is_human_draft) and bool(ARCHITECTURE_BUILD_RE.search(last_user))
+        if not (is_bug or is_arch or is_confusion or is_human_draft):
             return {}
 
         transcript_path = str(payload.get("transcriptPath") or "").strip()
@@ -126,6 +150,20 @@ class RootCausePolicy:
                 "another layer holds them; "
                 "(4) report every remaining unpatched sibling path honestly and unify all callers behind "
                 "ONE Single Source of Truth (SSOT) on Pass 1."
+            )
+        elif is_confusion:
+            directive = (
+                f"{MANDATE_TAG} CLARITY & ZERO-CONTRADICTION EXPLANATION PROTOCOL: "
+                "The user called out an unclear or seemingly contradictory explanation. Mandatory rules: "
+                "(1) RESOLVE THE APPARENT CONTRADICTION IN SENTENCE 1 USING PHYSICAL TOPOLOGY: Explicitly "
+                "separate vantage points ('From [Host/Laptop] via [curl/script] -> [Endpoint:443] WORKED (200)' "
+                "vs 'Port [:5100] from docs is CLOSED, and from inside [Docker container X] -> egress to [:443] "
+                "is still BLOCKED by container firewall & auto-sender worker is not wired yet'); "
+                "(2) BAN VAGUE WORDS: Never say 'manually' ('\u0432\u0440\u0443\u0447\u043d\u0443\u044e') - "
+                "state the exact tool and machine ('one-off curl directly from the host server'); never drop "
+                "unexplained internal version tags; "
+                "(3) THREE SHORT BLOCKS MAX: What actually ran & from where / What is not wired yet & why / "
+                "One clear next decision."
             )
         elif is_human_draft:
             directive = (

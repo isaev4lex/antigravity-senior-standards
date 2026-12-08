@@ -1107,4 +1107,66 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             ]
             self.assertIsNone(CitationLinkVerifier.verify_last_response(visible_win_zip_turn))
 
+            # 9. Explanation Clarity Gate (PreInvocation confusion mode + Stop anti-contradiction / anti-vague-manual gate)
+            conf_prompt_ru = (
+                "\u041f\u043e\u0433\u043e\u0434\u0438. \u041d\u0438\u0445\u0443\u044f \u043d\u0435 "
+                "\u043f\u043e\u043d\u044f\u043b. \u0422\u044b \u0436\u0435 \u0441\u043a\u0430\u0437\u0430\u043b "
+                "\u0447\u0442\u043e \u0432\u0441\u0451 \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442 \u0438 "
+                "\u043f\u043e\u043b\u0443\u0447\u0438\u043b 200. \u041a\u0430\u043a\u0438\u0435 \u0442\u043e\u0433\u0434\u0430 \u0432\u043e\u043f\u0440\u043e\u0441\u044b?"
+            )
+            conf_tpath = os.path.join(tmp, "confusion.jsonl")
+            with open(conf_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": conf_prompt_ru}) + "\n")
+            conf_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": conf_prompt_ru, "transcriptPath": conf_tpath}
+            )
+            self.assertIn(
+                "CLARITY & ZERO-CONTRADICTION EXPLANATION PROTOCOL",
+                conf_inj["injectSteps"][0]["systemMessage"]["systemMessage"],
+            )
+
+            muddled_manual_turn = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "API \u0440\u0435\u0430\u043b\u044c\u043d\u043e \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442 (200 Success).\n"
+                        "1. \u041f\u043e\u0440\u0442 :5100 \u0437\u0430\u043a\u0440\u044b\u0442 - \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442 https://api.example.com/v1/object (443).\n"
+                        "2. \u0421\u0435\u0439\u0447\u0430\u0441 \u0442\u0443\u0434\u0430 \u0443\u043b\u0435\u0442\u0435\u043b \u0442\u043e\u043b\u044c\u043a\u043e 1 \u0442\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u043e\u0431\u044a\u0435\u043a\u0442 \u0432\u0440\u0443\u0447\u043d\u0443\u044e. "
+                        "\u041d\u0443\u0436\u043d\u043e \u043e\u0442\u043a\u0440\u044b\u0442\u044c 198.51.100.2:443 \u0432 \u0444\u0430\u0435\u0440\u0432\u043e\u043b\u0435 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0430 app-worker."
+                    ),
+                }
+            ]
+            self.assertIn(
+                "EXPLANATION CLARITY GATE",
+                DialoguePolicy.verify_explanation_clarity(muddled_manual_turn) or "",
+            )
+
+            muddled_topology_no_manual_word = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "Endpoint works fine (HTTP 200). Port :5100 is closed and we still need to open "
+                        "198.51.100.2:443 in the firewall of app-worker."
+                    ),
+                }
+            ]
+            self.assertIn(
+                "EXPLANATION CLARITY GATE",
+                DialoguePolicy.verify_explanation_clarity(muddled_topology_no_manual_word) or "",
+            )
+
+            clear_topological_turn = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "\u0421\u0430\u043c API \u0440\u0435\u0430\u043b\u044c\u043d\u043e \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442 (200 OK): "
+                        "\u044f \u043e\u0442\u043f\u0440\u0430\u0432\u0438\u043b 1 \u0442\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u0437\u0430\u043f\u0440\u043e\u0441 \u0447\u0435\u0440\u0435\u0437 curl "
+                        "\u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e \u0441 \u0445\u043e\u0441\u0442\u0430 \u043d\u0430 HTTPS :443 (\u0432\u043c\u0435\u0441\u0442\u043e :5100, \u043a\u043e\u0442\u043e\u0440\u044b\u0439 \u0437\u0430\u043a\u0440\u044b\u0442). "
+                        "\u0410\u0432\u0442\u043e-\u043e\u0442\u043f\u0440\u0430\u0432\u043a\u0430 \u0438\u0437 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0430 app-worker \u043f\u043e\u043a\u0430 \u043d\u0435 \u0432\u043a\u043b\u044e\u0447\u0435\u043d\u0430 - "
+                        "\u043d\u0443\u0436\u043d\u043e \u0434\u043e\u043f\u0438\u0441\u0430\u0442\u044c \u0432\u043e\u0440\u043a\u0435\u0440 \u0438 \u043e\u0442\u043a\u0440\u044b\u0442\u044c \u0432\u044b\u0445\u043e\u0434 \u0438\u0437 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0430 \u043d\u0430 :443 \u0432 \u0444\u0430\u0435\u0440\u0432\u043e\u043b\u0435."
+                    ),
+                }
+            ]
+            self.assertIsNone(DialoguePolicy.verify_explanation_clarity(clear_topological_turn))
+
 

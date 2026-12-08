@@ -197,6 +197,10 @@ class TurnCompletionGate:
         if human_voice_issue:
             return {"decision": "continue", "reason": human_voice_issue}
 
+        clarity_issue = DialoguePolicy.verify_explanation_clarity(turn_steps)
+        if clarity_issue:
+            return {"decision": "continue", "reason": clarity_issue}
+
         citation_issue = CitationLinkVerifier.verify_last_response(turn_steps)
         if citation_issue:
             return {"decision": "continue", "reason": citation_issue}
