@@ -1048,4 +1048,63 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             ]
             self.assertIsNone(DialoguePolicy.verify_human_message_drafts(tech_steps, "Check storage usage"))
 
+            # 8. Deliverable Path Visibility Gate (blocks file:/// archive chips and basename-only package replies)
+            zip_chip_turn = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {
+                            "name": "run_command",
+                            "args": {"CommandLine": "rm -f /Users/dev/dist/app-viewer.zip && zip -r /Users/dev/dist/app-viewer.zip app/"},
+                        }
+                    ],
+                },
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Ready archive: [app-viewer.zip](file:///Users/dev/dist/app-viewer.zip)",
+                },
+            ]
+            self.assertIn(
+                "DELIVERABLE PATH VISIBILITY GATE",
+                CitationLinkVerifier.verify_last_response(zip_chip_turn) or "",
+            )
+
+            bare_zip_turn = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {
+                            "name": "run_command",
+                            "args": {"CommandLine": "cd /Users/dev/dist && zip -r app-viewer.zip app/"},
+                        }
+                    ],
+                },
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Ready archive (215 MB): `app-viewer.zip` - send it to your teammate.",
+                },
+            ]
+            self.assertIn(
+                "DELIVERABLE PATH VISIBILITY GATE",
+                CitationLinkVerifier.verify_last_response(bare_zip_turn) or "",
+            )
+
+            visible_posix_zip_turn = [
+                bare_zip_turn[0],
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Ready archive: `/Users/dev/dist/app-viewer.zip`\n1. Unzip `app-viewer.zip`",
+                },
+            ]
+            self.assertIsNone(CitationLinkVerifier.verify_last_response(visible_posix_zip_turn))
+
+            visible_win_zip_turn = [
+                bare_zip_turn[0],
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": r"Ready archive: `C:\Users\dev\dist\app-viewer.zip`",
+                },
+            ]
+            self.assertIsNone(CitationLinkVerifier.verify_last_response(visible_win_zip_turn))
+
 

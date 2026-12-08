@@ -48,6 +48,22 @@ JS_REL_IMPORT_RE = re.compile(
 JS_RESOLVE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".css", ".scss", ".vue", ".svelte")
 
 FILE_LINK_RE = re.compile(r"\]\(file://(?:/|(?=[A-Za-z]:[/\\]))([^)#\s\"'`>]+)")
+MD_FILE_LINK_FULL_RE = re.compile(r"\[([^\]]*)\]\(file://[^)]+\)")
+OPAQUE_DELIVERABLE_EXTENSIONS = frozenset(
+    {
+        ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".7z", ".rar",
+        ".dmg", ".pkg", ".iso", ".exe", ".msi", ".deb", ".rpm", ".apk", ".ipa",
+        ".whl", ".jar", ".war", ".docx", ".xlsx", ".pptx", ".sqlite", ".sqlite3",
+        ".db", ".dump", ".bak", ".ova", ".qcow2",
+    }
+)
+PACKAGE_BUILD_CMD_RE = re.compile(
+    r"\b(?:zip|tar|7z|7za|gzip|bzip2|xz|zstd|hdiutil|pkgbuild|dpkg-deb|rpmbuild|makensis|make_archive|ZipFile)\b"
+)
+ARCHIVE_NAME_TOKEN_RE = re.compile(
+    r"(?:^|[/\\=\s'\"`])([A-Za-z0-9._-]+\.(?:zip|tar(?:\.gz|\.bz2|\.xz|\.zst)?|tgz|7z|rar|dmg|pkg|deb|rpm|exe|msi|apk|ipa))\b",
+    re.IGNORECASE,
+)
 
 
 class LongFileReadGuard:
@@ -285,22 +301,41 @@ class CodeHallucinationScanner:
 
 
 class CitationLinkVerifier:
-    """Checks the final assistant response for hallucinated file:/// links."""
+    """Checks the final assistant response for hallucinated file:/// links and hidden deliverable paths."""
 
     @classmethod
     def verify_last_response(cls, turn_steps: list[dict[str, Any]]) -> str | None:
         saw_delete_cmd = False
         last_response_text = ""
+        built_packages: set[str] = set()
         for step in turn_steps:
             for tc in step.get("tool_calls") or ():
-                if isinstance(tc, dict) and tc.get("name") == "run_command":
-                    cmd = str(_unwrap_args(tc.get("args")).get("CommandLine") or "")
+                if not isinstance(tc, dict):
+                    continue
+                tname = str(tc.get("name") or "")
+                targs = _unwrap_args(tc.get("args"))
+                if tname == "run_command":
+                    cmd = str(targs.get("CommandLine") or "")
                     if re.search(r"\b(?:rm|unlink|git\s+rm|mv)\b", cmd):
                         saw_delete_cmd = True
+                    if PACKAGE_BUILD_CMD_RE.search(cmd):
+                        for m_pkg in ARCHIVE_NAME_TOKEN_RE.finditer(cmd):
+                            built_packages.add(m_pkg.group(1))
+                elif tname == "write_file":
+                    wpath = str(targs.get("Path") or "").strip()
+                    if os.path.splitext(wpath.lower())[1] in OPAQUE_DELIVERABLE_EXTENSIONS:
+                        built_packages.add(os.path.basename(wpath))
             if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
                 last_response_text = str(step.get("content") or "")
 
-        if not last_response_text or saw_delete_cmd:
+        if not last_response_text:
+            return None
+
+        deliverable_err = cls._verify_deliverable_paths_visible(last_response_text, built_packages)
+        if deliverable_err:
+            return deliverable_err
+
+        if saw_delete_cmd:
             return None
 
         for match in FILE_LINK_RE.finditer(last_response_text):
@@ -324,6 +359,38 @@ class CitationLinkVerifier:
                     f"ANTI-HALLUCINATION CITATION GATE: Your response cites 'file:///{unquoted}', which does "
                     "NOT exist on disk. Verify the real file path before replying."
                 )
+        return None
+
+    @staticmethod
+    def _verify_deliverable_paths_visible(
+        last_response_text: str, built_packages: set[str]
+    ) -> str | None:
+        for match in FILE_LINK_RE.finditer(last_response_text):
+            unquoted = urllib.parse.unquote(match.group(1).replace("\\", "/").lstrip("/"))
+            is_win_drive = bool(re.match(r"^[A-Za-z]:/", unquoted))
+            display_path = unquoted if is_win_drive else ("/" + unquoted)
+            base_name = os.path.basename(display_path)
+            _, ext = os.path.splitext(base_name.lower())
+            if ext in OPAQUE_DELIVERABLE_EXTENSIONS:
+                return (
+                    f"DELIVERABLE PATH VISIBILITY GATE: Never wrap archives, binaries, installers, or office "
+                    f"packages ('{base_name}') in '[...](file:///...)' links - the chat UI collapses 'file:///' "
+                    "links into opaque file chips that hide the folder path on disk and cannot open binary "
+                    "archives in the code editor. Show the full absolute filesystem path visibly in plain "
+                    f"inline code backticks instead: '`{display_path}`'."
+                )
+
+        if built_packages:
+            visible_text = MD_FILE_LINK_FULL_RE.sub(r"\1", last_response_text)
+            for pkg_name in sorted(built_packages):
+                if re.search(r"(?<![\w.-])" + re.escape(pkg_name) + r"(?![\w.-])", visible_text):
+                    if not re.search(r"[/\\]" + re.escape(pkg_name) + r"(?![\w.-])", visible_text):
+                        return (
+                            f"DELIVERABLE PATH VISIBILITY GATE: You built and referenced package '{pkg_name}' "
+                            "by basename only without showing its directory path on disk. Print the full "
+                            f"absolute filesystem path visibly in inline code backticks (e.g. '`/full/path/to/{pkg_name}`') "
+                            "so the user can locate or share it immediately."
+                        )
         return None
 
 
