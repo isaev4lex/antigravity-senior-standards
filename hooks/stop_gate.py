@@ -86,34 +86,16 @@ class TurnCompletionGate:
     """Audits the current turn's trajectory and modified files before allowing the agent to finish."""
 
     OPT_OUT_PHRASES = (
-        "\u043d\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0439",
-        "\u0441\u0430\u043c \u043f\u0440\u043e\u0432\u0435\u0440\u044e",
-        "\u0431\u0435\u0437 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438",
-        "\u0442\u043e\u043b\u044c\u043a\u043e \u043a\u043e\u0434",
+        "\u043d\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0439", "\u0441\u0430\u043c \u043f\u0440\u043e\u0432\u0435\u0440\u044e",
+        "\u0431\u0435\u0437 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438", "\u0442\u043e\u043b\u044c\u043a\u043e \u043a\u043e\u0434",
     )
-
     EXPLICIT_VISUAL_QA_PHRASES = (
-        "\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435",
-        "\u043f\u043e\u0441\u043c\u043e\u0442\u0440\u0438 \u0433\u043b\u0430\u0437\u0430\u043c\u0438",
-        "\u0441\u0434\u0435\u043b\u0430\u0439 \u0441\u043a\u0440\u0438\u043d\u0448\u043e\u0442",
-        "\u043f\u0440\u043e\u043a\u043b\u0438\u043a\u0430\u0439",
-        "check in browser",
-        "verify visually",
+        "\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435", "\u043f\u043e\u0441\u043c\u043e\u0442\u0440\u0438 \u0433\u043b\u0430\u0437\u0430\u043c\u0438",
+        "\u0441\u0434\u0435\u043b\u0430\u0439 \u0441\u043a\u0440\u0438\u043d\u0448\u043e\u0442", "\u043f\u0440\u043e\u043a\u043b\u0438\u043a\u0430\u0439", "check in browser", "verify visually",
     )
-
     KEEP_DAEMON_OPT_IN_PHRASES = (
-        "leave running",
-        "keep running",
-        "start server",
-        "dev server",
-        "run server",
-        "daemon",
-        "background",
-        "\u043e\u0441\u0442\u0430\u0432\u044c \u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c",
-        "\u0437\u0430\u043f\u0443\u0441\u0442\u0438 \u0441\u0435\u0440\u0432\u0435\u0440",
-        "\u043f\u043e\u0434\u043d\u0438\u043c\u0438 \u0441\u0435\u0440\u0432\u0435\u0440",
-        "\u0432 \u0444\u043e\u043d",
-        "\u0434\u0435\u043c\u043e\u043d",
+        "leave running", "keep running", "start server", "dev server", "run server", "daemon", "background",
+        "\u043e\u0441\u0442\u0430\u0432\u044c \u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c", "\u0437\u0430\u043f\u0443\u0441\u0442\u0438 \u0441\u0435\u0440\u0432\u0435\u0440", "\u043f\u043e\u0434\u043d\u0438\u043c\u0438 \u0441\u0435\u0440\u0432\u0435\u0440", "\u0432 \u0444\u043e\u043d", "\u0434\u0435\u043c\u043e\u043d",
     )
 
     @classmethod
@@ -155,53 +137,34 @@ class TurnCompletionGate:
             for mod_path in state.modified_files:
                 fp_issue = AiFootprintPolicy.audit_file_on_disk(mod_path, raw_user_input)
                 if fp_issue:
-                    return {"decision": "continue", "reason": fp_issue}
+                    return cls._continue_preserving_reply(fp_issue, turn_steps)
             static_issue = AstAndVulnerabilityScanner.audit_files(state.modified_files)
             if static_issue:
-                return {"decision": "continue", "reason": static_issue}
+                return cls._continue_preserving_reply(static_issue, turn_steps)
 
         infra_reply_issue = InfraSecurityPolicy.verify_reply_commands(turn_steps)
         if infra_reply_issue:
-            return {"decision": "continue", "reason": infra_reply_issue}
+            return cls._continue_preserving_reply(infra_reply_issue, turn_steps)
 
         slash_handoff_issue = SlashCommandAutoRouter.verify_no_slash_command_buck_passing(turn_steps, raw_user_input)
         if slash_handoff_issue:
-            return {"decision": "continue", "reason": slash_handoff_issue}
+            return cls._continue_preserving_reply(slash_handoff_issue, turn_steps)
 
         if high_context:
             if state.needs_chrome_detach and not is_worker:
-                return {
-                    "decision": "continue",
-                    "reason": (
-                        "SENIOR-STANDARDS CHROME CLEANUP GATE: Call chrome_detach({}) as your final browser "
-                        "step so the active HUD clears cleanly."
-                    ),
-                }
+                BrowserWorkflowPolicy.auto_detach_turn_tabs(state.active_chrome_tabs, expanded)
             return {"decision": "allow"}
 
-        flattery_issue = DialoguePolicy.verify_last_response_no_flattery(turn_steps)
-        if flattery_issue:
-            return {"decision": "continue", "reason": flattery_issue}
-
-        warning_issue = DialoguePolicy.verify_disruptive_command_warnings(turn_steps)
-        if warning_issue:
-            return {"decision": "continue", "reason": warning_issue}
-
-        human_voice_issue = DialoguePolicy.verify_human_message_drafts(turn_steps, raw_user_input)
-        if human_voice_issue:
-            return {"decision": "continue", "reason": human_voice_issue}
-
-        clarity_issue = DialoguePolicy.verify_explanation_clarity(turn_steps)
-        if clarity_issue:
-            return {"decision": "continue", "reason": clarity_issue}
-
-        stalling_issue = DialoguePolicy.verify_no_permission_stalling(turn_steps, raw_user_input)
-        if stalling_issue:
-            return {"decision": "continue", "reason": stalling_issue}
-
-        citation_issue = CitationLinkVerifier.verify_last_response(turn_steps)
-        if citation_issue:
-            return {"decision": "continue", "reason": citation_issue}
+        for issue in (
+            DialoguePolicy.verify_last_response_no_flattery(turn_steps),
+            DialoguePolicy.verify_disruptive_command_warnings(turn_steps),
+            DialoguePolicy.verify_human_message_drafts(turn_steps, raw_user_input),
+            DialoguePolicy.verify_explanation_clarity(turn_steps),
+            DialoguePolicy.verify_no_permission_stalling(turn_steps, raw_user_input),
+            CitationLinkVerifier.verify_last_response(turn_steps),
+        ):
+            if issue:
+                return cls._continue_preserving_reply(issue, turn_steps)
 
         return cls._evaluate_runtime_completion_gates(
             state, turn_steps, raw_user_input, latest_tokens, is_worker=is_worker, transcript_path=expanded
@@ -223,78 +186,48 @@ class TurnCompletionGate:
 
         if not skip_verification and state.last_code_edit_idx is not None:
             if state.last_code_verify_idx is None or state.last_code_verify_idx < state.last_code_edit_idx:
-                return {
-                    "decision": "continue",
-                    "reason": (
-                        f"SENIOR-STANDARDS CODE VERIFICATION GATE: You modified code file "
-                        f"'{state.last_edited_code_file}' without running any syntax, unit, resilience, or "
-                        "live verification check AFTER your final code edit. Verify your final changes "
-                        "end-to-end before reporting done."
-                    ),
-                }
+                return cls._continue_preserving_reply(
+                    f"SENIOR-STANDARDS CODE VERIFICATION GATE: You modified code file '{state.last_edited_code_file}' "
+                    "without running any syntax, unit, resilience, or live verification check AFTER your final code "
+                    "edit. Verify your final changes end-to-end before reporting done.",
+                    turn_steps,
+                )
 
         if not skip_verification and state.last_ui_edit_idx is not None:
             if state.last_visual_inspect_idx is None or state.last_visual_inspect_idx < state.last_ui_edit_idx:
-                has_bridge = os.path.isdir(os.path.expanduser("~/.gemini/config/plugins/chrome-bridge"))
-                tool_hint = (
-                    "Use 'chrome-bridge_local_chrome' MCP directly (NEVER ad-hoc Playwright/Puppeteer or the "
-                    "isolated 'browser' subagent): chrome_open_tab -> chrome_cdp('Emulation.setDeviceMetricsOverride', "
-                    "{width: 1440, height: 900, deviceScaleFactor: 2, mobile: false}) & {width: 390, height: 844, "
-                    "deviceScaleFactor: 2, mobile: true} -> chrome_eval(audit_dom_geometry.js) -> "
-                    "chrome_screenshot(format='png', savePath=...) + read_file -> "
-                    "chrome_cdp('Emulation.clearDeviceMetricsOverride', {}) + chrome_detach({})"
-                    if has_bridge
-                    else "Render the live UI at BOTH Desktop (1440px) AND Mobile (390px) widths, run "
-                    "product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all 15 defect counts === 0), "
-                    "capture UNBLURRED 2x screenshots, and inspect them via read_file"
-                )
-                return {
-                    "decision": "continue",
-                    "reason": (
-                        f"SENIOR-STANDARDS VISUAL QA GATE: You modified UI file '{state.last_edited_ui_file}' "
-                        f"without inspecting rendered 1440px + 390px screenshots AFTER your final UI edit. "
-                        f"{tool_hint} before reporting done."
-                    ),
-                }
+                return cls._continue_preserving_reply(cls._visual_qa_gate_reason(state.last_edited_ui_file), turn_steps)
 
         allow_persistent_daemon = any(p in last_user_input for p in cls.KEEP_DAEMON_OPT_IN_PHRASES)
         if not allow_persistent_daemon and state.last_daemon_start_idx is not None:
             if state.last_task_kill_idx is None or state.last_task_kill_idx < state.last_daemon_start_idx:
-                return {
-                    "decision": "continue",
-                    "reason": (
-                        "SENIOR-STANDARDS ZOMBIE TASK GATE: You started an IsDaemon=true background "
-                        "task in this turn and never stopped it. Call manage_task(Action='list') and "
-                        "manage_task(Action='kill') on temporary background tasks before finishing so "
-                        "no zombie process is left running."
-                    ),
-                }
+                return cls._continue_preserving_reply(
+                    "SENIOR-STANDARDS ZOMBIE TASK GATE: You started an IsDaemon=true background task in this turn and "
+                    "never stopped it. Call manage_task(Action='list') and manage_task(Action='kill') on temporary "
+                    "background tasks before finishing so no zombie process is left running.",
+                    turn_steps,
+                )
 
         human_blocked = cls._last_response_reports_human_blocker(turn_steps)
         if not skip_verification and state.chrome_filled_form and state.invalid_form_tabs and not human_blocked:
-            return {
-                "decision": "continue",
-                "reason": (
-                    "SENIOR-STANDARDS FORM VALIDATION GATE: Open form snapshot(s) still contain unresolved validation "
-                    "errors ('(invalid)' controls or required-field messages). Fix every invalid combobox, paired "
-                    "country-code + local-phone field, and truncated autocomplete input (click [role='option'] items "
-                    "directly, omit duplicate '+country_code' from split Phone inputs), re-verify clean state via "
-                    "chrome_read_page, and call chrome_detach({}) before finishing."
-                ),
-            }
+            return cls._continue_preserving_reply(
+                "SENIOR-STANDARDS FORM VALIDATION GATE: Open form snapshot(s) still contain unresolved validation "
+                "errors ('(invalid)' controls or required-field messages). Fix every invalid combobox, paired "
+                "country-code + local-phone field, and truncated autocomplete input (click [role='option'] items "
+                "directly, omit duplicate '+country_code' from split Phone inputs), re-verify clean state via "
+                "chrome_read_page, and call chrome_detach({}) before finishing.",
+                turn_steps,
+            )
 
         if not skip_verification and state.unverified_submit_tabs and not human_blocked:
             tabs_csv = ", ".join(str(t) for t in sorted(state.unverified_submit_tabs))
-            return {
-                "decision": "continue",
-                "reason": (
-                    f"SENIOR-STANDARDS POST-SUBMIT VERIFICATION GATE: You clicked an action/submit button on filled "
-                    f"form tabId(s) [{tabs_csv}] without reading the post-click page state! Call chrome_read_page or "
-                    "chrome_get_page_text on each submitted tab to verify 0 '(invalid)' errors remain, complete any "
-                    "follow-up Review/Submit/verification-code wizard screen, and confirm an explicit receipt before "
-                    "counting the submission as delivered."
-                ),
-            }
+            return cls._continue_preserving_reply(
+                f"SENIOR-STANDARDS POST-SUBMIT VERIFICATION GATE: You clicked an action/submit button on filled form "
+                f"tabId(s) [{tabs_csv}] without reading the post-click page state! Call chrome_read_page or "
+                "chrome_get_page_text on each submitted tab to verify 0 '(invalid)' errors remain, complete any "
+                "follow-up Review/Submit/verification-code wizard screen, and confirm an explicit receipt before "
+                "counting the submission as delivered.",
+                turn_steps,
+            )
 
         if not is_worker:
             campaign_cont = CampaignExecutionPolicy.evaluate_exhaustive_stop(
@@ -303,15 +236,6 @@ class TurnCompletionGate:
             if campaign_cont is not None:
                 return campaign_cont
 
-        if state.needs_chrome_detach and not is_worker:
-            return {
-                "decision": "continue",
-                "reason": (
-                    "SENIOR-STANDARDS CHROME CLEANUP GATE: Call chrome_detach({}) as your final browser step so "
-                    "the debugging banner and active HUD clear cleanly."
-                ),
-            }
-
         if (
             not skip_verification
             and state.chrome_inspected_page
@@ -319,34 +243,99 @@ class TurnCompletionGate:
             and not state.chrome_typed_in_page
             and cls._last_response_claims_ui_absence(turn_steps)
         ):
-            return {
-                "decision": "continue",
-                "reason": (
-                    "SENIOR-STANDARDS UI SEARCH EXHAUSTION GATE: You claimed a field, form, or capability is "
-                    "absent/unavailable on the inspected website while the page exposes an on-page search bar "
-                    "that you NEVER used (0 chrome_type calls). Click the site's search bar and run 2-3 short "
-                    "root-word queries in the page's native UI language (plus check Actions/Services menus), "
-                    "then chrome_detach({}) before concluding whether it exists."
-                ),
-            }
+            return cls._continue_preserving_reply(
+                "SENIOR-STANDARDS UI SEARCH EXHAUSTION GATE: You claimed a field, form, or capability is "
+                "absent/unavailable on the inspected website while the page exposes an on-page search bar that you "
+                "NEVER used (0 chrome_type calls). Click the site's search bar and run 2-3 short root-word queries "
+                "in the page's native UI language (plus check Actions/Services menus), then chrome_detach({}) before "
+                "concluding whether it exists.",
+                turn_steps,
+            )
 
         if (
             not skip_verification
             and not state.has_inspection_tool_call
             and RootCausePolicy.is_recurring_failure_prompt(raw_user_input)
         ):
-            return {
-                "decision": "continue",
-                "reason": (
-                    "SENIOR-STANDARDS RECURRING-BUG AUDIT GATE: The user reported a recurring or multi-time bug "
-                    "and you answered from memory with ZERO code/system inspection tool calls. Never assume your "
-                    "earlier patch already covered every path: map and inspect ALL sibling callers, background "
-                    "tasks, concurrency locks (TOCTOU), and UI state indicators touching that resource across the "
-                    "codebase before replying."
-                ),
-            }
+            return cls._continue_preserving_reply(
+                "SENIOR-STANDARDS RECURRING-BUG AUDIT GATE: The user reported a recurring or multi-time bug and you "
+                "answered from memory with ZERO code/system inspection tool calls. Never assume your earlier patch "
+                "already covered every path: map and inspect ALL sibling callers, background tasks, concurrency locks "
+                "(TOCTOU), and UI state indicators touching that resource across the codebase before replying.",
+                turn_steps,
+            )
+
+        swallowed_issue = None if is_worker else cls._swallowed_answer_issue(turn_steps)
+        if swallowed_issue:
+            return {"decision": "continue", "reason": swallowed_issue}
+
+        if state.needs_chrome_detach and not is_worker:
+            BrowserWorkflowPolicy.auto_detach_turn_tabs(state.active_chrome_tabs, transcript_path)
 
         return {"decision": "allow"}
+
+    @staticmethod
+    def _visual_qa_gate_reason(edited_ui_file: str) -> str:
+        has_bridge = os.path.isdir(os.path.expanduser("~/.gemini/config/plugins/chrome-bridge"))
+        tool_hint = (
+            "Use 'chrome-bridge_local_chrome' MCP directly (NEVER ad-hoc Playwright/Puppeteer or the isolated "
+            "'browser' subagent): chrome_open_tab -> chrome_cdp('Emulation.setDeviceMetricsOverride', {width: 1440, "
+            "height: 900, deviceScaleFactor: 2, mobile: false}) & {width: 390, height: 844, deviceScaleFactor: 2, "
+            "mobile: true} -> chrome_eval(audit_dom_geometry.js) -> chrome_screenshot(format='png', savePath=...) + "
+            "read_file -> chrome_cdp('Emulation.clearDeviceMetricsOverride', {}) + chrome_detach({})"
+            if has_bridge
+            else "Render the live UI at BOTH Desktop (1440px) AND Mobile (390px) widths, run "
+            "product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all 15 defect counts === 0), capture "
+            "UNBLURRED 2x screenshots, and inspect them via read_file"
+        )
+        return (
+            f"SENIOR-STANDARDS VISUAL QA GATE: You modified UI file '{edited_ui_file}' without inspecting rendered "
+            f"1440px + 390px screenshots AFTER your final UI edit. {tool_hint} before reporting done."
+        )
+
+    @staticmethod
+    def _continue_preserving_reply(reason: str, turn_steps: list[dict[str, Any]]) -> dict[str, str]:
+        prior_max = max(
+            (len(str(s.get("content") or "").strip()) for s in turn_steps if s.get("type") == "PLANNER_RESPONSE"),
+            default=0,
+        )
+        if prior_max >= 240:
+            reason = (
+                f"{reason} UI STREAM COALESCING RULE: Continuing this turn collapses your earlier messages into the "
+                "hidden steps drawer - after completing this check, your new final response MUST include your "
+                "complete, self-contained answer for the user (never end with a short 'Done / Verified' stub)."
+            )
+        return {"decision": "continue", "reason": reason}
+
+    @classmethod
+    def _swallowed_answer_issue(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+        last_gate_idx = -1
+        for idx, step in enumerate(turn_steps):
+            if cls._is_stop_gate_system_message(step):
+                last_gate_idx = idx
+        if last_gate_idx < 0:
+            return None
+        pre_max = max(
+            (
+                len(str(s.get("content") or "").strip())
+                for s in turn_steps[:last_gate_idx]
+                if s.get("type") == "PLANNER_RESPONSE"
+            ),
+            default=0,
+        )
+        final_len = 0
+        for step in reversed(turn_steps[last_gate_idx + 1 :]):
+            if step.get("type") == "PLANNER_RESPONSE":
+                final_len = len(str(step.get("content") or "").strip())
+                break
+        if pre_max >= 500 and 0 < final_len < 240 and final_len * 3 < pre_max:
+            return (
+                f"SENIOR-STANDARDS FINAL-ANSWER VISIBILITY GATE: Your main {pre_max}-char answer was emitted before "
+                "a Stop-hook continuation and is now hidden inside Antigravity's collapsed steps drawer, while your "
+                f"final visible message is only {final_len} chars. Output your complete, self-contained final answer "
+                "now so the user sees all findings and tables directly without clicking to expand hidden steps."
+            )
+        return None
 
     @classmethod
     def _collect_turn_state(cls, turn_steps: list[dict[str, Any]]) -> TurnAuditState:
@@ -435,13 +424,15 @@ class TurnCompletionGate:
         return False
 
     @staticmethod
-    def _count_prior_stop_gates(turn_steps: list[dict[str, Any]]) -> int:
-        count = 0
-        for step in turn_steps:
-            content = str(step.get("content") or "")
-            if step.get("type") == "SYSTEM_MESSAGE" and "SENIOR-STANDARDS" in content and MANDATE_TAG not in content:
-                count += 1
-        return count
+    def _is_stop_gate_system_message(step: dict[str, Any]) -> bool:
+        if step.get("type") != "SYSTEM_MESSAGE":
+            return False
+        content = str(step.get("content") or "")
+        return "Stop hook blocked termination:" in content or ("SENIOR-STANDARDS" in content and MANDATE_TAG not in content)
+
+    @classmethod
+    def _count_prior_stop_gates(cls, turn_steps: list[dict[str, Any]]) -> int:
+        return sum(1 for step in turn_steps if cls._is_stop_gate_system_message(step))
 
     @staticmethod
     def _latest_context_tokens(turn_steps: list[dict[str, Any]]) -> int:

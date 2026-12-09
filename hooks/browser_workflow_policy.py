@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
+import sys
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -524,6 +526,54 @@ class BrowserWorkflowPolicy:
             if is_user_turn_boundary(step):
                 last_user = idx
         return steps[last_user + 1 :] if last_user >= 0 else steps
+
+    @staticmethod
+    def auto_detach_turn_tabs(
+        active_tabs: set[int],
+        transcript_path: str = "",
+        *,
+        socket_path: str = "",
+        token_path: str = "",
+    ) -> bool:
+        if not active_tabs or sys.platform == "win32" or not hasattr(socket, "AF_UNIX"):
+            return False
+        if not socket_path:
+            norm_tp = os.path.abspath(os.path.expanduser(transcript_path)).replace("\\", "/")
+            if "/.gemini/antigravity/brain/" not in norm_tp:
+                return False
+            runtime_dir = os.path.join(os.path.expanduser("~"), ".gemini", "chrome-bridge")
+            socket_path = os.path.join(runtime_dir, "bridge.sock")
+            token_path = os.path.join(runtime_dir, "secret.token")
+        if os.path.islink(socket_path) or os.path.islink(token_path):
+            return False
+        if not os.path.exists(socket_path) or not os.path.isfile(token_path):
+            return False
+        try:
+            with open(token_path, "r", encoding="utf-8") as fh:
+                token = fh.read().strip()
+        except OSError:
+            return False
+        if not token:
+            return False
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(0.25)
+        try:
+            sock.connect(socket_path)
+            sock.sendall((json.dumps({"type": "auth", "token": token}) + "\n").encode("utf-8"))
+            if "auth_ok" not in sock.recv(4096).decode("utf-8", errors="replace"):
+                return False
+            for tid in sorted(active_tabs):
+                req = {"type": "req", "id": f"stop_d_{tid}", "action": "detach", "params": {"tabId": tid}, "timeoutMs": 1200}
+                sock.sendall((json.dumps(req) + "\n").encode("utf-8"))
+                sock.recv(4096)
+            return True
+        except OSError:
+            return False
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
 
 
 BrowserAndWorkspacePolicy = BrowserWorkflowPolicy

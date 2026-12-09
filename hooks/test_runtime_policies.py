@@ -202,17 +202,23 @@ class TestDialogueAndLiveSteerPolicies(unittest.TestCase):
             with open(tpath, "w", encoding="utf-8") as tf:
                 tf.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Fix"}) + "\n")
                 tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Checking files.", "tool_calls": [{"name": "read_file"}]}) + "\n")
-                for _ in range(2):
+                for _ in range(5):
                     tf.write(json.dumps({"type": "GENERIC", "content": "ok"}) + "\n")
                     tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "read_file"}]}) + "\n")
             self.assertTrue(DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath}).allowed)
 
             with open(tpath, "a", encoding="utf-8") as tf:
-                tf.write(json.dumps({"type": "GENERIC", "content": "ok"}) + "\n")
-                tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "read_file"}]}) + "\n")
-            blocked_silent = DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath})
-            self.assertFalse(blocked_silent.allowed)
-            self.assertIn("DIALOGUE GATE", blocked_silent.reason)
+                tf.write(
+                    json.dumps(
+                        {
+                            "type": "SYSTEM_MESSAGE",
+                            "content": "Stop hook blocked termination: SENIOR-STANDARDS CODE VERIFICATION GATE: run tests.",
+                        }
+                    )
+                    + "\n"
+                )
+                tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "run_command"}]}) + "\n")
+            self.assertTrue(DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath}).allowed)
 
             # research and principal-auditor retain full inherit frontier intelligence; browser uses flash
             v_research = TokenEfficiencyPolicy.evaluate_subagent_cost(
@@ -2064,6 +2070,139 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 {"lastUserInput": "Is everything working?", "transcriptPath": e2e_tr}
             )["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("END-TO-END PRODUCTION SINK & STAKEHOLDER-VIEW VERIFICATION MANDATE", e2e_inj)
+
+            # Silent Chrome detach on Stop + Final-Answer Visibility Gate (prevents collapsed answers behind steps drawer)
+            from browser_workflow_policy import BrowserWorkflowPolicy
+            import socket
+            import sys
+            import threading
+
+            chrome_tr = os.path.join(tmp, "chrome_no_collapse.jsonl")
+            full_report = "Detailed Colab compute-unit breakdown table and root-cause analysis. " * 12
+            with open(chrome_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Check Colab"}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Checking Colab tabs.",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {
+                                        "ServerName": "chrome-bridge_local_chrome",
+                                        "ToolName": "chrome_read_page",
+                                        "Arguments": {"tabId": 3101},
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "GENERIC", "content": '{"tabId":3101,"title":"Colab"}'}) + "\n")
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": full_report}) + "\n")
+            self.assertEqual(
+                TurnCompletionGate.evaluate_stop(
+                    {
+                        "terminationReason": "NO_TOOL_CALL",
+                        "fullyIdle": True,
+                        "transcriptPath": chrome_tr,
+                        "lastUserInput": "Check Colab",
+                    }
+                ).get("decision"),
+                "allow",
+            )
+
+            if sys.platform != "win32" and hasattr(socket, "AF_UNIX"):
+                sock_base = "/tmp" if os.path.isdir("/tmp") else None
+                with tempfile.TemporaryDirectory(dir=sock_base) as sdir:
+                    spath = os.path.join(sdir, "b.sock")
+                    tokpath = os.path.join(sdir, "s.tok")
+                    with open(tokpath, "w", encoding="utf-8") as tf:
+                        tf.write("unit-secret-token\n")
+                    received_reqs: list[dict[str, object]] = []
+                    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    srv.bind(spath)
+                    srv.listen(1)
+
+                    def _serve() -> None:
+                        try:
+                            conn, _ = srv.accept()
+                            with conn:
+                                buf = ""
+                                while True:
+                                    chunk = conn.recv(4096)
+                                    if not chunk:
+                                        break
+                                    buf += chunk.decode("utf-8")
+                                    while "\n" in buf:
+                                        line, buf = buf.split("\n", 1)
+                                        if not line.strip():
+                                            continue
+                                        msg = json.loads(line)
+                                        if msg.get("type") == "auth":
+                                            conn.sendall(b'{"type":"auth_ok"}\n')
+                                        elif msg.get("type") == "req":
+                                            received_reqs.append(msg)
+                                            conn.sendall((json.dumps({"type": "res", "id": msg["id"], "ok": True}) + "\n").encode("utf-8"))
+                        finally:
+                            srv.close()
+
+                    th = threading.Thread(target=_serve, daemon=True)
+                    th.start()
+                    ok = BrowserWorkflowPolicy.auto_detach_turn_tabs({3101, 3102}, socket_path=spath, token_path=tokpath)
+                    th.join(timeout=1.0)
+                    self.assertTrue(ok)
+                    self.assertEqual([r["params"]["tabId"] for r in received_reqs], [3101, 3102])
+
+            swallow_tr = os.path.join(tmp, "swallowed_reply.jsonl")
+            with open(swallow_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Explain tables"}) + "\n")
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": full_report}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "SYSTEM_MESSAGE",
+                            "content": "Stop hook blocked termination: SENIOR-STANDARDS CODE VERIFICATION GATE: run tests.",
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Tests passed, all done."}) + "\n")
+            swallow_res = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "transcriptPath": swallow_tr,
+                    "lastUserInput": "Explain tables",
+                }
+            )
+            self.assertEqual(swallow_res.get("decision"), "continue")
+            self.assertIn("FINAL-ANSWER VISIBILITY GATE", str(swallow_res.get("reason")))
+
+            with open(swallow_tr, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "SYSTEM_MESSAGE",
+                            "content": f"Stop hook blocked termination: {swallow_res.get('reason')}",
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": full_report}) + "\n")
+            self.assertEqual(
+                TurnCompletionGate.evaluate_stop(
+                    {
+                        "terminationReason": "NO_TOOL_CALL",
+                        "fullyIdle": True,
+                        "transcriptPath": swallow_tr,
+                        "lastUserInput": "Explain tables",
+                    }
+                ).get("decision"),
+                "allow",
+            )
 
 
 

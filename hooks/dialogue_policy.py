@@ -2,8 +2,8 @@
 Enforces transparent, Claude-style step-by-step communication:
 1. First tool-calling response after USER_INPUT MUST include visible plain-language text
    stating what is being checked/done first (never start working in silence).
-2. Never run 3+ consecutive tool-calling rounds in silence - require a brief 1-2 sentence
-   progress/finding update on phase transitions.
+2. Background-task wakeups report live task progress/outcome alongside the next tool call,
+   while mid-turn thinking tool chains execute uninterrupted without deadlocking.
 3. Zero sycophantic praise or flattery openers in both tool steps and final replies.
 """
 from __future__ import annotations
@@ -16,7 +16,6 @@ from typing import Any
 from models import EM_DASH_CHAR, GateVerdict, is_background_worker_agent, is_user_turn_boundary
 
 MAX_TAIL_BYTES = 1048576
-MAX_CONSECUTIVE_SILENT_PLANNER_STEPS = 2
 QUOTED_SPAN_RE = re.compile(r"(`[^`]*`|\"[^\"]*\"|'[^']*'|\u00ab[^\u00bb]*\u00bb)")
 
 SYCOPHANTIC_OPENERS = (
@@ -125,20 +124,6 @@ class DialoguePolicy:
                 "DIALOGUE GATE: A background task just completed or hit its progress watchdog. Never "
                 "continue silently after a task wakeup - write 1-2 plain sentences reporting live task "
                 "progress or outcome alongside your next tool call.",
-            )
-
-        trailing_silent = 0
-        for ps in reversed(planner_steps):
-            if str(ps.get("content") or "").strip():
-                break
-            trailing_silent += 1
-
-        if trailing_silent > MAX_CONSECUTIVE_SILENT_PLANNER_STEPS:
-            return GateVerdict(
-                False,
-                "DIALOGUE GATE: Do not execute 3+ tool rounds in silence. Output 1-2 short, plain "
-                "sentences in '[finding/fact] -> [what it proves or rules out] -> [next check]' format "
-                "(zero flattery) alongside your tool call.",
             )
 
         return GateVerdict(True)
@@ -607,7 +592,9 @@ class DialoguePolicy:
 
     NON_TASK_SYSTEM_NOTICES = (
         "[CHROME_SIDE_PANEL_CONTEXT]",
-        "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]",
+        "[SENIOR_STANDARDS_",
+        "Stop hook blocked termination:",
+        "Pre-tool hook",
         "Plan mode is off:",
         "Plan mode is on:",
         "[Notice] All your subagents and background tasks have been stopped",
