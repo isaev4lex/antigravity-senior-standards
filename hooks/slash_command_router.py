@@ -18,20 +18,12 @@ from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, PAUS
 MAX_SKILL_FRONTMATTER_BYTES = 2048
 MAX_SKILL_PRELOAD_CHARS = 8800
 MAX_DYNAMIC_SKILLS_PER_TURN = 2
-COMPACT_ADVISORY_TOKEN_THRESHOLD = 185000
+COMPACT_ADVISORY_TOKEN_THRESHOLD = 165000
 
 INTERNAL_SKIP_SKILLS = frozenset(
     {
-        "security-review",
-        "product-ui-ux-qa",
-        "production-engineering",
-        "project-guru",
-        "conversations",
-        "swarm_monitor",
-        "swarm_pane",
-        "swarm_narrator",
-        "native_swarm",
-        "chrome-bridge",
+        "security-review", "product-ui-ux-qa", "production-engineering", "project-guru", "conversations",
+        "swarm_monitor", "swarm_pane", "swarm_narrator", "native_swarm", "chrome-bridge",
     }
 )
 
@@ -144,38 +136,19 @@ PROJECT_GURU_RE = re.compile(
 )
 
 BOOST_DEEP_REASONING_RE = re.compile(
-    r"(?:"
-    r"\b(?:race\s+condition|deadlock|livelock|heisenbug|toctou|memory\s+leak|fd\s+leak|"
-    r"socket\s+leak|data\s+corruption|split[- ]brain|intermittent\s+(?:crash|hang|deadlock|failure)|"
-    r"flaky\s+concurrency)\b|"
-    r"\b(?:\u0433\u043e\u043d\u043a\w+\s+(?:\u043f\u043e\u0442\u043e\u043a\w*|\u0437\u0430\u043f\u0440\u043e\u0441\w*|\u0434\u0430\u043d\u043d\w*)|"
-    r"\u0434\u0435\u0434\u043b\u043e\u043a\w*|\u0432\u0437\u0430\u0438\u043c\u043e\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u043a\w*|"
-    r"\u0443\u0442\u0435\u0447\u043a\w+\s+(?:\u043f\u0430\u043c\u044f\u0442\w*|\u0441\u043e\u043a\u0435\u0442\w*|\u0434\u0435\u0441\u043a\u0440\u0438\u043f\u0442\u043e\u0440\w*)|"
-    r"\u043f\u043b\u0430\u0432\u0430\u044e\u0449\w+\s+(?:\u0431\u0430\u0433\w*|\u043a\u0440\u0430\u0448\w*|\u0437\u0430\u0432\u0438\u0441\u0430\u043d\w*))\b"
-    r")",
+    r"(?:\b(?:race\s+condition|deadlock|livelock|heisenbug|toctou|memory\s+leak|fd\s+leak|socket\s+leak|data\s+corruption|split[- ]brain|intermittent\s+(?:crash|hang|deadlock|failure)|flaky\s+concurrency)\b|"
+    r"\b(?:\u0433\u043e\u043d\u043a\w+\s+(?:\u043f\u043e\u0442\u043e\u043a\w*|\u0437\u0430\u043f\u0440\u043e\u0441\w*|\u0434\u0430\u043d\u043d\w*)|\u0434\u0435\u0434\u043b\u043e\u043a\w*|\u0432\u0437\u0430\u0438\u043c\u043e\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u043a\w*|"
+    r"\u0443\u0442\u0435\u0447\u043a\w+\s+(?:\u043f\u0430\u043c\u044f\u0442\w*|\u0441\u043e\u043a\u0435\u0442\w*|\u0434\u0435\u0441\u043a\u0440\u0438\u043f\u0442\u043e\u0440\w*)|\u043f\u043b\u0430\u0432\u0430\u044e\u0449\w+\s+(?:\u0431\u0430\u0433\w*|\u043a\u0440\u0430\u0448\w*|\u0437\u0430\u0432\u0438\u0441\u0430\u043d\w*))\b)",
     re.IGNORECASE,
 )
-
 PLAN_FIRST_EXPLICIT_RE = re.compile(
-    r"(?:"
-    r"\b(?:do\s+not|don'?t)\s+(?:edit|change|modify|write)\s+(?:any\s+)?(?:code|files)\s+yet\b[\s\S]{0,60}?\bplan\b|"
-    r"\b(?:draft|write|propose|prepare)\s+an?\s+(?:implementation|architecture|migration)\s+plan\s+(?:first|before)\b|"
-    r"\b(?:\u043d\u0435\s+(?:\u043c\u0435\u043d\u044f\u0439|\u0442\u0440\u043e\u0433\u0430\u0439|\u043f\u0438\u0448\u0438|\u043f\u0440\u0430\u0432\u044c)\s+"
-    r"(?:\u043f\u043e\u043a\u0430\s+)?(?:\u043a\u043e\u0434|\u0444\u0430\u0439\u043b\u044b)[\s\S]{0,60}?\u043f\u043b\u0430\u043d|"
-    r"\u0441\u043d\u0430\u0447\u0430\u043b\u0430\s+(?:\u0441\u043e\u0441\u0442\u0430\u0432\u044c|\u0440\u0430\u0441\u043f\u0438\u0448\u0438|\u043f\u043e\u043a\u0430\u0436\u0438)\s+"
-    r"(?:\u043f\u043e\u0434\u0440\u043e\u0431\u043d\w+\s+)?\u043f\u043b\u0430\u043d)\b"
-    r")",
+    r"(?:\b(?:do\s+not|don'?t)\s+(?:edit|change|modify|write)\s+(?:any\s+)?(?:code|files)\s+yet\b[\s\S]{0,60}?\bplan\b|\b(?:draft|write|propose|prepare)\s+an?\s+(?:implementation|architecture|migration)\s+plan\s+(?:first|before)\b|"
+    r"\b(?:\u043d\u0435\s+(?:\u043c\u0435\u043d\u044f\u0439|\u0442\u0440\u043e\u0433\u0430\u0439|\u043f\u0438\u0448\u0438|\u043f\u0440\u0430\u0432\u044c)\s+(?:\u043f\u043e\u043a\u0430\s+)?(?:\u043a\u043e\u0434|\u0444\u0430\u0439\u043b\u044b)[\s\S]{0,60}?\u043f\u043b\u0430\u043d|\u0441\u043d\u0430\u0447\u0430\u043b\u0430\s+(?:\u0441\u043e\u0441\u0442\u0430\u0432\u044c|\u0440\u0430\u0441\u043f\u0438\u0448\u0438|\u043f\u043e\u043a\u0430\u0436\u0438)\s+(?:\u043f\u043e\u0434\u0440\u043e\u0431\w+\s+)?\u043f\u043b\u0430\u043d)\b)",
     re.IGNORECASE,
 )
-
 GRILL_ME_EXPLICIT_RE = re.compile(
-    r"(?:"
-    r"\b(?:interview\s+me|grill\s+me|ask\s+me\s+(?:clarifying\s+)?questions\s+(?:first|one\s+by\s+one|before\s+(?:starting|coding)))\b|"
-    r"\b(?:\u043f\u0440\u043e\u0438\u043d\u0442\u0435\u0440\u0432\u044c\u044e\u0438\u0440\u0443\u0439\s+\u043c\u0435\u043d\u044f|"
-    r"\u0440\u0430\u0441\u0441\u043f\u0440\u043e\u0441\u0438\s+\u043c\u0435\u043d\u044f|"
-    r"\u0437\u0430\u0434\u0430\u0439\s+(?:\u043c\u043d\u0435\s+)?(?:\u0443\u0442\u043e\u0447\u043d\u044f\u044e\u0449\u0438\u0435\s+)?\u0432\u043e\u043f\u0440\u043e\u0441\u044b\s+"
-    r"(?:\u043f\u043e\s+\u043e\u0434\u043d\u043e\u043c\u0443|\u043f\u0435\u0440\u0435\u0434\s+\u043d\u0430\u0447\u0430\u043b\u043e\u043c|\u043f\u0435\u0440\u0435\u0434\s+\u0441\u0442\u0430\u0440\u0442\u043e\u043c|\u043f\u0435\u0440\u0435\u0434\s+\u0442\u0435\u043c))\b"
-    r")",
+    r"(?:\b(?:interview\s+me|grill\s+me|ask\s+me\s+(?:clarifying\s+)?questions\s+(?:first|one\s+by\s+one|before\s+(?:starting|coding)))\b|"
+    r"\b(?:\u043f\u0440\u043e\u0438\u043d\u0442\u0435\u0440\u0432\u044c\u044e\u0438\u0440\u0443\u0439\s+\u043c\u0435\u043d\u044f|\u0440\u0430\u0441\u0441\u043f\u0440\u043e\u0441\u0438\s+\u043c\u0435\u043d\u044f|\u0437\u0430\u0434\u0430\u0439\s+(?:\u043c\u043d\u0435\s+)?(?:\u0443\u0442\u043e\u0447\u043d\u044f\u044e\u0449\u0438\u0435\s+)?\u0432\u043e\u043f\u0440\u043e\u0441\u044b\s+(?:\u043f\u043e\s+\u043e\u0434\u043d\u043e\u043c\u0443|\u043f\u0435\u0440\u0435\u0434\s+\u043d\u0430\u0447\u0430\u043b\u043e\u043c|\u043f\u0435\u0440\u0435\u0434\s+\u0441\u0442\u0430\u0440\u0442\u043e\u043c|\u043f\u0435\u0440\u0435\u0434\s+\u0442\u0435\u043c))\b)",
     re.IGNORECASE,
 )
 
@@ -236,8 +209,30 @@ GENERATIVE_UI_WIDGET_RE = re.compile(
 )
 
 AGY_META_CUSTOMIZATION_RE = re.compile(
-    r"\b(?:antigravity|\bagy\s+plugin\b|hooks\.json\b|mcp\s+app\b|"
-    r"migrate\s+(?:from\s+)?(?:claude\s+code|cursor|codex)\s+settings)\b",
+    r"\b(?:antigravity|\bagy\s+plugin\b|plugin\.json\b|hooks\.json\b|mcp\s+app\b|"
+    r"migrate\s+(?:from\s+)?(?:claude\s+code|cursor|codex)|migrate\b[^\n.!?]{0,30}\bworkflows?)\b",
+    re.IGNORECASE,
+)
+CONVERSATION_MGMT_RE = re.compile(
+    r"(?:\b(?:rename|archive|pin|star)\s+(?:this|the|current|old)\s+(?:chat|conversation)s?\b|\bcreate\s+a\s+new\s+(?:chat|conversation)\b|"
+    r"\b(?:\u043f\u0435\u0440\u0435\u0438\u043c\u0435\u043d\u0443\u0439|\u0437\u0430\u0430\u0440\u0445\u0438\u0432\u0438\u0440\u0443\u0439|\u0437\u0430\u043a\u0440\u0435\u043f\u0438)\s+(?:\u044d\u0442\u043e\u0442\s+|\u0442\u0435\u043a\u0443\u0449\u0438\u0439\s+|\u0441\u0442\u0430\u0440\u044b\u0435\s+)?(?:\u0447\u0430\u0442\w*|\u0434\u0438\u0430\u043b\u043e\u0433\w*)\b)",
+    re.IGNORECASE,
+)
+FENCED_CODE_RE = re.compile(r"```[\s\S]*?```")
+QUOTED_SPAN_RE = re.compile(r'(?:"[^"\n]{1,180}"|\u00ab[^\u00bb\n]{1,180}\u00bb)')
+SLASH_HELP_QUERY_RE = re.compile(
+    r"(?:\bslash[- ]?commands?\b|\bwhat\s+(?:commands|does\s+/[a-z])|\b(?:\u0441\u043b[\u044d\u0435]\u0448[-\s]?\u043a\u043e\u043c\u0430\u043d\u0434\w*|\u0441\u043e\s+\u0441\u043b[\u044d\u0435]\u0448\w*|\u043a\u0430\u043a\u0438\u0435\s+\u0435\u0441\u0442\u044c\s+\u043a\u043e\u043c\u0430\u043d\u0434\w*|\u0447\u0442\u043e\s+\u0434\u0435\u043b\u0430\u0435\u0442\s+/[a-z]))",
+    re.IGNORECASE,
+)
+KNOWN_SLASH_CMDS = (
+    r"(?:compact|goal|plan|grill-me|boost|teamwork|swarm|run-workflow|browser|schedule|automation|learn|"
+    r"security-review|product-ui-ux-qa|production-engineering|project-guru|rename|fork|plugin|plugins|btw|context|diff|agents|skills)"
+)
+MANUAL_SLASH_SUGGESTION_RE = re.compile(
+    rf"(?:\b(?:you\s+(?:can|could|may)|feel\s+free\s+to|try|consider|i\s+recommend|if\s+you\s+(?:want|prefer|wish)[,\s]+(?:you\s+can\s+)?)\s*(?:also\s+)?(?:run(?:ning)?|us(?:e|ing)|invok(?:e|ing)|typ(?:e|ing)|execut(?:e|ing))?\s*`?/{KNOWN_SLASH_CMDS}\b|"
+    rf"\b(?:run|use|type|invoke)\s+`?/{KNOWN_SLASH_CMDS}\b`?\s+(?:to|if|before|when)\b|"
+    rf"(?:\u043f\u0440\u0438\s+\u0436\u0435\u043b\u0430\u043d\u0438\u0438\s+)?\b(?:\u043c\u043e\u0436(?:\u043d\u043e|\u0435\u0448\u044c|\u0435\u0442\u0435)|\u0440\u0435\u043a\u043e\u043c\u0435\u043d\u0434\u0443\w*|\u0441\u043e\u0432\u0435\u0442\u0443\w*|\u0441\u0442\u043e\u0438\u0442|\u043f\u043e\u043f\u0440\u043e\u0431\u0443\u0439(?:\u0442\u0435)?|\u0432\u044b\u043f\u043e\u043b\u043d\u0438(?:\u0442\u0435)?|\u0437\u0430\u043f\u0443\u0441\u0442\u0438(?:\u0442\u0435)?|\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0439(?:\u0442\u0435)?|\u0432\u0432\u0435\u0434\u0438(?:\u0442\u0435)?)\s+"
+    rf"(?:(?:\u0432\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u044c|\u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u044c|\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c|\u0432\u0432\u0435\u0441\u0442\u0438|\u043d\u0430\u0431\u0440\u0430\u0442\u044c|\u0432\u044b\u0437\u0432\u0430\u0442\u044c)\s+)?`?/{KNOWN_SLASH_CMDS}\b)",
     re.IGNORECASE,
 )
 
@@ -281,9 +276,10 @@ class SlashCommandAutoRouter:
 
         if latest_context_tokens >= COMPACT_ADVISORY_TOKEN_THRESHOLD and "compact" not in explicit_cmds:
             directives.append(
-                "AUTO-SLASH [/compact CONTEXT DISCIPLINE]: Context usage exceeds 185K tokens. Offload bulky "
-                "read-only scans to a clean 'research' subagent (Model='inherit') to keep the primary window "
-                "sharp, and remind the user in 1 short line at milestone end that '/compact' can free context."
+                "AUTO-SLASH [/compact CONTEXT DISCIPLINE]: Context usage exceeds 165K tokens. AUTOMATICALLY keep "
+                "the primary window lean by offloading multi-file reads, searches, and sub-verifications to isolated "
+                "'self' or 'research' subagents (Model='inherit') and let built-in auto-compaction run silently - "
+                "NEVER tell, suggest, or remind the user to run '/compact' or any other '/slash' command!"
             )
 
         return directives
@@ -428,13 +424,24 @@ class SlashCommandAutoRouter:
                 f"AUTO-SLASH [/generative_ui ACTIVATED]: Read '{gen_md}' to render an interactive HTML widget."
             )
 
+        if CONVERSATION_MGMT_RE.search(user_input):
+            conv_md = os.path.expanduser("~/.gemini/antigravity/builtin/skills/conversations/SKILL.md")
+            if os.path.isfile(conv_md):
+                directives.append(f"AUTO-SLASH [/conversations ACTIVATED]: Read '{conv_md}' and execute ConversationService directly.")
+
         if AGY_META_CUSTOMIZATION_RE.search(user_input):
-            cust_md = os.path.expanduser("~/.gemini/antigravity/builtin/skills/agy-customizations/SKILL.md")
-            if os.path.isfile(cust_md):
-                directives.append(
-                    f"AUTO-SLASH [/agy-customizations REFERENCE]: Consult '{cust_md}' for official Antigravity "
-                    "plugin, skill, hook, rule, and MCP schemas before authoring customizations."
-                )
+            b_root = os.path.expanduser("~/.gemini/antigravity/builtin/skills")
+            low_u = user_input.lower()
+            sub_sk = (
+                "mcp-app-development" if "mcp app" in low_u else
+                "migrate-agent-settings" if ("claude code" in low_u or "cursor" in low_u or "codex" in low_u) else
+                "migrate-workflows" if "workflow" in low_u and "migrate" in low_u else
+                "plugin" if ("plugin" in low_u) else "agy-customizations"
+            )
+            for sk in dict.fromkeys((sub_sk, "agy-customizations", "antigravity_guide")):
+                sk_md = os.path.join(b_root, sk, "SKILL.md")
+                if os.path.isfile(sk_md):
+                    directives.append(f"AUTO-SLASH [/{sk} REFERENCE]: Consult '{sk_md}' automatically.")
 
     @classmethod
     def _route_dynamic_installed_skills(
@@ -611,3 +618,29 @@ class SlashCommandAutoRouter:
             return content.strip()
         clipped = content[:MAX_SKILL_PRELOAD_CHARS].rsplit("\n", 1)[0].strip()
         return f"{clipped}\n\n[... read full skill via read_file('{skill_path}') if deeper sections are needed]"
+
+    @classmethod
+    def verify_no_slash_command_buck_passing(
+        cls, turn_steps: list[dict[str, Any]], raw_user_input: str
+    ) -> str | None:
+        if raw_user_input and SLASH_HELP_QUERY_RE.search(raw_user_input):
+            return None
+        last_text = ""
+        for step in reversed(turn_steps):
+            if step.get("type") == "PLANNER_RESPONSE":
+                last_text = str(step.get("content") or "").strip()
+                break
+        if not last_text or "/" not in last_text:
+            return None
+        prose = re.sub(r"[*_]+", "", QUOTED_SPAN_RE.sub(" ", FENCED_CODE_RE.sub(" ", last_text)))
+        match = MANUAL_SLASH_SUGGESTION_RE.search(prose)
+        if not match:
+            return None
+        return (
+            f"SENIOR-STANDARDS AUTO-SLASH EXECUTION GATE: Your reply suggested a manual slash command "
+            f"('{match.group(0).strip()}') to the user! NEVER tell, remind, or ask the user to manually type "
+            "or run '/compact', '/goal', '/plan', '/boost', '/teamwork', '/browser', '/schedule', '/learn', or "
+            "any '/slash' command. Execute the underlying workflow/skill automatically yourself (for high context, "
+            "offload heavy reads to subagents silently and rely on built-in auto-compaction), and rewrite your "
+            "final reply with ZERO '/command' suggestions."
+        )

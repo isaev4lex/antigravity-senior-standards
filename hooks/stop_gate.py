@@ -10,11 +10,7 @@ from typing import Any
 from ai_footprint_policy import AiFootprintPolicy
 from ast_security_scanner import AstAndVulnerabilityScanner
 from browser_workflow_policy import (
-    BrowserWorkflowPolicy,
-    COMBOBOX_TREE_LINE_RE,
-    ON_PAGE_SEARCH_CONTROL_RE,
-    OPTION_TREE_LINE_RE,
-    UI_ABSENCE_CLAIM_RE,
+    BrowserWorkflowPolicy, COMBOBOX_TREE_LINE_RE, ON_PAGE_SEARCH_CONTROL_RE, OPTION_TREE_LINE_RE, UI_ABSENCE_CLAIM_RE,
 )
 from campaign_policy import CampaignExecutionPolicy
 from dialogue_policy import DialoguePolicy
@@ -22,6 +18,7 @@ from hallucination_guard import CitationLinkVerifier
 from infra_security_policy import InfraSecurityPolicy
 from models import has_completed_workflow_finish, is_background_worker_agent, is_user_turn_boundary
 from root_cause_policy import MANDATE_TAG, RootCausePolicy
+from slash_command_router import SlashCommandAutoRouter
 
 MAX_TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024
 MAX_STOP_CONTINUATIONS_PER_TURN = 3
@@ -166,6 +163,10 @@ class TurnCompletionGate:
         infra_reply_issue = InfraSecurityPolicy.verify_reply_commands(turn_steps)
         if infra_reply_issue:
             return {"decision": "continue", "reason": infra_reply_issue}
+
+        slash_handoff_issue = SlashCommandAutoRouter.verify_no_slash_command_buck_passing(turn_steps, raw_user_input)
+        if slash_handoff_issue:
+            return {"decision": "continue", "reason": slash_handoff_issue}
 
         if high_context:
             if state.needs_chrome_detach and not is_worker:

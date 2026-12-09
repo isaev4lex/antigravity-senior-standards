@@ -2000,5 +2000,52 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             single_fix_ru = "\u0427\u0438\u043d\u0438 \u043a\u043e\u043d\u0435\u0447\u043d\u043e \u0436\u0435!!!"
             self.assertEqual(SlashCommandAutoRouter.build_auto_slash_directives(single_fix_ru, {"cwd": tmp}), [])
 
+            # Manual '/compact' or '/goal' buck-passing in model reply is blocked by Stop gate (even at >250K tokens)
+            compact_nag_ru = (
+                "\u0413\u043e\u0442\u043e\u0432\u043e.\n\n"
+                "(\u041a\u043e\u043d\u0442\u0435\u043a\u0441\u0442 \u0447\u0430\u0442\u0430 \u0443\u0436\u0435 "
+                "\u0431\u043e\u043b\u044c\u0448\u043e\u0439 - \u043f\u0440\u0438 \u0436\u0435\u043b\u0430\u043d\u0438\u0438 "
+                "\u043c\u043e\u0436\u043d\u043e \u0432\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u044c `/compact`, "
+                "\u0447\u0442\u043e\u0431\u044b \u043e\u0441\u0432\u043e\u0431\u043e\u0434\u0438\u0442\u044c \u043e\u043a\u043d\u043e.)"
+            )
+            nag_tr = os.path.join(tmp, "compact_nag.jsonl")
+            with open(nag_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Fix bug"}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "input_tokens": 270000,
+                            "content": compact_nag_ru,
+                        }
+                    )
+                    + "\n"
+                )
+            nag_stop = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "transcriptPath": nag_tr,
+                    "lastUserInput": "Fix bug",
+                }
+            )
+            self.assertEqual(nag_stop.get("decision"), "continue")
+            self.assertIn("AUTO-SLASH EXECUTION GATE", str(nag_stop.get("reason")))
+
+            # Normal API paths ('/plan') and explicit questions about slash commands never false-trigger
+            self.assertIsNone(
+                SlashCommandAutoRouter.verify_no_slash_command_buck_passing(
+                    [{"type": "PLANNER_RESPONSE", "content": "Endpoint `/plan` returned HTTP 200."}],
+                    "Check API",
+                )
+            )
+            self.assertIsNone(
+                SlashCommandAutoRouter.verify_no_slash_command_buck_passing(
+                    [{"type": "PLANNER_RESPONSE", "content": "You can use `/compact` in the CLI."}],
+                    "What slash commands exist?",
+                )
+            )
+
 
 
