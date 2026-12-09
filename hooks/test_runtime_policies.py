@@ -2047,5 +2047,23 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 )
             )
 
+            # End-to-End Production Sink & Hand-Off Verification triggers on progress/readiness/prod-sample prompts
+            from root_cause_policy import RootCausePolicy
+
+            for signoff_q in (
+                "\u0412\u0441\u0451? \u0412\u0441\u0451 \u0441\u0435\u043a\u0441\u0438 \u0438 \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442 \u0441\u0442\u0430\u0431\u0438\u043b\u044c\u043d\u043e?",
+                "\u041f\u0440\u043e\u0432\u0435\u0440\u044c \u043a\u0430\u043a \u0432\u0441\u0451 \u043f\u0440\u043e\u0434\u0432\u0438\u0433\u0430\u0435\u0442\u0441\u044f.",
+                "\u0414\u0430\u0439 \u044e\u0437\u0435\u0440\u043d\u0435\u0439\u043c \u0447\u0442\u043e\u0431\u044b \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u0447\u0442\u043e \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442 \u0432 \u043f\u0440\u043e\u0434 \u0431\u0434",
+                "Is everything working in prod? Can I show my boss?",
+            ):
+                self.assertTrue(RootCausePolicy.is_end_to_end_signoff_prompt(signoff_q), signoff_q)
+            e2e_tr = os.path.join(tmp, "e2e_signoff.jsonl")
+            with open(e2e_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Is everything working?"}) + "\n")
+            e2e_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": "Is everything working?", "transcriptPath": e2e_tr}
+            )["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("END-TO-END PRODUCTION SINK & STAKEHOLDER-VIEW VERIFICATION MANDATE", e2e_inj)
+
 
 

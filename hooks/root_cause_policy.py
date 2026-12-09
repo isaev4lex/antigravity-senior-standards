@@ -181,6 +181,21 @@ WEB_FORM_INTERACTION_RE = re.compile(
     re.IGNORECASE,
 )
 
+END_TO_END_SINK_SIGNOFF_RE = re.compile(
+    r"(?:"
+    r"\bis\s+everything\s+(?:working|ready|live|good|stable|wired|up[- ]to[- ]date)\b|"
+    r"\b(?:can|may)\s+i\s+(?:hand\s+(?:this|it)\s+off|show\s+(?:my\s+)?(?:boss|manager|lead|team|colleague|client)|give\s+(?:this|it)\s+to|ship|announce)\b|"
+    r"\bcheck\s+how\s+(?:everything|it)\s+is\s+(?:progressing|running|working|going)\b|"
+    r"\bgive\s+me\s+(?:an?\s+)?(?:username|id|record|sample|example)\s+to\s+(?:check|verify)\b[^\n.!?]{0,45}\b(?:prod(?:uction)?|db|database|api)\b|"
+    r"\b\u0432\u0441[\u0435\u0451]\s*\?\s*\u0432\u0441[\u0435\u0451]\b[^\n?]{0,55}\b(?:\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442|\u0441\u0442\u0430\u0431\u0438\u043b\u044c\u043d\u043e|\u0433\u043e\u0442\u043e\u0432\u043e)|"
+    r"\b\u0432\u0441[\u0435\u0451]\s+(?:\u043b\u0438\s+)?(?:\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442|\u0433\u043e\u0442\u043e\u0432\u043e|\u0441\u0442\u0430\u0431\u0438\u043b\u044c\u043d\u043e|\u0432\s+\u043f\u043e\u0440\u044f\u0434\u043a\u0435)\s*\?|"
+    r"\b\u043f\u0440\u043e\u0432\u0435\u0440\u044c[\s,]+\u043a\u0430\u043a\s+\u0432\u0441[\u0435\u0451]\s+(?:\u043f\u0440\u043e\u0434\u0432\u0438\u0433\u0430\u0435\u0442\u0441\u044f|\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442|\u0438\u0434[\u0435\u0451]\u0442)\b|"
+    r"\b\u043c\u043e\u0433\u0443\s+(?:\u043b\u0438\s+(?:\u044f\s+)?)?(?:\u043e\u0442\u0434\u0430\u0432\u0430\u0442\u044c|\u0434\u0430\u0432\u0430\u0442\u044c|\u043f\u043e\u043a\u0430\u0437\u044b\u0432\u0430\u0442\u044c|\u0441\u043a\u0438\u0434\u044b\u0432\u0430\u0442\u044c)\b|"
+    r"\b\u0434\u0430\u0439\s+(?:\u044e\u0437\u0435\u0440\u043d\u0435\u0439\u043c|\u043f\u0440\u0438\u043c\u0435\u0440|\u0430\u0439\u0434\u0438|id|\u0437\u0430\u043f\u0438\u0441\u044c)\b[^\n.!?]{0,55}\b\u043f\u0440\u043e\u0432\u0435\u0440\w*\b[^\n.!?]{0,40}\b(?:\u043f\u0440\u043e\u0434\w*|\u0431\u0434|db|api|\u0430\u043f\u0438)\b"
+    r")",
+    re.IGNORECASE,
+)
+
 CORE_FIRST_PRINCIPLES_KERNEL = (
     f"{MANDATE_TAG} FIRST-PRINCIPLES COGNITIVE KERNEL (EXECUTE IN <thought> ON EVERY TURN): "
     "(A) DERIVE FROM REAL CONSTRAINTS, PROJECT SKILLS/MEMORIES & FULL CAPACITY (W > 1) - ZERO MAGIC CONSTANTS: "
@@ -202,13 +217,17 @@ CORE_FIRST_PRINCIPLES_KERNEL = (
     "until proven optimal; never open with 'No, it does NOT do X' if any branch does X. When the user's goal is clear "
     "or they challenge an unused resource ('Why on 1 IP?!'), EXECUTE the safe internal upgrade IN THIS TURN - NEVER "
     "stall begging 'Should I wire it? / \u0414\u0435\u043b\u0430\u0442\u044c?' (ask first ONLY for destructive deletions, "
-    "bulk pushes to external/neighbor prod DBs, unrequested mass outreach, or human sudo password entry), and NEVER "
+    "unrequested writes to unrelated neighbor systems, unrequested mass outreach, or human sudo password entry - once a "
+    "user-supplied target API/DB integration passes a 1-item safety probe and the user says to run in prod / use it, "
+    "wire live automated delivery immediately without leaving it in local preview!), and NEVER "
     "tell or remind the user to run any '/slash' command ('/compact', '/goal', '/plan', '/boost', '/teamwork') - "
     "execute the workflow yourself automatically; "
-    "(D) COMPLETE EQUIVALENCE CLASS & TOPOLOGICAL CLARITY: Unify 100% of writers/workers/TOCTOU locks/UI state "
-    "behind ONE Single Source of Truth (never hold DB transactions open across network I/O or sleep), quarantine "
-    "broken inputs with explicit reasons, verify post-submit confirmation before counting items done, and state "
-    "physical topology clearly ('WHO -> FROM WHERE -> VIA WHAT -> TO WHICH TARGET:PORT', zero vague 'manually', zero U+2014)."
+    "(D) COMPLETE EQUIVALENCE CLASS, END-TO-END SINK PROOF & TOPOLOGICAL CLARITY: Unify 100% of writers/workers/TOCTOU "
+    "locks/UI state behind ONE Single Source of Truth (never hold DB transactions open across network I/O or sleep), "
+    "quarantine broken inputs with explicit reasons, verify post-submit confirmation and live automated flow into the "
+    "FINAL downstream consumer API/prod DB (NEVER report 'all working/ready' from local *_preview/staging/console "
+    "counters while the stakeholder's prod sink has 0 live automated traffic!), and state physical topology clearly "
+    "('WHO -> FROM WHERE -> VIA WHAT -> TO WHICH TARGET:PORT', zero vague 'manually', zero U+2014)."
 )
 
 
@@ -244,6 +263,10 @@ class RootCausePolicy:
     @staticmethod
     def is_web_form_prompt(user_input: str) -> bool:
         return bool(user_input and WEB_FORM_INTERACTION_RE.search(user_input))
+
+    @staticmethod
+    def is_end_to_end_signoff_prompt(user_input: str) -> bool:
+        return bool(user_input and END_TO_END_SINK_SIGNOFF_RE.search(user_input))
 
     @classmethod
     def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
@@ -360,6 +383,28 @@ class RootCausePolicy:
                 "zero thousands commas ('1280', '1800+', NEVER '1,280', '1,877'), zero '~150 GB (~10-15 GB/day)', "
                 "zero markdown code backticks, zero semicolons, and zero brochure openers ('Stability is solid')."
             )
+        cls._append_routing_and_verification_protocols(
+            last_user=last_user,
+            payload=payload,
+            latest_tokens=latest_tokens,
+            is_recurring=is_recurring,
+            is_bug=is_bug,
+            is_arch=is_arch,
+            blocks=blocks,
+        )
+
+    @classmethod
+    def _append_routing_and_verification_protocols(
+        cls,
+        *,
+        last_user: str,
+        payload: dict[str, Any],
+        latest_tokens: int,
+        is_recurring: bool,
+        is_bug: bool,
+        is_arch: bool,
+        blocks: list[str],
+    ) -> None:
         transcript_path = str(payload.get("transcriptPath") or "").strip()
         for campaign_directive in CampaignExecutionPolicy.build_pre_invocation_directives(last_user, transcript_path):
             blocks.append(campaign_directive)
@@ -370,6 +415,25 @@ class RootCausePolicy:
             recurring_bug=is_recurring,
         ):
             blocks.append(slash_directive)
+        if cls.is_end_to_end_signoff_prompt(last_user):
+            blocks.append(
+                "END-TO-END PRODUCTION SINK & STAKEHOLDER-VIEW VERIFICATION MANDATE: "
+                "The user is asking for a production progress, readiness, or hand-off sign-off (or a live record to "
+                "verify in prod). NEVER declare 'Yes, everything works!' from internal worker or local '*_preview' / "
+                "staging / console / dry-run counters alone! Before answering: "
+                "(1) VERIFY THE FINAL CONSUMER DESTINATION: Audit the COMPLETE live path 'Source -> Worker -> "
+                "Storage/Media -> Container Egress/Firewall -> Final Downstream Prod API / Target Prod DB / Live "
+                "Notification Sink' (the exact destination an external stakeholder, boss, or end-user reads) and "
+                "confirm fresh automated records (count > 1 manual probe, recent timestamps) are arriving from inside "
+                "the running container right now; "
+                "(2) CHECK UNFINISHED SESSION INTEGRATIONS: Review earlier session turns/notes for any target prod API, "
+                "webhook, consumer DB, cron/backup timer, or live provider that was only tested via a 1-off manual curl "
+                "or left behind a closed container firewall / console stub; "
+                "(3) ZERO FALSE GREEN SIGN-OFF: If ANY downstream prod sink is unwired, blocked, or sitting at 0 "
+                "automated flow while data piles up locally, lead Sentence 1 with 'NO - final prod delivery to [Sink] "
+                "is NOT active yet' (and wire it immediately if prod operation was already requested) - NEVER give a "
+                "green hand-off sign-off on a half-wired pipeline!"
+            )
         if cls.is_web_form_prompt(last_user):
             blocks.append(
                 "UNIVERSAL WEB FORM, COMBOBOX & SPLIT-PHONE PHYSICS: "
