@@ -905,7 +905,13 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             self.assertIn("injectSteps", inj)
             sys_obj = inj["injectSteps"][0]["systemMessage"]
             self.assertIn("RECURRING-FAILURE ARCHITECTURAL ESCALATION", sys_obj["systemMessage"])
-            self.assertEqual(sys_obj["metadata"], {"user_markdown": ""})
+            self.assertNotIn("metadata", sys_obj)
+            self.assertEqual(
+                RootCausePolicy.evaluate_pre_invocation(
+                    {"lastUserInput": recur_prompt_ru, "transcriptPath": recur_tpath, "invocationNum": 1}
+                ),
+                {},
+            )
 
             # Once injected into transcript, subsequent PreInvocation calls in the same turn emit {}
             with open(recur_tpath, "a", encoding="utf-8") as fh:
@@ -1986,6 +1992,13 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             resumed_dirs = "\n".join(CampaignExecutionPolicy.build_pre_invocation_directives(bare_resume_ru, sess_tr))
             self.assertIn("EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION", resumed_dirs)
             self.assertIn("MULTI-CONSTRAINT PREDICATE COMPILER", resumed_dirs)
+
+            # Broad release-readiness / multi-domain missions trigger parallel domain subagents, single-bug fix does not
+            release_ru = "\u041f\u043e\u0434\u0433\u043e\u0442\u0430\u0432\u043b\u0438\u0432\u0430\u0439 \u0441\u0430\u0439\u0442 \u043a \u0440\u0435\u043b\u0438\u0437\u0443, \u0432\u0441\u0451 \u043f\u043e\u0434\u0433\u043e\u0442\u0430\u0432\u043b\u0438\u0432\u0430\u0439 \u043a \u0440\u0435\u043b\u0438\u0437\u0443"
+            rel_dirs = "\n".join(SlashCommandAutoRouter.build_auto_slash_directives(release_ru, {"cwd": tmp}))
+            self.assertIn("[/teamwork PARALLEL DOMAIN SUBAGENTS ACTIVATED]", rel_dirs)
+            single_fix_ru = "\u0427\u0438\u043d\u0438 \u043a\u043e\u043d\u0435\u0447\u043d\u043e \u0436\u0435!!!"
+            self.assertEqual(SlashCommandAutoRouter.build_auto_slash_directives(single_fix_ru, {"cwd": tmp}), [])
 
 
 

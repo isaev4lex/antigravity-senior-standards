@@ -37,51 +37,12 @@ INTERNAL_SKIP_SKILLS = frozenset(
 
 GENERIC_TRIGGER_STOPLIST = frozenset(
     {
-        "security",
-        "cybersecurity",
-        "review",
-        "project",
-        "projects",
-        "design",
-        "frontend",
-        "backend",
-        "python",
-        "django",
-        "fastapi",
-        "docker",
-        "linux",
-        "macos",
-        "windows",
-        "server",
-        "servers",
-        "plugin",
-        "plugins",
-        "system",
-        "google",
-        "claude",
-        "import",
-        "history",
-        "linkedin",
-        "github",
-        "resume",
-        "interviews",
-        "applications",
-        "android",
-        "wordpress",
-        "joomla",
-        "guitar",
-        "translation",
-        "translations",
-        "personal",
-        "company",
-        "other",
-        "local",
-        "guide",
-        "chrome",
-        "bridge",
-        "workflow",
-        "workflows",
-        "automation",
+        "security", "cybersecurity", "review", "project", "projects", "design", "frontend", "backend",
+        "python", "django", "fastapi", "docker", "linux", "macos", "windows", "server", "servers",
+        "plugin", "plugins", "system", "google", "claude", "import", "history", "linkedin", "github",
+        "resume", "interviews", "applications", "android", "wordpress", "joomla", "guitar",
+        "translation", "translations", "personal", "company", "other", "local", "guide", "chrome",
+        "bridge", "workflow", "workflows", "automation",
     }
 )
 
@@ -219,12 +180,16 @@ GRILL_ME_EXPLICIT_RE = re.compile(
 )
 
 WORKFLOW_OR_TEAMWORK_RE = re.compile(
-    r"(?:"
-    r"\b(?:run_workflow|multi[- ]agent\s+workflow|team\s+of\s+agents|"
-    r"fan\s+out\s+(?:subagents|agents)\s+across\s+all)\b|"
-    r"\b(?:\u043a\u043e\u043c\u0430\u043d\u0434\u043e\u0439\s+\u0430\u0433\u0435\u043d\u0442\u043e\u0432|"
-    r"\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c\u043d\u043e\s+(?:\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u044b\u043c\u0438\s+)?\u0430\u0433\u0435\u043d\u0442\u0430\u043c\u0438\s+\u043f\u043e\s+\u0432\u0441\u0435\u043c)\b"
-    r")",
+    r"(?:\b(?:run_workflow|multi[- ]agent\s+workflow|team\s+of\s+agents|fan\s+out\s+(?:subagents|agents)\s+across\s+all)\b|"
+    r"\b(?:\u043a\u043e\u043c\u0430\u043d\u0434\u043e\u0439\s+\u0430\u0433\u0435\u043d\u0442\u043e\u0432|\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c\u043d\u043e\s+(?:\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u044b\u043c\u0438\s+)?\u0430\u0433\u0435\u043d\u0442\u0430\u043c\u0438\s+\u043f\u043e\s+\u0432\u0441\u0435\u043c)\b)",
+    re.IGNORECASE,
+)
+BROAD_MULTI_DOMAIN_MISSION_RE = re.compile(
+    r"(?:\b(?:prepare\b[^\n.!?]{0,65}\bfor\s+(?:release|launch|production|go[- ]?live)|(?:release|production|launch|go[- ]?live)\s+readiness|"
+    r"(?:audit|verify|check|fix|harden|review)\s+(?:all|every)\s+(?:the\s+)?(?:services|microservices|modules|subsystems|endpoints|pages|screens|flows|pipelines))\b|"
+    r"\b(?:(?:\u043f\u043e\u0434\u0433\u043e\u0442[\u043e\u0430]\u0432\w*|\u0433\u043e\u0442\u043e\u0432\w*)\b[^\n.!?]{0,85}\b\u043a\s+(?:\u0440\u0435\u043b\u0438\u0437\w*|\u0437\u0430\u043f\u0443\u0441\u043a\w*|\u043f\u0440\u043e\u0434\w*|\u0432\u044b\u043a\u0430\u0442\w*)|"
+    r"(?:\u043f\u0440\u043e\u0432\u0435\u0440\w*|\u043f\u0440\u043e\u0430\u0443\u0434\u0438\u0440\u0443\w*|\u043f\u043e\u0447\u0438\u043d\w*|\u043f\u0440\u043e\u0439\u0434\w+\s+\u043f\u043e)\s+\u0432\u0441(?:\u0435|\u0451|\u0435\u0445|\u0435\u043c)\s+"
+    r"(?:\u0441\u0435\u0440\u0432\u0438\u0441\w*|\u043c\u0438\u043a\u0440\u043e\u0441\u0435\u0440\u0432\u0438\u0441\w*|\u043c\u043e\u0434\u0443\u043b\w*|\u043f\u043e\u0434\u0441\u0438\u0441\u0442\u0435\u043c\w*|\u044d\u043d\u0434\u043f\u043e\u0438\u043d\u0442\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*|\u0440\u0430\u0437\u0434\u0435\u043b\w*|\u0444\u043b\u043e\u0443))\b)",
     re.IGNORECASE,
 )
 
@@ -417,6 +382,16 @@ class SlashCommandAutoRouter:
                 f"workers directly (or read '{wf_md}' and run `await parallel(wave, ...)` with `model='inherit'`, "
                 "catching site errors via `finish` so 1 failed target never cancels siblings) - ALWAYS keep "
                 "`Model='inherit'` (never downgrade to flash/flash_lite, and never call 'swarm' without '/swarm')."
+            )
+        elif not ({"run-workflow", "teamwork", "swarm"} & explicit_cmds) and not is_career_search and BROAD_MULTI_DOMAIN_MISSION_RE.search(user_input):
+            directives.append(
+                "AUTO-SLASH [/teamwork PARALLEL DOMAIN SUBAGENTS ACTIVATED]: Broad multi-subsystem / release-readiness "
+                "mission detected - NEVER audit 3+ independent domains serially in 1 single agent! On Turn 1 (right "
+                "after checking top-level project SKILL.md/memory), dispatch 3-6 parallel "
+                "`invoke_subagent(TypeName='self', Model='inherit', Role=..., Prompt=...)` subagents across disjoint "
+                "domains (e.g. Prod Infra/Ops & Timers, Core Feature/DB Flow, Billing/Webhooks & Security, UI/Legal "
+                "Templates - ALWAYS keeping Model='inherit'), synthesize their findings, and coordinate non-overlapping "
+                "fixes/deploys without race conditions."
             )
 
         if not ({"schedule", "automation"} & explicit_cmds) and SCHEDULE_OR_AUTOMATION_RE.search(user_input):

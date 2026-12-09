@@ -245,6 +245,9 @@ class RootCausePolicy:
 
     @classmethod
     def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        inv_num = payload.get("invocationNum")
+        if isinstance(inv_num, int) and inv_num > 0:
+            return {}
         last_user = str(payload.get("lastUserInput") or "").strip()
         if not last_user:
             return {}
@@ -265,7 +268,6 @@ class RootCausePolicy:
                 {
                     "systemMessage": {
                         "systemMessage": "\n\n".join(blocks),
-                        "metadata": {"user_markdown": ""},
                     }
                 }
             ]
