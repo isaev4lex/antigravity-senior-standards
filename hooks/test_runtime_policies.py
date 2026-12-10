@@ -2204,5 +2204,21 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 "allow",
             )
 
+            ml_sec_prompt = (
+                "Fine-tune Qwen3.8-27B on CVE and CWE AppSec diffs via `colab run` \u0431\u0435\u0437 \u043f\u0443\u0441\u0442\u043e\u0433\u043e "
+                "\u043f\u043e\u043b\u043b\u0438\u043d\u0433\u0430, avoid magic `interval=12h`, and evaluate \u0444\u043e\u0440\u043c\u0443 \u0437\u0430\u0434\u0430\u0447\u0438."
+            )
+            self.assertTrue(RootCausePolicy.is_cyber_defensive_shield_prompt(ml_sec_prompt))
+            self.assertFalse(RootCausePolicy.is_scheduler_pacing_prompt(ml_sec_prompt))
+            self.assertFalse(RootCausePolicy.is_web_form_prompt(ml_sec_prompt))
+            ml_tr = os.path.join(tmp, "ml_sec.jsonl")
+            with open(ml_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": ml_sec_prompt}) + "\n")
+            ml_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": ml_sec_prompt, "transcriptPath": ml_tr}
+            )["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("DEFENSIVE APPSEC STREAMING SHIELD", ml_inj)
+            self.assertNotIn("ANTI-BAN PACING PHYSICS", ml_inj)
+
 
 

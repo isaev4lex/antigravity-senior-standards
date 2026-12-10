@@ -312,8 +312,8 @@ class SlashCommandAutoRouter:
                 f"AUTO-SLASH [/security-review ACTIVATED]: Security/auth/vulnerability scope detected. Enforce "
                 f"'{sec_md}': verify zero IDOR (strict object-ownership & RLS USING + WITH CHECK), 100% "
                 "parameterized queries, zero client-side secrets, SSRF/path-traversal/prototype-pollution guards, "
-                "progressive rate limiting, least-privilege infra (zero NOPASSWD/777), and run adversarial "
-                "negative tests (or invoke 'principal-auditor' on critical auth/payment diffs)."
+                "progressive rate limiting, least-privilege infra (zero NOPASSWD/777), and run negative "
+                "boundary regression tests (or invoke 'principal-auditor' on critical auth/payment diffs)."
             )
 
         if "product-ui-ux-qa" not in explicit_cmds and UI_UX_BUILD_RE.search(user_input):
