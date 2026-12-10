@@ -25,6 +25,7 @@ if HOOKS_DIR not in sys.path:
     sys.path.insert(0, HOOKS_DIR)
 
 from ai_footprint_policy import AiFootprintPolicy
+from ast_security_scanner import AstAndVulnerabilityScanner
 from browser_workflow_policy import BrowserAndWorkspacePolicy
 from dialogue_policy import DialoguePolicy
 from file_policy import FileAuthoringPolicy
@@ -63,33 +64,9 @@ class GuardDispatcher:
             cwd = str(payload.get("cwd") or "")
             verdict = ShellCommandPolicy.evaluate(cmd, last_user, args=args, cwd=cwd)
         elif name == "write_file":
-            path = str(args.get("Path") or "")
-            content = str(args.get("Content") or "")
-            verdict = AiFootprintPolicy.evaluate_file_write(path, content, last_user)
-            if verdict.allowed:
-                verdict = FileAuthoringPolicy.evaluate(
-                    path,
-                    content,
-                    is_new_full_write=not bool(args.get("Append")),
-                    last_user_input=last_user,
-                )
+            verdict = cls._evaluate_write_file(args, last_user)
         elif name == "edit_file":
-            path = str(args.get("Path") or "")
-            replacement = str(args.get("Replacement") or "")
-            target = str(args.get("Target") or "")
-            verdict = LongFileReadGuard.evaluate_edit(path, payload)
-            if verdict.allowed:
-                verdict = AiFootprintPolicy.evaluate_file_write(
-                    path, replacement, last_user, existing_target=target
-                )
-            if verdict.allowed:
-                verdict = FileAuthoringPolicy.evaluate(
-                    path,
-                    replacement,
-                    is_new_full_write=False,
-                    last_user_input=last_user,
-                    existing_target=target,
-                )
+            verdict = cls._evaluate_edit_file(args, payload, last_user)
         elif name == "call_mcp_tool" or name.startswith("mcp_chrome-bridge_local_chrome_"):
             verdict = BrowserAndWorkspacePolicy.evaluate_pre_tool(name, args, payload)
         elif name == "update_steps":
@@ -108,6 +85,97 @@ class GuardDispatcher:
         if verdict.overwrite:
             return {"decision": "allow", "overwrite": verdict.overwrite}
         return {"decision": "allow"}
+
+    @classmethod
+    def _evaluate_write_file(cls, args: dict[str, Any], last_user: str) -> GateVerdict:
+        path = str(args.get("Path") or "")
+        content = str(args.get("Content") or "")
+        is_append = bool(args.get("Append"))
+        verdict = AiFootprintPolicy.evaluate_file_write(path, content, last_user)
+        if not verdict.allowed:
+            return verdict
+        verdict = FileAuthoringPolicy.evaluate(
+            path, content, is_new_full_write=not is_append, last_user_input=last_user
+        )
+        if not verdict.allowed:
+            return verdict
+        if not is_append:
+            return AstAndVulnerabilityScanner.audit_proposed_source(path, content)
+        existing = cls._read_existing_source(path)
+        if existing is None:
+            return GateVerdict(True)
+        base_lines = existing.count("\n") + 1
+        merged = existing + content
+        touched = set(range(base_lines, merged.count("\n") + 2))
+        return AstAndVulnerabilityScanner.audit_proposed_source(path, merged, touched)
+
+    @classmethod
+    def _evaluate_edit_file(cls, args: dict[str, Any], payload: dict[str, Any], last_user: str) -> GateVerdict:
+        path = str(args.get("Path") or "")
+        verdict = LongFileReadGuard.evaluate_edit(path, payload)
+        if not verdict.allowed:
+            return verdict
+        edits_raw = args.get("Edits")
+        if isinstance(edits_raw, list) and edits_raw:
+            pairs = [
+                (str(item.get("Target") or ""), str(item.get("Replacement") or ""))
+                for item in edits_raw
+                if isinstance(item, dict)
+            ]
+        else:
+            pairs = [(str(args.get("Target") or ""), str(args.get("Replacement") or ""))]
+        for target, replacement in pairs:
+            verdict = AiFootprintPolicy.evaluate_file_write(path, replacement, last_user, existing_target=target)
+            if not verdict.allowed:
+                return verdict
+            verdict = FileAuthoringPolicy.evaluate(
+                path,
+                replacement,
+                is_new_full_write=False,
+                last_user_input=last_user,
+                existing_target=target,
+            )
+            if not verdict.allowed:
+                return verdict
+        simulated = cls._simulate_edited_source(path, pairs)
+        if simulated is None:
+            return GateVerdict(True)
+        return AstAndVulnerabilityScanner.audit_proposed_source(path, simulated[0], simulated[1])
+
+    @staticmethod
+    def _read_existing_source(path: str) -> str | None:
+        if not path:
+            return None
+        norm = os.path.abspath(os.path.expanduser(path))
+        if not os.path.isfile(norm) or os.path.islink(norm):
+            return None
+        try:
+            if os.path.getsize(norm) > 1024 * 1024:
+                return None
+            with open(norm, "r", encoding="utf-8") as fh:
+                return fh.read()
+        except OSError:
+            return None
+
+    @classmethod
+    def _simulate_edited_source(
+        cls,
+        path: str,
+        pairs: list[tuple[str, str]],
+    ) -> tuple[str, set[int]] | None:
+        current = cls._read_existing_source(path)
+        if current is None or not pairs:
+            return None
+        touched: set[int] = set()
+        for target, replacement in pairs:
+            if not target or target not in current:
+                return None
+            pos = current.find(target)
+            start_line = current.count("\n", 0, pos) + 1
+            rep_lines = max(1, replacement.count("\n") + 1)
+            touched.update(range(start_line, start_line + rep_lines + 1))
+            current = current.replace(target, replacement)
+        return (current, touched)
 
     @classmethod
     def dispatch(cls, mode: str) -> None:

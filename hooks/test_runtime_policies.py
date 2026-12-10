@@ -2220,5 +2220,92 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             self.assertIn("DEFENSIVE APPSEC STREAMING SHIELD", ml_inj)
             self.assertNotIn("ANTI-BAN PACING PHYSICS", ml_inj)
 
+            # PreToolUse catches SQLi and 'except Exception: pass' in write_file & multi-edit edit_file immediately
+            gem_base = os.path.expanduser("~/.gemini")
+            os.makedirs(gem_base, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=gem_base) as code_tmp:
+                sqli_py = os.path.join(code_tmp, "store_mod.py")
+                pre_sqli = GuardDispatcher.run_pre_tool(
+                    {
+                        "toolCall": {
+                            "name": "write_file",
+                            "args": {
+                                "Path": sqli_py,
+                                "Content": 'def save(con, k):\n    con.execute("UPDATE t SET %s WHERE k=?" % k, (1,))\n',
+                            },
+                        },
+                        "lastUserInput": "Save lock",
+                    }
+                )
+                self.assertEqual(pre_sqli["decision"], "deny")
+                self.assertIn("SECURITY GATE", pre_sqli["reason"])
+
+                clean_py = os.path.join(code_tmp, "accounts_mod.py")
+                with open(clean_py, "w", encoding="utf-8") as fh:
+                    fh.write("def close(sess):\n    return sess\n")
+                read_tr = os.path.join(code_tmp, "edit_read.jsonl")
+                with open(read_tr, "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Fix close"}) + "\n")
+                    fh.write(
+                        json.dumps(
+                            {
+                                "type": "PLANNER_RESPONSE",
+                                "content": "Reading file.",
+                                "tool_calls": [{"name": "read_file", "args": {"Path": clean_py}}],
+                            }
+                        )
+                        + "\n"
+                    )
+                pre_multi_edit = GuardDispatcher.run_pre_tool(
+                    {
+                        "toolCall": {
+                            "name": "edit_file",
+                            "args": {
+                                "Path": clean_py,
+                                "Edits": [
+                                    {
+                                        "Target": "    return sess",
+                                        "Replacement": "    try:\n        return sess.close()\n    except Exception:\n        pass",
+                                    }
+                                ],
+                            },
+                        },
+                        "transcriptPath": read_tr,
+                        "lastUserInput": "Fix close",
+                    }
+                )
+                self.assertEqual(pre_multi_edit["decision"], "deny")
+                self.assertIn("RELIABILITY GATE", pre_multi_edit["reason"])
+
+            # USER-ACTION VISIBILITY GATE prevents user instructions from getting buried inside collapsed Worked-for steps
+            oauth_req = (
+                "\u041d\u0443\u0436\u0435\u043d \u043e\u0434\u0438\u043d \u0442\u0432\u043e\u0439 \u043a\u043b\u0438\u043a. "
+                "\u041e\u0442\u043a\u0440\u044b\u043b\u043e\u0441\u044c \u043e\u043a\u043d\u043e \u0432\u0445\u043e\u0434\u0430: "
+                "\u0432\u044b\u0431\u0435\u0440\u0438 \u0430\u043a\u043a\u0430\u0443\u043d\u0442 \u0438 \u043d\u0430\u0436\u043c\u0438 "
+                "\u00abAllow\u00bb \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435, \u0442\u043e\u043a\u0435\u043d "
+                "\u0441\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u0441\u044f \u043b\u043e\u043a\u0430\u043b\u044c\u043d\u043e "
+                "\u0438 \u044f \u0441\u0440\u0430\u0437\u0443 \u0437\u0430\u043f\u0443\u0449\u0443 \u0442\u0435\u0441\u0442 \u043d\u0430 GPU."
+            )
+            buried_steps = [
+                {"type": "PLANNER_RESPONSE", "content": oauth_req},
+                {"type": "SYSTEM_MESSAGE", "content": "Background command is still running after 90s"},
+                {"type": "PLANNER_RESPONSE", "content": "\u0412\u0441\u0451 \u0435\u0449\u0451 \u0436\u0434\u0443 \u0432\u0445\u043e\u0434\u0430."},
+            ]
+            self.assertIn(
+                "USER-ACTION VISIBILITY GATE",
+                DialoguePolicy.verify_pending_user_action_visible(buried_steps) or "",
+            )
+            completed_steps = [
+                {"type": "PLANNER_RESPONSE", "content": oauth_req},
+                {"type": "SYSTEM_MESSAGE", "content": 'Task id "t1" finished with result:\nCommand exited with code 0.'},
+                {"type": "PLANNER_RESPONSE", "content": "OAuth succeeded, running smoke test complete."},
+            ]
+            self.assertIsNone(DialoguePolicy.verify_pending_user_action_visible(completed_steps))
+            deferred_steps = [
+                {"type": "PLANNER_RESPONSE", "content": "\u041d\u0443\u0436\u0435\u043d \u0442\u0432\u043e\u0439 \u0442\u043e\u043a\u0435\u043d \u043f\u043e\u0437\u0436\u0435, \u043a\u043e\u0433\u0434\u0430 \u0434\u043e\u0439\u0434\u0451\u043c."},
+                {"type": "PLANNER_RESPONSE", "content": "Pipeline started."},
+            ]
+            self.assertIsNone(DialoguePolicy.verify_pending_user_action_visible(deferred_steps))
+
 
 

@@ -9,6 +9,7 @@ import subprocess
 
 from file_policy import FileAuthoringPolicy
 from hallucination_guard import CodeHallucinationScanner
+from models import GateVerdict
 
 MAX_FUNCTION_LINES = 140
 MAX_CONTROL_NESTING_DEPTH = 6
@@ -57,24 +58,16 @@ class AstAndVulnerabilityScanner:
     @classmethod
     def audit_files(cls, file_paths: list[str]) -> str | None:
         seen: set[str] = set()
+        issues: list[str] = []
         for raw_path in file_paths:
             if not raw_path:
                 continue
             norm = os.path.abspath(os.path.expanduser(raw_path))
-            if norm in seen:
+            if norm in seen or cls._is_ignored_temp_path(norm):
                 continue
             seen.add(norm)
-
-            lower = norm.replace("\\", "/").lower()
-            if "/scratch/" in lower or "/.system_generated/" in lower:
-                continue
-            if "/.gemini/" not in lower and any(
-                m in lower for m in ("/tmp/", "/private/tmp/", "/appdata/local/temp/")
-            ):
-                continue
             if not os.path.isfile(norm) or os.path.islink(norm):
                 continue
-
             try:
                 if os.path.getsize(norm) > 1024 * 1024:
                     continue
@@ -82,24 +75,66 @@ class AstAndVulnerabilityScanner:
                     source = fh.read()
             except OSError:
                 continue
+            err = cls._audit_single_source(norm, source, check_cross_file_imports=True)
+            if err and err not in issues:
+                issues.append(err)
+        return " | ".join(issues[:4]) if issues else None
 
-            _, ext = os.path.splitext(lower)
-            base = os.path.basename(lower)
-            is_test = FileAuthoringPolicy.is_test_file(base)
+    @classmethod
+    def audit_proposed_source(
+        cls,
+        raw_path: str,
+        proposed_source: str,
+        touched_lines: set[int] | None = None,
+    ) -> GateVerdict:
+        if not raw_path or not proposed_source or len(proposed_source) > 1024 * 1024:
+            return GateVerdict(True)
+        norm = os.path.abspath(os.path.expanduser(raw_path))
+        if cls._is_ignored_temp_path(norm):
+            return GateVerdict(True)
+        err = cls._audit_single_source(
+            norm,
+            proposed_source,
+            check_cross_file_imports=False,
+            touched_override=touched_lines,
+        )
+        return GateVerdict(False, err) if err else GateVerdict(True)
 
-            if ext == ".json":
-                err = cls._audit_json(base, source)
-                if err:
-                    return err
-            elif ext == ".py":
-                err = cls._audit_python(norm, base, source, is_test=is_test)
-                if err:
-                    return err
-            elif ext in JS_EXTENSIONS and not is_test:
-                err = cls._audit_js_ts(norm, base, source)
-                if err:
-                    return err
+    @staticmethod
+    def _is_ignored_temp_path(norm: str) -> bool:
+        lower = norm.replace("\\", "/").lower()
+        if "/scratch/" in lower or "/.system_generated/" in lower:
+            return True
+        return "/.gemini/" not in lower and any(
+            m in lower for m in ("/tmp/", "/private/tmp/", "/appdata/local/temp/")
+        )
 
+    @classmethod
+    def _audit_single_source(
+        cls,
+        norm: str,
+        source: str,
+        *,
+        check_cross_file_imports: bool = True,
+        touched_override: set[int] | None = None,
+    ) -> str | None:
+        lower = norm.replace("\\", "/").lower()
+        _, ext = os.path.splitext(lower)
+        base = os.path.basename(lower)
+        is_test = FileAuthoringPolicy.is_test_file(base)
+        if ext == ".json":
+            return cls._audit_json(base, source)
+        if ext == ".py":
+            return cls._audit_python(
+                norm,
+                base,
+                source,
+                is_test=is_test,
+                check_cross_file_imports=check_cross_file_imports,
+                touched_override=touched_override,
+            )
+        if ext in JS_EXTENSIONS and not is_test:
+            return cls._audit_js_ts(norm, base, source, check_cross_file_imports=check_cross_file_imports)
         return None
 
     @staticmethod
@@ -114,7 +149,16 @@ class AstAndVulnerabilityScanner:
             )
 
     @classmethod
-    def _audit_python(cls, norm_path: str, base: str, source: str, is_test: bool) -> str | None:
+    def _audit_python(
+        cls,
+        norm_path: str,
+        base: str,
+        source: str,
+        is_test: bool,
+        *,
+        check_cross_file_imports: bool = True,
+        touched_override: set[int] | None = None,
+    ) -> str | None:
         try:
             tree = ast.parse(source, filename=base)
         except SyntaxError as exc:
@@ -125,7 +169,11 @@ class AstAndVulnerabilityScanner:
 
         security_exempt = "# security-ok" in source
         refactor_exempt = "# refactor-exempt" in source
-        touched = cls._get_git_touched_lines(norm_path) if not is_test else None
+        touched = (
+            touched_override
+            if touched_override is not None
+            else (cls._get_git_touched_lines(norm_path) if not is_test else None)
+        )
 
         for node in ast.walk(tree):
             if not is_test and not refactor_exempt and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -164,7 +212,7 @@ class AstAndVulnerabilityScanner:
                 if vuln:
                     return vuln
 
-        if "# hallucination-exempt" not in source:
+        if check_cross_file_imports and "# hallucination-exempt" not in source:
             hallucination_err = CodeHallucinationScanner.audit_python_tree(norm_path, source, tree)
             if hallucination_err:
                 return hallucination_err
@@ -489,10 +537,11 @@ class AstAndVulnerabilityScanner:
         return any(k in unparsed for k in sql_keywords)
 
     @staticmethod
-    def _audit_js_ts(norm_path: str, base: str, source: str) -> str | None:
-        imp_err = CodeHallucinationScanner.audit_js_imports(norm_path, source)
-        if imp_err:
-            return imp_err
+    def _audit_js_ts(norm_path: str, base: str, source: str, *, check_cross_file_imports: bool = True) -> str | None:
+        if check_cross_file_imports:
+            imp_err = CodeHallucinationScanner.audit_js_imports(norm_path, source)
+            if imp_err:
+                return imp_err
         if "// safe-html-ok" not in source and JS_INNER_HTML_XSS_RE.search(source):
             return (
                 f"SENIOR-STANDARDS SECURITY GATE: Potential DOM XSS via interpolated template literal assigned "

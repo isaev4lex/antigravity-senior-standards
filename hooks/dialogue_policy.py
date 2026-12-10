@@ -19,31 +19,12 @@ MAX_TAIL_BYTES = 1048576
 QUOTED_SPAN_RE = re.compile(r"(`[^`]*`|\"[^\"]*\"|'[^']*'|\u00ab[^\u00bb]*\u00bb)")
 
 SYCOPHANTIC_OPENERS = (
-    "\u043e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u0438\u0434\u0435\u044f",
-    "\u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u0430\u044f \u0438\u0434\u0435\u044f",
-    "\u043e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u043c\u044b\u0441\u043b\u044c",
-    "\u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u0430\u044f \u043c\u044b\u0441\u043b\u044c",
-    "\u0445\u043e\u0440\u043e\u0448\u0438\u0439 \u0432\u043e\u043f\u0440\u043e\u0441",
-    "\u043e\u0442\u043b\u0438\u0447\u043d\u044b\u0439 \u0432\u043e\u043f\u0440\u043e\u0441",
-    "\u0442\u044b \u0430\u0431\u0441\u043e\u043b\u044e\u0442\u043d\u043e \u043f\u0440\u0430\u0432",
-    "\u0432\u044b \u0430\u0431\u0441\u043e\u043b\u044e\u0442\u043d\u043e \u043f\u0440\u0430\u0432\u044b",
-    "\u0442\u044b \u043f\u0440\u0430\u0432,",
-    "\u0442\u044b \u043f\u0440\u0430\u0432.",
-    "\u0442\u044b \u043f\u0440\u0430\u0432 -",
-    "\u0432\u044b \u043f\u0440\u0430\u0432\u044b,",
-    "\u043f\u0440\u0435\u0442\u0435\u043d\u0437\u0438\u044f \u043f\u043e \u0434\u0435\u043b\u0443",
-    "\u0441\u043f\u0440\u0430\u0432\u0435\u0434\u043b\u0438\u0432\u043e\u0435 \u0437\u0430\u043c\u0435\u0447\u0430\u043d\u0438\u0435",
-    "great idea",
-    "excellent point",
-    "good question",
-    "good catch",
-    "fair point",
-    "you're absolutely right",
-    "you are absolutely right",
-    "you're right,",
-    "you're right.",
-    "you are right,",
-    "you are right.",
+    "\u043e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u0438\u0434\u0435\u044f", "\u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u0430\u044f \u0438\u0434\u0435\u044f", "\u043e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u043c\u044b\u0441\u043b\u044c", "\u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u0430\u044f \u043c\u044b\u0441\u043b\u044c",
+    "\u0445\u043e\u0440\u043e\u0448\u0438\u0439 \u0432\u043e\u043f\u0440\u043e\u0441", "\u043e\u0442\u043b\u0438\u0447\u043d\u044b\u0439 \u0432\u043e\u043f\u0440\u043e\u0441", "\u0442\u044b \u0430\u0431\u0441\u043e\u043b\u044e\u0442\u043d\u043e \u043f\u0440\u0430\u0432", "\u0432\u044b \u0430\u0431\u0441\u043e\u043b\u044e\u0442\u043d\u043e \u043f\u0440\u0430\u0432\u044b",
+    "\u0442\u044b \u043f\u0440\u0430\u0432,", "\u0442\u044b \u043f\u0440\u0430\u0432.", "\u0442\u044b \u043f\u0440\u0430\u0432 -", "\u0432\u044b \u043f\u0440\u0430\u0432\u044b,",
+    "\u043f\u0440\u0435\u0442\u0435\u043d\u0437\u0438\u044f \u043f\u043e \u0434\u0435\u043b\u0443", "\u0441\u043f\u0440\u0430\u0432\u0435\u0434\u043b\u0438\u0432\u043e\u0435 \u0437\u0430\u043c\u0435\u0447\u0430\u043d\u0438\u0435",
+    "great idea", "excellent point", "good question", "good catch", "fair point",
+    "you're absolutely right", "you are absolutely right", "you're right,", "you're right.", "you are right,", "you are right.",
 )
 
 FENCED_BLOCK_RE = re.compile(r"```([A-Za-z0-9_+-]*)[ \t]*\n([\s\S]*?)```")
@@ -191,19 +172,23 @@ class DialoguePolicy:
             return GateVerdict(True, overwrite={**args, "steps": cleaned})
         return GateVerdict(True)
 
-    @classmethod
-    def verify_last_response_no_flattery(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+    @staticmethod
+    def _last_planner_text(turn_steps: list[dict[str, Any]]) -> str:
         last_text = ""
         for step in turn_steps:
             if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
                 last_text = str(step.get("content") or "").strip()
+        return last_text
+
+    @classmethod
+    def verify_last_response_no_flattery(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+        last_text = cls._last_planner_text(turn_steps)
         if not last_text:
             return None
         flat_err = cls.check_no_flattery(last_text)
         if flat_err:
             return flat_err
-        prose_without_fences = FENCED_BLOCK_RE.sub(" ", last_text)
-        if EM_DASH_CHAR in prose_without_fences:
+        if EM_DASH_CHAR in FENCED_BLOCK_RE.sub(" ", last_text):
             return (
                 "ZERO EM-DASH GATE: Literal em-dash character (U+2014) found in your final response. "
                 "Rewrite your response replacing every U+2014 em-dash with a regular hyphen ('-')."
@@ -212,10 +197,7 @@ class DialoguePolicy:
 
     @classmethod
     def verify_disruptive_command_warnings(cls, turn_steps: list[dict[str, Any]]) -> str | None:
-        last_text = ""
-        for step in turn_steps:
-            if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
-                last_text = str(step.get("content") or "").strip()
+        last_text = cls._last_planner_text(turn_steps)
         if not last_text:
             return None
 
@@ -279,11 +261,7 @@ class DialoguePolicy:
 
         if FORMAL_DOC_OPT_IN_RE.search(raw_user_input or ""):
             return None
-
-        last_text = ""
-        for step in turn_steps:
-            if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
-                last_text = str(step.get("content") or "").strip()
+        last_text = cls._last_planner_text(turn_steps)
         if not last_text:
             return None
 
@@ -517,11 +495,7 @@ class DialoguePolicy:
         )
         if not is_action_turn:
             return None
-
-        last_text = ""
-        for step in turn_steps:
-            if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
-                last_text = str(step.get("content") or "").strip()
+        last_text = cls._last_planner_text(turn_steps)
         if not last_text:
             return None
 
@@ -546,6 +520,59 @@ class DialoguePolicy:
                 "bottleneck in place while teasing in prose ('if we wire the SOCKS5/proxy pool it shrinks to...') "
                 "instead of wiring the available multi-exit pool! When multi-exit capacity already exists on the "
                 "tunnel/host and minimum safe cycle time is wanted, wire and verify the pool on Pass 1."
+            )
+        return None
+
+    IMMEDIATE_USER_ACTION_RE = re.compile(
+        r"(?:\b\u043d\u0443\u0436(?:\u0435\u043d|\u043d\u043e|\u043d\u0430)\s+(?:\u043e\u0434\u0438\u043d\s+)?\u0442\u0432\u043e[\u0439\u0435\u0451\u044f]\s+"
+        r"(?:\u043a\u043b\u0438\u043a|\u0434\u0435\u0439\u0441\u0442\u0432\u0438\u0435|\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043d\u0438\u0435|\u0432\u0445\u043e\u0434|\u043f\u0430\u0440\u043e\u043b\u044c|\u0442\u043e\u043a\u0435\u043d)\b|"
+        r"\b\u043d\u0430\u0436\u043c\u0438(?:\u0442\u0435)?\s+(?:\u043a\u043d\u043e\u043f\u043a\u0443\s+)?[*_`\"'\u00ab\[]+[A-Za-z\u0410-\u042f\u0430-\u044f\u0401\u04510-9]|"
+        r"\b(?:\u0440\u0435\u0448\u0438|\u043f\u0440\u043e\u0439\u0434\u0438)(?:\u0442\u0435)?\s+\u043a\u0430\u043f\u0447\w*\b|"
+        r"\b\u0432\u0432\u0435\u0434\u0438(?:\u0442\u0435)?\s+(?:\u0441\u0432\u043e\u0439\s+)?(?:\u043f\u0430\u0440\u043e\u043b\u044c|\u043a\u043e\u0434|\u0442\u043e\u043a\u0435\u043d)\b|"
+        r"\b\u0432\u043e\u0439\u0434\u0438(?:\u0442\u0435)?\s+\u0432\s+(?:\u0441\u0432\u043e\u0439\s+)?\u0430\u043a\u043a\u0430\u0443\u043d\u0442\b|"
+        r"\bneed(?:s)?\s+your\s+(?:click|approval|confirmation|action|login|sign[- ]?in|password|token)\b|"
+        r"\bplease\s+(?:click|approve|solve\s+the\s+captcha|sign\s+in|log\s+in|enter\s+(?:the|your)\s+(?:code|password|token))\b)",
+        re.IGNORECASE,
+    )
+    DEFERRED_USER_ACTION_RE = re.compile(
+        r"\b(?:later|\u043f\u043e\u0437\u0436\u0435|\u043f\u043e\u0442\u043e\u043c|\u043a\u043e\u0433\u0434\u0430\s+\u0434\u043e\u0439\u0434[\u0435\u0451]\u043c)\b",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def _has_immediate_user_action(cls, text: str) -> bool:
+        return any(
+            cls.IMMEDIATE_USER_ACTION_RE.search(seg) and not cls.DEFERRED_USER_ACTION_RE.search(seg)
+            for seg in re.split(r"[\n.!?]+", text)
+        )
+
+    @classmethod
+    def verify_pending_user_action_visible(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+        planners = [
+            (idx, str(s.get("content") or "").strip())
+            for idx, s in enumerate(turn_steps)
+            if s.get("type") == "PLANNER_RESPONSE"
+        ]
+        if len(planners) < 2:
+            return None
+        req_idx, req_text = -1, ""
+        for idx, text in planners[:-1]:
+            if text and cls._has_immediate_user_action(text):
+                req_idx, req_text = idx, text
+        if req_idx < 0:
+            return None
+        for step in turn_steps[req_idx + 1 :]:
+            sys_c = str(step.get("content") or "")
+            if step.get("type") == "SYSTEM_MESSAGE" and "finished with result:" in sys_c and "Command exited with code 0" in sys_c:
+                return None
+        final_text = planners[-1][1]
+        shrunk = len(req_text) >= 200 and len(final_text) < 170 and len(final_text) * 2 < len(req_text)
+        if not cls._has_immediate_user_action(final_text) or shrunk:
+            return (
+                "SENIOR-STANDARDS USER-ACTION VISIBILITY GATE: Earlier in this turn you asked the user to perform an "
+                "action, and subsequent tool calls or background wakeups collapsed those instructions inside "
+                "Antigravity's hidden 'Worked for' drawer! Repeat the complete, exact instructions for what the user "
+                "needs to do right here in your final visible message so nothing stays hidden behind an expand button."
             )
         return None
 
