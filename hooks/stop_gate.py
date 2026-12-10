@@ -161,6 +161,7 @@ class TurnCompletionGate:
             DialoguePolicy.verify_human_message_drafts(turn_steps, raw_user_input),
             DialoguePolicy.verify_explanation_clarity(turn_steps),
             DialoguePolicy.verify_no_permission_stalling(turn_steps, raw_user_input),
+            None if is_worker else BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(turn_steps, raw_user_input),
             None if is_worker else DialoguePolicy.verify_pending_user_action_visible(turn_steps),
             CitationLinkVerifier.verify_last_response(turn_steps),
         ):

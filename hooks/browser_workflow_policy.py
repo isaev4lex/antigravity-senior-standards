@@ -95,6 +95,28 @@ UI_ABSENCE_CLAIM_RE = re.compile(
 MAX_SERIAL_SINGLE_TAB_DISTINCT_PATHS = 4
 MAX_CONSECUTIVE_SINGLE_TAB_EVALS = 7
 MAX_TRANSCRIPT_SCAN_BYTES = 393216
+FENCED_CODE_STRIP_RE = re.compile(r"```[\s\S]*?```")
+BROWSER_DELEGATION_OPTOUT_RE = re.compile(
+    r"\b(?:don'?t\s+open\s+(?:the\s+)?browser|without\s+browser|explain\s+only|plan\s+only|"
+    r"\u043d\u0435\s+\u043e\u0442\u043a\u0440\u044b\u0432\u0430\u0439\s+\u0431\u0440\u0430\u0443\u0437\u0435\u0440|\u0431\u0435\u0437\s+\u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0430|\u0441\u0430\u043c\s+\u043e\u0442\u043a\u0440\u043e\u044e|\u0442\u043e\u043b\u044c\u043a\u043e\s+(?:\u043e\u0431\u044a\u044f\u0441\u043d\w*|\u043f\u043b\u0430\u043d))\b",
+    re.IGNORECASE,
+)
+HUMAN_ONLY_BROWSER_EXEMPT_RE = re.compile(
+    r"(?:\b(?:captcha|recaptcha|hcaptcha|turnstile|2fa|mfa|otp|totp|passkey|biometric\w*|password|passwd|secret|api[-_ ]?key|access[-_ ]?token|write[-_ ]?token|fine[-_ ]?grained|pat\b|pbpaste|xclip|wl-paste|payment|billing|credit\s+card|checkout|invoice)\b|"
+    r"(?:\u043a\u0430\u043f\u0447\w*|\u043f\u0430\u0440\u043e\u043b\w*|\u0434\u0432\u0443\u0445\u0444\u0430\u043a\u0442\u043e\u0440\w*|\u0431\u0438\u043e\u043c\u0435\u0442\u0440\w*|\u0442\u043e\u043a\u0435\u043d\w*|\u0441\u0435\u043a\u0440\u0435\u0442\w*|api[- ]?\u043a\u043b\u044e\u0447\w*|\u043e\u043f\u043b\u0430\u0442\w*|\u0431\u0438\u043b\u043b\u0438\u043d\u0433\w*|\u0431\u0430\u043d\u043a\u043e\u0432\u0441\u043a\w+\s+\u043a\u0430\u0440\u0442\w*))",
+    re.IGNORECASE,
+)
+LAZY_BROWSER_DELEGATION_RE = re.compile(
+    r"(?:\b(?:\u043e\u0442\u043a\u0440\u043e\u0439(?:\u0442\u0435)?|\u0437\u0430\u0439\u0434\u0438(?:\u0442\u0435)?|\u043f\u0435\u0440\u0435\u0439\u0434\u0438(?:\u0442\u0435)?)\s+[^\n]{0,120}?\b\u0432\s+(?:chrome|\u0445\u0440\u043e\u043c\w*|\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*)\b[^\n]{0,140}?(?:\u0438\s+(?:\u043f\u043e\u043f\u0440\u043e\u0431\u0443\u0439|\u043f\u0440\u043e\u0432\u0435\u0440\u044c|\u043d\u0430\u0436\u043c\u0438|\u043f\u043e\u0434\u043a\u043b\u044e\u0447|\u043f\u0440\u0438\u043c\u0438|\u0432\u044b\u0431\u0435\u0440\u0438)|\u0447\u0442\u043e\u0431\u044b\s+(?:\u043f\u0440\u0438\u043d\u044f\u0442\u044c|\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c|\u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c|\u0443\u0432\u0438\u0434\u0435\u0442\u044c))|"
+    r"\b(?:\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c|\u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c|\u043e\u0442\u043a\u0440\u044b\u0442\u044c)\b[^\n]{0,80}?(?:\(\s*\u043d\u0430\s+\u0442\u0432\u043e[\u0435\u0451]\u043c\s+\u0441\u043a\u0440\u0438\u043d\w*\s*\)|\u0432\s+(?:chrome|\u0445\u0440\u043e\u043c\w*|\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*))[\s\S]{0,260}?\b\u043d\u0430\u0436\u043c\u0438(?:\u0442\u0435)?\b[\s\S]{0,240}?\b(?:\u043d\u0430\u043f\u0438\u0448\u0438|\u0441\u043a\u0430\u0436\u0438|\u0441\u043a\u0438\u043d\u044c\s+\u0441\u043a\u0440\u0438\u043d)|"
+    r"(?:\u043f\u043e\u0434\u0441\u043a\u0430\u0436\u0438|\u0441\u043a\u0430\u0436\u0438|\u043d\u0430\u043f\u0438\u0448\u0438|\u0443\u0442\u043e\u0447\u043d\u0438)(?:\u0442\u0435)?[^\n.!?]{0,65}?(?:\u043a\u0430\u043a|\u0447\u0442\u043e)\s+(?:\u0438\u043c\u0435\u043d\u043d\u043e\s+)?(?:\u043e\u0442\u0432\u0435\u0442\u0438\u043b\w*|\u043f\u043e\u043a\u0430\u0437\u0430\u043b\w*|\u0432\u044b\u0434\u0430\u043b\w*|\u043d\u0430\u043f\u0438\u0441\u0430\u043b\w*|\u0432\u0435\u0440\u043d\u0443\u043b\w*)\s+[^\n.!?]{1,70}?\b\u0432\s+(?:\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*|chrome|\u0445\u0440\u043e\u043c\w*)\b|"
+    r"(?:\u043a\u0430\u043a|\u0447\u0442\u043e)\s+(?:\u0438\u043c\u0435\u043d\u043d\u043e\s+)?(?:\u043e\u0442\u0432\u0435\u0442\u0438\u043b\w*|\u043f\u043e\u043a\u0430\u0437\u0430\u043b\w*|\u0432\u044b\u0434\u0430\u043b\w*|\u043d\u0430\u043f\u0438\u0441\u0430\u043b\w*|\u0432\u0435\u0440\u043d\u0443\u043b\w*)\s+[^\n?]{1,70}?\b\u0432\s+(?:\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*|chrome|\u0445\u0440\u043e\u043c\w*)\b[^\n]*\?|"
+    r"\b\u043a\u043e\u0433\u0434\u0430\s+\u0442\u044b\s+(?:\u043d\u0430\u0436\u0430\u043b\w*|\u043e\u0442\u043a\u0440\u044b\u043b\w*|\u043f\u043e\u0434\u043a\u043b\u044e\u0447\w*|\u0432\u044b\u0431\u0440\u0430\u043b\w*|\u043f\u043e\u043f\u0440\u043e\u0431\u043e\u0432\u0430\u043b\w*)[^\n?]{0,95}?\b\u0432\s+(?:\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*|chrome|\u0445\u0440\u043e\u043c\w*)\b[^\n?]{0,130}?\?|"
+    r"\b(?:open|visit|go\s+to)\s+(?:https?://\S+|the\s+[\w.-]+\s+(?:page|console|dashboard|portal))[^\n]{0,100}?\bin\s+(?:your\s+|the\s+)?(?:chrome|browser)\b[^\n]{0,140}?\b(?:and\s+(?:try|check|click|connect|accept|verify|select)|to\s+(?:accept|verify|check|connect|see\s+if))\b|"
+    r"\b(?:what|how)\s+did\s+[^\n?]{1,65}?\b(?:say|show|return|display|respond)\s+in\s+(?:your\s+|the\s+)?(?:browser|chrome)\b|"
+    r"\bwhen\s+you\s+(?:clicked|opened|connected|selected|tried)[^\n?]{0,95}?\bin\s+(?:your\s+|the\s+)?(?:browser|chrome)\b[^\n?]{0,130}?\?)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -526,6 +548,54 @@ class BrowserWorkflowPolicy:
             if is_user_turn_boundary(step):
                 last_user = idx
         return steps[last_user + 1 :] if last_user >= 0 else steps
+
+    @staticmethod
+    def is_chrome_bridge_available() -> bool:
+        home = os.path.expanduser("~")
+        return os.path.isdir(os.path.join(home, ".gemini", "config", "plugins", "chrome-bridge")) or os.path.exists(
+            os.path.join(home, ".gemini", "chrome-bridge", "bridge.sock")
+        )
+
+    @classmethod
+    def verify_no_lazy_browser_delegation(
+        cls,
+        turn_steps: list[dict[str, Any]],
+        raw_user_input: str = "",
+        *,
+        bridge_available: bool | None = None,
+    ) -> str | None:
+        if BROWSER_DELEGATION_OPTOUT_RE.search(raw_user_input or ""):
+            return None
+        has_bridge = cls.is_chrome_bridge_available() if bridge_available is None else bridge_available
+        if not has_bridge:
+            return None
+        for step in turn_steps:
+            if step.get("type") == "PLANNER_RESPONSE":
+                for c_tool, _ in cls._extract_step_chrome_calls(step):
+                    if c_tool not in ("chrome_status", "chrome_detach"):
+                        return None
+        last_text = ""
+        for step in reversed(turn_steps):
+            if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
+                last_text = str(step.get("content") or "").strip()
+                break
+        if not last_text:
+            return None
+        prose = re.sub(r"[*_`]+", "", FENCED_CODE_STRIP_RE.sub(" ", last_text))
+        for seg in re.split(r"\n(?=\s*\d+[.)]\s)|\n{2,}", prose):
+            if HUMAN_ONLY_BROWSER_EXEMPT_RE.search(seg):
+                continue
+            if LAZY_BROWSER_DELEGATION_RE.search(seg):
+                return (
+                    "SENIOR-STANDARDS AUTONOMOUS BROWSER EXECUTION GATE: Live Chrome MCP ('chrome-bridge_local_chrome') "
+                    "is available, yet you made 0 Chrome tool calls in this turn and instead told the user to open/click "
+                    "in Chrome or asked them what the browser showed! Never offload non-secret browser checks or UI "
+                    "actions onto the user (even when a CLI error says 'open https://... in a browser'): call "
+                    "chrome_list_tabs / chrome_open_tab / chrome_read_page / chrome_click right now to verify and act "
+                    "in Chrome yourself, asking the user ONLY if you hit a real human-only gate (password/2FA, CAPTCHA, "
+                    "billing, or user-held secret token)."
+                )
+        return None
 
     @staticmethod
     def auto_detach_turn_tabs(

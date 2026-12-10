@@ -2307,5 +2307,92 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             ]
             self.assertIsNone(DialoguePolicy.verify_pending_user_action_visible(deferred_steps))
 
+            # AUTONOMOUS BROWSER EXECUTION GATE blocks lazy browser buck-passing when 0 Chrome calls were made
+            from browser_workflow_policy import BrowserWorkflowPolicy
+            from root_cause_policy import RootCausePolicy
+
+            lazy_open_steps = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "1. \u041e\u0442\u043a\u0440\u043e\u0439 https://console.example.com/ \u043e\u0434\u0438\u043d \u0440\u0430\u0437 \u0432 Chrome "
+                        "\u0438 \u043f\u043e\u043f\u0440\u043e\u0431\u0443\u0439 \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c GPU runtime.\n"
+                        "2. \u041f\u043e\u043b\u043e\u0436\u0438 write-\u0442\u043e\u043a\u0435\u043d: pbpaste > ~/.config/app/token"
+                    ),
+                }
+            ]
+            self.assertIn(
+                "AUTONOMOUS BROWSER EXECUTION GATE",
+                BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(
+                    lazy_open_steps, "Run GPU job", bridge_available=True
+                )
+                or "",
+            )
+
+            lazy_ask_steps = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "\u041f\u043e\u0434\u0441\u043a\u0430\u0436\u0438, \u043a\u0430\u043a \u043e\u0442\u0432\u0435\u0442\u0438\u043b \u0441\u0435\u0440\u0432\u0438\u0441 "
+                        "\u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435, \u043a\u043e\u0433\u0434\u0430 \u0442\u044b \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0430\u043b runtime."
+                    ),
+                }
+            ]
+            self.assertIn(
+                "AUTONOMOUS BROWSER EXECUTION GATE",
+                BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(
+                    lazy_ask_steps, "Continue", bridge_available=True
+                )
+                or "",
+            )
+
+            # Secret token creation alone is exempt; also exempt when Chrome was already inspected or bridge absent
+            secret_only_steps = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "\u0417\u0430\u0439\u0434\u0438 \u0432 Chrome \u043d\u0430 https://service.example.com/settings/tokens "
+                        "\u0438 \u0441\u043a\u043e\u043f\u0438\u0440\u0443\u0439 write-\u0442\u043e\u043a\u0435\u043d \u0447\u0435\u0440\u0435\u0437 pbpaste."
+                    ),
+                }
+            ]
+            self.assertIsNone(
+                BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(
+                    secret_only_steps, "Run pipeline", bridge_available=True
+                )
+            )
+            self.assertIsNone(
+                BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(
+                    lazy_ask_steps, "Continue", bridge_available=False
+                )
+            )
+            already_checked_steps = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Checking in Chrome.",
+                    "tool_calls": [
+                        {
+                            "name": "call_mcp_tool",
+                            "args": {
+                                "ServerName": "chrome-bridge_local_chrome",
+                                "ToolName": "chrome_read_page",
+                                "Arguments": {"tabId": 101},
+                            },
+                        }
+                    ],
+                },
+                lazy_open_steps[0],
+            ]
+            self.assertIsNone(
+                BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(
+                    already_checked_steps, "Run GPU job", bridge_available=True
+                )
+            )
+            self.assertTrue(
+                RootCausePolicy.is_browser_capability_challenge_prompt(
+                    "\u0423 \u0442\u0435\u0431\u044f \u0447\u0451 \u0434\u043e\u0441\u0442\u0443\u043f\u0430 \u043a \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0443 \u043d\u0435\u0442\u0443 \u0438 \u0442\u044b \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u043d\u0435 \u043c\u043e\u0436\u0435\u0448\u044c?"
+                )
+            )
+
 
 

@@ -86,6 +86,19 @@ BOTTLENECK_CHALLENGE_RE = re.compile(
     re.IGNORECASE,
 )
 
+BROWSER_CAPABILITY_CHALLENGE_RE = re.compile(
+    r"(?:"
+    r"\b(?:don'?t\s+you\s+have|do\s+you\s+not\s+have|you\s+have)\s+"
+    r"(?:access\s+to\s+(?:the\s+|a\s+)?browser|browser\s+access|chrome)\b|"
+    r"\bcan'?t\s+you\s+check\s+(?:it\s+)?(?:yourself\s+)?in\s+(?:the\s+|your\s+)?(?:browser|chrome)\b|"
+    r"(?:\u0443\s+\u0442\u0435\u0431\u044f\s+(?:\u0447[\u0435\u0451]\s+|\u0447\u0442\u043e\s+|\u0440\u0430\u0437\u0432\u0435\s+)?"
+    r"(?:\u043d\u0435\u0442(?:\u0443)?\s+\u0434\u043e\u0441\u0442\u0443\u043f\u0430\s+\u043a\s+\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*|"
+    r"\u0434\u043e\u0441\u0442\u0443\u043f\w*\s+\u043a\s+\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*\s+\u043d\u0435\u0442(?:\u0443)?)|"
+    r"\u0442\u044b\s+(?:\u0441\u0430\u043c\s+)?\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c\s+(?:\u0432\u0441\u0451\s+|\u0432\s+\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*\s+)?\u043d\u0435\s+\u043c\u043e\u0436\u0435\u0448\u044c)"
+    r")",
+    re.IGNORECASE,
+)
+
 FIRST_PASS_BUG_RE = re.compile(
     r"(?:"
     r"\b(?:bug|fix|broken|crash(?:es|ed|ing)?|fail(?:s|ed|ing|ure)?|traceback|exception|stack\s*trace|"
@@ -235,7 +248,11 @@ CORE_FIRST_PRINCIPLES_KERNEL = (
     "stall begging 'Should I wire it? / \u0414\u0435\u043b\u0430\u0442\u044c?' (ask first ONLY for destructive deletions, "
     "unrequested writes to unrelated neighbor systems, unrequested mass outreach, or human sudo password entry - once a "
     "user-supplied target API/DB integration passes a 1-item safety probe and the user says to run in prod / use it, "
-    "wire live automated delivery immediately without leaving it in local preview!), and NEVER "
+    "wire live automated delivery immediately without leaving it in local preview!), NEVER offload browser "
+    "checks/clicks to the user ('Open https://... in Chrome and check/click...', 'What did X say in the browser?') "
+    "when live browser tools ('chrome-bridge_local_chrome' MCP) are available (even if a CLI error says 'open in a "
+    "browser' - open and check in Chrome yourself first, asking ONLY on real human-only walls: password/2FA, CAPTCHA, "
+    "billing, or user-held secret tokens), and NEVER "
     "tell or remind the user to run any '/slash' command ('/compact', '/goal', '/plan', '/boost', '/teamwork') - "
     "execute the workflow yourself automatically; "
     "(D) COMPLETE EQUIVALENCE CLASS, END-TO-END SINK PROOF & TOPOLOGICAL CLARITY: Unify 100% of writers/workers/TOCTOU "
@@ -282,6 +299,10 @@ class RootCausePolicy:
     @staticmethod
     def is_bottleneck_challenge_prompt(user_input: str) -> bool:
         return bool(user_input and BOTTLENECK_CHALLENGE_RE.search(user_input))
+
+    @staticmethod
+    def is_browser_capability_challenge_prompt(user_input: str) -> bool:
+        return bool(user_input and BROWSER_CAPABILITY_CHALLENGE_RE.search(user_input))
 
     @staticmethod
     def is_web_form_prompt(user_input: str) -> bool:
@@ -346,6 +367,14 @@ class RootCausePolicy:
                 "concurrency workers, and proven sibling-service patterns on the host, then WIRE AND VERIFY the "
                 "upgrade live IN THIS TURN. STRICTLY BANNED: replying 'Yes, currently 1 IP, 32 exits exist - should "
                 "I wire it? / \u0414\u0435\u043b\u0430\u0442\u044c?' and stopping with zero implementation!"
+            )
+        if cls.is_browser_capability_challenge_prompt(last_user):
+            blocks.append(
+                "IMMEDIATE BROWSER SELF-VERIFICATION MANDATE: "
+                "You have direct live access to the signed-in Google Chrome browser via 'chrome-bridge_local_chrome' "
+                "MCP tools (chrome_list_tabs, chrome_open_tab, chrome_read_page, chrome_find, chrome_click). NEVER "
+                "ask the user what a website/browser responded or tell them to click through non-secret browser UI "
+                "for you - open/inspect the page in Chrome right now and verify the live outcome yourself!"
             )
 
         if is_recurring:
