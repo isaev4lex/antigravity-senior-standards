@@ -97,6 +97,13 @@ ADHOC_HEADLESS_BROWSER_RE = re.compile(
     r"\b(?:playwright|puppeteer|selenium|webdriver|pyppeteer)\b",
     re.IGNORECASE,
 )
+PASSIVE_FS_CHECK_RE = re.compile(r"^\s*(?:ls|stat|test|\[|file)\b")
+FAKE_STATIC_QA_SERVER_RE = re.compile(
+    r"(?:\bhttp\.server\b[^\n;|&]*(?:/tmp/|/var/folders/|/scratch/)[^\n;|&]*(?:qa|preview|snap|dump)|"
+    r"(?:/tmp/|/var/folders/|/scratch/)[^\n;|&]*(?:qa|preview|snap|dump)[^\n;|&]*\bhttp\.server\b)",
+    re.IGNORECASE,
+)
+BROWSER_E2E_SUBDIRS = ("", "frontend", "frontend-tooling", "web", "client", "e2e", "tests", "app")
 BROWSER_E2E_CONFIG_FILES = (
     "playwright.config.ts",
     "playwright.config.js",
@@ -335,8 +342,17 @@ class ShellCommandPolicy:
         chrome_bridge_installed: bool | None,
     ) -> GateVerdict:
         browser_probe_surface = BENIGN_QUOTED_ARG_RE.sub(" __MSG__ ", sanitized)
+        if FAKE_STATIC_QA_SERVER_RE.search(sanitized) and "http.server" not in user_lower:
+            return GateVerdict(
+                False,
+                "LIVE APP QA GATE: Never dump dead static HTML snapshots into /tmp and serve them over "
+                "'python3 -m http.server' as a substitute for live browser verification (breaks auth, APIs, "
+                "HTMX/PJAX, WebSockets, JS bundles, and interactive modals). Open and verify the real running "
+                "web application directly in Chrome.",
+            )
         if (
             is_chrome_bridge_installed(chrome_bridge_installed)
+            and not PASSIVE_FS_CHECK_RE.match(sanitized)
             and ADHOC_HEADLESS_BROWSER_RE.search(browser_probe_surface)
             and not any(tok in user_lower for tok in HEADLESS_FRAMEWORK_OPT_IN_TOKENS)
             and not cls._project_has_browser_test_config(cwd)
@@ -432,7 +448,11 @@ class ShellCommandPolicy:
         if not cwd:
             return False
         norm_cwd = os.path.abspath(os.path.expanduser(cwd))
-        return any(os.path.isfile(os.path.join(norm_cwd, cfg)) for cfg in BROWSER_E2E_CONFIG_FILES)
+        return any(
+            os.path.isfile(os.path.join(norm_cwd, sub, cfg) if sub else os.path.join(norm_cwd, cfg))
+            for sub in BROWSER_E2E_SUBDIRS
+            for cfg in BROWSER_E2E_CONFIG_FILES
+        )
 
     @staticmethod
     def _has_unscoped_monolith_test(command_line: str) -> bool:

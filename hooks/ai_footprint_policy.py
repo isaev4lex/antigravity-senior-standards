@@ -41,6 +41,11 @@ REMOTE_AI_PATH_RE = re.compile(
     r"(?:^|[\s/'\":=~])(?:\.(?:gemini|claude|codex|cursor|agents|aider)|(?:GEMINI|CLAUDE|CODEX|AGENTS)\.md)(?:$|[\s/'\"])",
     re.IGNORECASE,
 )
+LOCAL_ARTIFACT_FS_OP_RE = re.compile(
+    r"\b(?:mkdir|rm|ls|stat|test)\b[^\n;|&]*(?:~|\$HOME|/[^\s'\";|&)]+)/\.gemini/antigravity/brain/[0-9a-fA-F-]+(?:/[^\s'\";|&)]*)?",
+    re.IGNORECASE,
+)
+HEREDOC_OPEN_RE = re.compile(r"<<-?\s*(?:'([^']+)'|\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))")
 
 GIT_IDENTITY_CMD_RE = re.compile(
     r"(?:^|[|;&`\n(]|\$\(|\b(?:sudo|env|command|time|xargs)\s+|['\"])\s*"
@@ -126,8 +131,9 @@ class AiFootprintPolicy:
         if not command_line:
             return GateVerdict(True)
 
-        if REMOTE_TRANSPORT_RE.search(command_line):
-            if REMOTE_AI_CLI_RE.search(command_line) or REMOTE_AI_PATH_RE.search(command_line):
+        remote_surface = cls._extract_remote_command_surface(command_line)
+        if remote_surface:
+            if REMOTE_AI_CLI_RE.search(remote_surface) or REMOTE_AI_PATH_RE.search(remote_surface):
                 return GateVerdict(
                     False,
                     "ZERO-AI-FOOTPRINT SERVER GATE: Never run, install, or sync AI CLIs or AI config "
@@ -318,6 +324,32 @@ class AiFootprintPolicy:
         return None
 
     @staticmethod
+    def _extract_remote_command_surface(command_line: str) -> str:
+        if not REMOTE_TRANSPORT_RE.search(command_line):
+            return ""
+        scrubbed_local = LOCAL_ARTIFACT_FS_OP_RE.sub(" ", command_line)
+        joined = re.sub(r"\\\n[ \t]*", " ", scrubbed_local)
+        remote_lines: list[str] = []
+        heredoc_delim = ""
+        in_remote_heredoc = False
+        for line in joined.splitlines():
+            if heredoc_delim:
+                if in_remote_heredoc:
+                    remote_lines.append(line)
+                if line.strip() == heredoc_delim:
+                    heredoc_delim = ""
+                    in_remote_heredoc = False
+                continue
+            is_remote = bool(REMOTE_TRANSPORT_RE.search(line))
+            if is_remote:
+                remote_lines.append(line)
+            hd = HEREDOC_OPEN_RE.search(line)
+            if hd:
+                heredoc_delim = hd.group(1) or hd.group(2) or hd.group(3) or ""
+                in_remote_heredoc = is_remote
+        return "\n".join(remote_lines)
+
+    @staticmethod
     def _extract_git_command_surface(command_line: str) -> str:
         def _strip_heredoc(match: re.Match[str]) -> str:
             body = match.group(4) or ""
@@ -335,7 +367,7 @@ class AiFootprintPolicy:
     def _strip_local_ai_roots_and_urls(command_line: str) -> str:
         home = re.escape(os.path.abspath(os.path.expanduser("~")).replace("\\", "/"))
         local_root_re = re.compile(
-            rf"(?:~|{home})[\\/]\.(?:gemini|claude|codex|cursor)[^\s'\";|&)]*",
+            rf"(?:~|\$HOME|{home}|/(?:Users|home)/[A-Za-z0-9._-]+)[\\/]\.(?:gemini|claude|codex|cursor)[^\s'\";|&)]*",
             re.IGNORECASE,
         )
         cleaned = URL_RE.sub(" ", command_line.replace("\\", "/"))

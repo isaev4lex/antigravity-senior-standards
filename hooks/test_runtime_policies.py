@@ -2509,5 +2509,150 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
         self.assertFalse(v_abuse.allowed)
         self.assertIn("ZERO-AI-FOOTPRINT GIT GATE", v_abuse.reason)
 
+    def test_monolith_growth_dual_viewport_png_empty_reply_and_local_artifact_ssh_gates(self) -> None:
+        import struct
+        from visual_qa_verifier import VisualAndReplyVerifier
+
+        # 1. Monolith growth gate blocks bloating >650-line files on edit_file while allowing shrinking & <=5L wiring
+        pre_645 = "\n".join(f"x_{i} = {i}" for i in range(645))
+        post_660 = "\n".join(f"x_{i} = {i}" for i in range(660))
+        v_push_over = FileAuthoringPolicy.evaluate_post_edit_modularity("/app/views/panel.py", pre_645, post_660)
+        self.assertFalse(v_push_over.allowed)
+        self.assertIn("MODULARITY GATE", v_push_over.reason)
+
+        pre_800 = "\n".join(f"x_{i} = {i}" for i in range(800))
+        post_815 = "\n".join(f"x_{i} = {i}" for i in range(815))
+        v_bloat = FileAuthoringPolicy.evaluate_post_edit_modularity("/app/static/js/overlay.js", pre_800, post_815)
+        self.assertFalse(v_bloat.allowed)
+        self.assertIn("MONOLITH GROWTH GATE", v_bloat.reason)
+
+        post_803_wire = pre_800 + "\nfrom .helper import run\nrun()\n"
+        self.assertTrue(
+            FileAuthoringPolicy.evaluate_post_edit_modularity("/app/views/panel.py", pre_800, post_803_wire).allowed
+        )
+        self.assertTrue(
+            FileAuthoringPolicy.evaluate_post_edit_modularity("/app/views/panel.py", pre_800, pre_645).allowed
+        )
+        self.assertTrue(
+            FileAuthoringPolicy.evaluate_post_edit_modularity("/app/tests_escort.py", pre_800, post_815).allowed
+        )
+
+        # 2. Fake static HTML dump server in /tmp is blocked; passive ls on playwright & subdir config are allowed
+        v_fake_srv = ShellCommandPolicy.evaluate(
+            "python3 -m http.server 8791 --directory /tmp/qa_previews",
+            "Verify UI in browser",
+        )
+        self.assertFalse(v_fake_srv.allowed)
+        self.assertIn("LIVE APP QA GATE", v_fake_srv.reason)
+
+        self.assertTrue(
+            ShellCommandPolicy.evaluate(
+                "ls -d frontend-tooling/node_modules/playwright 2>&1 || true",
+                "Check files",
+                chrome_bridge_installed=True,
+            ).allowed
+        )
+        with tempfile.TemporaryDirectory() as sub_repo:
+            ft_dir = os.path.join(sub_repo, "frontend-tooling")
+            os.makedirs(ft_dir, exist_ok=True)
+            with open(os.path.join(ft_dir, "playwright.config.ts"), "w", encoding="utf-8") as fh:
+                fh.write("export default {};\n")
+            self.assertTrue(
+                ShellCommandPolicy.evaluate(
+                    "npx playwright test",
+                    "Run tests",
+                    cwd=sub_repo,
+                    chrome_bridge_installed=True,
+                ).allowed
+            )
+
+        # 3. Local mkdir ~/.gemini/antigravity/brain/... before ssh must NOT false-positive SERVER GATE,
+        #    while scp syncing ~/.gemini/antigravity/brain/... to a remote host remains blocked
+        local_plus_ssh = (
+            "mkdir -p /Users/dev/.gemini/antigravity/brain/77544b25-9d3b/scratch/previews\n"
+            "ssh -i ~/.ssh/vps deploy@198.51.100.25 'docker ps'"
+        )
+        self.assertTrue(AiFootprintPolicy.evaluate_shell_command(local_plus_ssh).allowed)
+        scp_leak = "scp -r /Users/dev/.gemini/antigravity/brain/77544b25-9d3b deploy@198.51.100.25:/tmp/"
+        self.assertFalse(AiFootprintPolicy.evaluate_shell_command(scp_leak).allowed)
+
+        # 4. Empty whitespace-only final reply after tool call is blocked by EMPTY FINAL REPLY GATE
+        blank_turn = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Stream 5 complete.",
+                "tool_calls": [{"name": "update_steps", "args": {"steps": []}}],
+            },
+            {"type": "GENERIC", "content": "OK"},
+            {"type": "PLANNER_RESPONSE", "content": "\n"},
+        ]
+        self.assertIn(
+            "EMPTY FINAL REPLY GATE",
+            VisualAndReplyVerifier.verify_non_empty_final_reply(blank_turn) or "",
+        )
+
+        # 5. Dual-Viewport PNG header gate catches desktop-only 2560x1203 PNGs masquerading as mobile 390px QA
+        def _write_fake_png(target_path: str, w: int, h: int) -> None:
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            with open(target_path, "wb") as fh:
+                fh.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr)
+
+        with tempfile.TemporaryDirectory() as png_dir:
+            desk_png = os.path.join(png_dir, "qa_1440.png")
+            fake_mob_png = os.path.join(png_dir, "qa_390_broken.png")
+            real_mob_png = os.path.join(png_dir, "qa_390_2x.png")
+            _write_fake_png(desk_png, 2560, 1203)
+            _write_fake_png(fake_mob_png, 2560, 1203)
+            _write_fake_png(real_mob_png, 780, 1688)
+
+            steps_broken_mob = [
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": "/app/ui.css"}}]},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {
+                            "name": "call_mcp_tool",
+                            "args": {
+                                "ServerName": "chrome-bridge_local_chrome",
+                                "ToolName": "chrome_screenshot",
+                                "Arguments": {"tabId": 1, "savePath": fake_mob_png},
+                            },
+                        },
+                        {"name": "read_file", "args": {"Path": desk_png}},
+                        {"name": "read_file", "args": {"Path": fake_mob_png}},
+                    ],
+                },
+                {"type": "PLANNER_RESPONSE", "content": "Verified 1440px and 390px."},
+            ]
+            self.assertIn(
+                "DUAL-VIEWPORT QA GATE",
+                VisualAndReplyVerifier.verify_dual_viewport_qa(steps_broken_mob, 0) or "",
+            )
+
+            steps_both_with_defect = [
+                steps_broken_mob[0],
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        steps_broken_mob[1]["tool_calls"][0],
+                        {"name": "read_file", "args": {"Path": desk_png}},
+                        {"name": "read_file", "args": {"Path": real_mob_png}},
+                    ],
+                },
+                {"type": "GENERIC", "content": '<untrusted_webpage_content>\n{"iosZoomInputCount": 1}\n</untrusted_webpage_content>'},
+                {"type": "PLANNER_RESPONSE", "content": "Verified."},
+            ]
+            self.assertIn(
+                "DOM GEOMETRY GATE",
+                VisualAndReplyVerifier.verify_dual_viewport_qa(steps_both_with_defect, 0) or "",
+            )
+
+            steps_clean = list(steps_both_with_defect)
+            steps_clean[2] = {
+                "type": "GENERIC",
+                "content": '<untrusted_webpage_content>\n{"iosZoomInputCount": 0, "clippedCount": 0}\n</untrusted_webpage_content>',
+            }
+            self.assertIsNone(VisualAndReplyVerifier.verify_dual_viewport_qa(steps_clean, 0))
+
 
 

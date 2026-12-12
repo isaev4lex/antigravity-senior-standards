@@ -66,6 +66,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "root_cause_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "slash_command_router.py"),
             os.path.join(PLUGIN_DIR, "hooks", "stop_gate.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "visual_qa_verifier.py"),
             os.path.join(PLUGIN_DIR, "hooks", "guard.py"),
             os.path.join(PLUGIN_DIR, "scripts", "guard.py"),
             os.path.join(PLUGIN_DIR, "scripts", "test.py"),

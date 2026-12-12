@@ -9,6 +9,7 @@ import textwrap
 from models import EM_DASH_CHAR, GateVerdict
 
 MAX_NEW_SOURCE_FILE_LINES = 650
+MAX_MONOLITH_WIRING_NET_LINES = 5
 MIN_LINES_FOR_COMMENT_DENSITY = 25
 MAX_INLINE_COMMENT_RATIO = 0.22
 
@@ -79,7 +80,10 @@ C_STYLE_COMMENT_EXTENSIONS = frozenset(
     {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".css", ".scss", ".go", ".rs", ".c", ".cc", ".cpp", ".h", ".java"}
 )
 MODULAR_SOURCE_EXTENSIONS = frozenset(
-    {".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".scss", ".vue", ".svelte", ".go", ".rs", ".cpp", ".java"}
+    {
+        ".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".scss",
+        ".html", ".htm", ".vue", ".svelte", ".go", ".rs", ".cpp", ".java",
+    }
 )
 OS_AUTOSTART_PATH_SEGMENTS = (
     "/library/launchagents/",
@@ -306,9 +310,49 @@ class FileAuthoringPolicy:
                     )
         return None
 
+    @classmethod
+    def evaluate_post_edit_modularity(cls, path: str, pre_text: str, post_text: str) -> GateVerdict:
+        if not path or not post_text:
+            return GateVerdict(True)
+        norm_path = os.path.abspath(os.path.expanduser(path))
+        lower_path = norm_path.replace("\\", "/").lower()
+        _, ext = os.path.splitext(lower_path)
+        base = os.path.basename(lower_path)
+        if ext not in MODULAR_SOURCE_EXTENSIONS or cls._is_exempt_from_line_cap(lower_path, base):
+            return GateVerdict(True)
+        pre_lines = pre_text.count("\n") + 1
+        post_lines = post_text.count("\n") + 1
+        if post_lines <= MAX_NEW_SOURCE_FILE_LINES:
+            return GateVerdict(True)
+        net_added = post_lines - pre_lines
+        if pre_lines <= MAX_NEW_SOURCE_FILE_LINES:
+            return GateVerdict(
+                False,
+                f"MODULARITY GATE: Editing '{base}' pushes it from {pre_lines} to {post_lines} lines "
+                f"(limit: {MAX_NEW_SOURCE_FILE_LINES} lines per file). Extract the new logic/markup into a "
+                "dedicated single-responsibility module, helper, or template partial and import/include it.",
+            )
+        if net_added > MAX_MONOLITH_WIRING_NET_LINES:
+            return GateVerdict(
+                False,
+                f"MONOLITH GROWTH GATE: '{base}' is already an oversized monolith ({pre_lines} lines > "
+                f"{MAX_NEW_SOURCE_FILE_LINES}-line limit) and this edit adds +{net_added} net lines "
+                f"({post_lines} lines total)! Never bloat a >{MAX_NEW_SOURCE_FILE_LINES}-line file further: "
+                "extract new or related logic into a clean, dedicated module/helper/stylesheet/partial and "
+                f"wire it via a minimal import/include (<= {MAX_MONOLITH_WIRING_NET_LINES} net lines), or "
+                f"split '{base}' below {MAX_NEW_SOURCE_FILE_LINES} lines.",
+            )
+        return GateVerdict(True)
+
     @staticmethod
     def is_test_file(base: str) -> bool:
-        return base.startswith("test_") or base.endswith("_test.py") or ".test." in base or ".spec." in base
+        return (
+            base in ("tests.py", "conftest.py")
+            or base.startswith(("test_", "tests_"))
+            or base.endswith(("_test.py", "_tests.py"))
+            or ".test." in base
+            or ".spec." in base
+        )
 
     @classmethod
     def _is_exempt_from_line_cap(cls, lower_path: str, base: str) -> bool:

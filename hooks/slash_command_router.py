@@ -153,8 +153,8 @@ GRILL_ME_EXPLICIT_RE = re.compile(
 )
 
 WORKFLOW_OR_TEAMWORK_RE = re.compile(
-    r"(?:\b(?:run_workflow|multi[- ]agent\s+workflow|team\s+of\s+agents|fan\s+out\s+(?:subagents|agents)\s+across\s+all)\b|"
-    r"\b(?:\u043a\u043e\u043c\u0430\u043d\u0434\u043e\u0439\s+\u0430\u0433\u0435\u043d\u0442\u043e\u0432|\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c\u043d\u043e\s+(?:\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u044b\u043c\u0438\s+)?\u0430\u0433\u0435\u043d\u0442\u0430\u043c\u0438\s+\u043f\u043e\s+\u0432\u0441\u0435\u043c)\b)",
+    r"(?:\b(?:run_workflow|multi[- ]agent\s+workflow|team\s+of\s+agents|as\s+many\s+agents\s+as|fan\s+out\s+(?:subagents|agents)\s+across\s+all)\b|"
+    r"\b(?:\u043a\u043e\u043c\u0430\u043d\u0434\u043e\u0439\s+\u0430\u0433\u0435\u043d\u0442\u043e\u0432|\u0441\u043a\u043e\u043b\u044c\u043a\u043e\s+(?:\u0445\u043e\u0447\u0435\u0448\u044c|\u0443\u0433\u043e\u0434\u043d\u043e|\u043d\u0443\u0436\u043d\u043e)\s+\u0430\u0433\u0435\u043d\u0442\u043e\u0432|\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c\u043d\u043e\s+(?:\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u044b\u043c\u0438\u0441?\s+)?\u0430\u0433\u0435\u043d\u0442\u0430\u043c\u0438\s+\u043f\u043e\s+\u0432\u0441\u0435\u043c)\b)",
     re.IGNORECASE,
 )
 BROAD_MULTI_DOMAIN_MISSION_RE = re.compile(

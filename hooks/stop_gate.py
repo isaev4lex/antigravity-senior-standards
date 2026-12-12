@@ -19,6 +19,7 @@ from infra_security_policy import InfraSecurityPolicy
 from models import has_completed_workflow_finish, is_background_worker_agent, is_user_turn_boundary
 from root_cause_policy import MANDATE_TAG, RootCausePolicy
 from slash_command_router import SlashCommandAutoRouter
+from visual_qa_verifier import VisualAndReplyVerifier
 
 MAX_TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024
 MAX_STOP_CONTINUATIONS_PER_TURN = 3
@@ -198,6 +199,9 @@ class TurnCompletionGate:
         if not skip_verification and state.last_ui_edit_idx is not None:
             if state.last_visual_inspect_idx is None or state.last_visual_inspect_idx < state.last_ui_edit_idx:
                 return cls._continue_preserving_reply(cls._visual_qa_gate_reason(state.last_edited_ui_file), turn_steps)
+            dual_issue = VisualAndReplyVerifier.verify_dual_viewport_qa(turn_steps, state.last_ui_edit_idx)
+            if dual_issue:
+                return cls._continue_preserving_reply(dual_issue, turn_steps)
 
         allow_persistent_daemon = any(p in last_user_input for p in cls.KEEP_DAEMON_OPT_IN_PHRASES)
         if not allow_persistent_daemon and state.last_daemon_start_idx is not None:
@@ -267,6 +271,9 @@ class TurnCompletionGate:
                 turn_steps,
             )
 
+        empty_reply_issue = None if is_worker else VisualAndReplyVerifier.verify_non_empty_final_reply(turn_steps)
+        if empty_reply_issue:
+            return {"decision": "continue", "reason": empty_reply_issue}
         swallowed_issue = None if is_worker else cls._swallowed_answer_issue(turn_steps)
         if swallowed_issue:
             return {"decision": "continue", "reason": swallowed_issue}
@@ -330,7 +337,7 @@ class TurnCompletionGate:
             if step.get("type") == "PLANNER_RESPONSE":
                 final_len = len(str(step.get("content") or "").strip())
                 break
-        if pre_max >= 500 and 0 < final_len < 240 and final_len * 3 < pre_max:
+        if pre_max >= 500 and final_len < 240 and final_len * 3 < pre_max:
             return (
                 f"SENIOR-STANDARDS FINAL-ANSWER VISIBILITY GATE: Your main {pre_max}-char answer was emitted before "
                 "a Stop-hook continuation and is now hidden inside Antigravity's collapsed steps drawer, while your "

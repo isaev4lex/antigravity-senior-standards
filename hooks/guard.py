@@ -106,6 +106,9 @@ class GuardDispatcher:
             return GateVerdict(True)
         base_lines = existing.count("\n") + 1
         merged = existing + content
+        mod_verdict = FileAuthoringPolicy.evaluate_post_edit_modularity(path, existing, merged)
+        if not mod_verdict.allowed:
+            return mod_verdict
         touched = set(range(base_lines, merged.count("\n") + 2))
         return AstAndVulnerabilityScanner.audit_proposed_source(path, merged, touched)
 
@@ -140,7 +143,10 @@ class GuardDispatcher:
         simulated = cls._simulate_edited_source(path, pairs)
         if simulated is None:
             return GateVerdict(True)
-        return AstAndVulnerabilityScanner.audit_proposed_source(path, simulated[0], simulated[1])
+        mod_verdict = FileAuthoringPolicy.evaluate_post_edit_modularity(path, simulated[0], simulated[1])
+        if not mod_verdict.allowed:
+            return mod_verdict
+        return AstAndVulnerabilityScanner.audit_proposed_source(path, simulated[1], simulated[2])
 
     @staticmethod
     def _read_existing_source(path: str) -> str | None:
@@ -162,10 +168,11 @@ class GuardDispatcher:
         cls,
         path: str,
         pairs: list[tuple[str, str]],
-    ) -> tuple[str, set[int]] | None:
-        current = cls._read_existing_source(path)
-        if current is None or not pairs:
+    ) -> tuple[str, str, set[int]] | None:
+        original = cls._read_existing_source(path)
+        if original is None or not pairs:
             return None
+        current = original
         touched: set[int] = set()
         for target, replacement in pairs:
             if not target or target not in current:
@@ -175,7 +182,7 @@ class GuardDispatcher:
             rep_lines = max(1, replacement.count("\n") + 1)
             touched.update(range(start_line, start_line + rep_lines + 1))
             current = current.replace(target, replacement)
-        return (current, touched)
+        return (original, current, touched)
 
     @classmethod
     def dispatch(cls, mode: str) -> None:
