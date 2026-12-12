@@ -13,6 +13,7 @@ from browser_workflow_policy import (
     BrowserWorkflowPolicy, COMBOBOX_TREE_LINE_RE, ON_PAGE_SEARCH_CONTROL_RE, OPTION_TREE_LINE_RE, UI_ABSENCE_CLAIM_RE,
 )
 from campaign_policy import CampaignExecutionPolicy
+from codebase_scale_policy import CodebaseScalePolicy
 from dialogue_policy import DialoguePolicy
 from hallucination_guard import CitationLinkVerifier
 from infra_security_policy import InfraSecurityPolicy
@@ -170,7 +171,13 @@ class TurnCompletionGate:
                 return cls._continue_preserving_reply(issue, turn_steps)
 
         return cls._evaluate_runtime_completion_gates(
-            state, turn_steps, raw_user_input, latest_tokens, is_worker=is_worker, transcript_path=expanded
+            state,
+            turn_steps,
+            raw_user_input,
+            latest_tokens,
+            is_worker=is_worker,
+            transcript_path=expanded,
+            cwd=str(payload.get("cwd") or ""),
         )
 
     @classmethod
@@ -183,6 +190,7 @@ class TurnCompletionGate:
         *,
         is_worker: bool = False,
         transcript_path: str = "",
+        cwd: str = "",
     ) -> dict[str, Any]:
         last_user_input = raw_user_input.lower()
         skip_verification = any(phrase in last_user_input for phrase in cls.OPT_OUT_PHRASES)
@@ -198,7 +206,9 @@ class TurnCompletionGate:
 
         if not skip_verification and state.last_ui_edit_idx is not None:
             if state.last_visual_inspect_idx is None or state.last_visual_inspect_idx < state.last_ui_edit_idx:
-                return cls._continue_preserving_reply(cls._visual_qa_gate_reason(state.last_edited_ui_file), turn_steps)
+                return cls._continue_preserving_reply(
+                    VisualAndReplyVerifier.visual_qa_gate_reason(state.last_edited_ui_file), turn_steps
+                )
             dual_issue = VisualAndReplyVerifier.verify_dual_viewport_qa(turn_steps, state.last_ui_edit_idx)
             if dual_issue:
                 return cls._continue_preserving_reply(dual_issue, turn_steps)
@@ -236,6 +246,12 @@ class TurnCompletionGate:
             )
 
         if not is_worker:
+            if not skip_verification and not human_blocked:
+                monolith_issue = CodebaseScalePolicy.verify_monolith_elimination_on_stop(
+                    raw_user_input, cwd, turn_steps, transcript_path
+                )
+                if monolith_issue:
+                    return cls._continue_preserving_reply(monolith_issue, turn_steps)
             campaign_cont = CampaignExecutionPolicy.evaluate_exhaustive_stop(
                 turn_steps, raw_user_input, latest_tokens, state.modified_files, transcript_path
             )
@@ -282,25 +298,6 @@ class TurnCompletionGate:
             BrowserWorkflowPolicy.auto_detach_turn_tabs(state.active_chrome_tabs, transcript_path)
 
         return {"decision": "allow"}
-
-    @staticmethod
-    def _visual_qa_gate_reason(edited_ui_file: str) -> str:
-        has_bridge = os.path.isdir(os.path.expanduser("~/.gemini/config/plugins/chrome-bridge"))
-        tool_hint = (
-            "Use 'chrome-bridge_local_chrome' MCP directly (NEVER ad-hoc Playwright/Puppeteer or the isolated "
-            "'browser' subagent): chrome_open_tab -> chrome_cdp('Emulation.setDeviceMetricsOverride', {width: 1440, "
-            "height: 900, deviceScaleFactor: 2, mobile: false}) & {width: 390, height: 844, deviceScaleFactor: 2, "
-            "mobile: true} -> chrome_eval(audit_dom_geometry.js) -> chrome_screenshot(format='png', savePath=...) + "
-            "read_file -> chrome_cdp('Emulation.clearDeviceMetricsOverride', {}) + chrome_detach({})"
-            if has_bridge
-            else "Render the live UI at BOTH Desktop (1440px) AND Mobile (390px) widths, run "
-            "product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all 15 defect counts === 0), capture "
-            "UNBLURRED 2x screenshots, and inspect them via read_file"
-        )
-        return (
-            f"SENIOR-STANDARDS VISUAL QA GATE: You modified UI file '{edited_ui_file}' without inspecting rendered "
-            f"1440px + 390px screenshots AFTER your final UI edit. {tool_hint} before reporting done."
-        )
 
     @staticmethod
     def _continue_preserving_reply(reason: str, turn_steps: list[dict[str, Any]]) -> dict[str, str]:

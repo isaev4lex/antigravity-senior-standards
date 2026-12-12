@@ -21,6 +21,25 @@ class VisualAndReplyVerifier:
     """Verifies visible final turn replies and true desktop + mobile Retina PNG & geometry checks."""
 
     @staticmethod
+    def visual_qa_gate_reason(edited_ui_file: str) -> str:
+        has_bridge = os.path.isdir(os.path.expanduser("~/.gemini/config/plugins/chrome-bridge"))
+        tool_hint = (
+            "Use 'chrome-bridge_local_chrome' MCP directly (NEVER ad-hoc Playwright/Puppeteer or the isolated "
+            "'browser' subagent): chrome_open_tab -> chrome_cdp('Emulation.setDeviceMetricsOverride', {width: 1440, "
+            "height: 900, deviceScaleFactor: 2, mobile: false}) & {width: 390, height: 844, deviceScaleFactor: 2, "
+            "mobile: true} -> chrome_eval(audit_dom_geometry.js) -> chrome_screenshot(format='png', savePath=...) + "
+            "read_file -> chrome_cdp('Emulation.clearDeviceMetricsOverride', {}) + chrome_detach({})"
+            if has_bridge
+            else "Render the live UI at BOTH Desktop (1440px) AND Mobile (390px) widths, run "
+            "product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all 15 defect counts === 0), capture "
+            "UNBLURRED 2x screenshots, and inspect them via read_file"
+        )
+        return (
+            f"SENIOR-STANDARDS VISUAL QA GATE: You modified UI file '{edited_ui_file}' without inspecting rendered "
+            f"1440px + 390px screenshots AFTER your final UI edit. {tool_hint} before reporting done."
+        )
+
+    @staticmethod
     def verify_non_empty_final_reply(turn_steps: list[dict[str, Any]]) -> str | None:
         planner_steps = [s for s in turn_steps if s.get("type") == "PLANNER_RESPONSE"]
         if not planner_steps:

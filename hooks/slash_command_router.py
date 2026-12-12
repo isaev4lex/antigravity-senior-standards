@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE
+from codebase_scale_policy import CodebaseScalePolicy
 
 MAX_SKILL_FRONTMATTER_BYTES = 2048
 MAX_SKILL_PRELOAD_CHARS = 8800
@@ -124,14 +125,10 @@ PRODUCTION_ENGINEERING_RE = re.compile(
 )
 
 PROJECT_GURU_RE = re.compile(
-    r"(?:"
-    r"\b(?:study|learn|master|audit)\s+(?:the\s+)?(?:entire|whole)\s+(?:project|codebase|repository|repo)\b|"
+    r"(?:\b(?:study|learn|master|audit|inspect|review)\s+(?:the\s+)?(?:entire|whole)\s+(?:project|codebase|repository|repo)\b|"
     r"\bbecome\s+an?\s+(?:expert|guru)\s+in\s+(?:this|the)\s+(?:project|codebase|repo)\b|"
-    r"\b(?:\u0438\u0437\u0443\u0447\u0438|\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u0439|\u043f\u0440\u043e\u0430\u0443\u0434\u0438\u0440\u0443\u0439)\s+"
-    r"\u0432\u0435\u0441\u044c\s+(?:\u043f\u0440\u043e\u0435\u043a\u0442|\u0440\u0435\u043f\u043e\u0437\u0438\u0442\u043e\u0440\u0438\u0439|\u043a\u043e\u0434)\b|"
-    r"\b\u0441\u0442\u0430\u043d\u044c\s+(?:\u0433\u0443\u0440\u0443|\u044d\u043a\u0441\u043f\u0435\u0440\u0442\u043e\u043c)\s+"
-    r"(?:\u043f\u0440\u043e\u0435\u043a\u0442\u0430|\u043a\u043e\u0434\u043e\u0432\u043e\u0439\s+\u0431\u0430\u0437\u044b)\b"
-    r")",
+    r"\b(?:\u0438\u0437\u0443\u0447\w*|\u043f\u0440\u043e\u0447\u0438\u0442\u0430\w*|\u043f\u0440\u043e\u0430\u0443\u0434\u0438\u0440\u0443\w*|\u043f\u043e\u0441\u043c\u043e\u0442\u0440\w*|\u043f\u0440\u043e\u0432\u0435\u0440\w*|\u0440\u0430\u0437\u0431\u0435\u0440\w*)\s+\u0432\u0435\u0441\u044c\s+(?:\u043f\u0440\u043e\u0435\u043a\u0442|\u0440\u0435\u043f\u043e\u0437\u0438\u0442\u043e\u0440\u0438\u0439|\u043a\u043e\u0434)\b|"
+    r"\b\u0441\u0442\u0430\u043d\u044c\s+(?:\u0433\u0443\u0440\u0443|\u044d\u043a\u0441\u043f\u0435\u0440\u0442\u043e\u043c)\s+(?:\u043f\u0440\u043e\u0435\u043a\u0442\u0430|\u043a\u043e\u0434\u043e\u0432\u043e\u0439\s+\u0431\u0430\u0437\u044b)\b)",
     re.IGNORECASE,
 )
 
@@ -167,26 +164,13 @@ BROAD_MULTI_DOMAIN_MISSION_RE = re.compile(
 )
 
 SCHEDULE_OR_AUTOMATION_RE = re.compile(
-    r"(?:"
-    r"\b(?:every\s+(?:morning|evening|night|hour|monday|tuesday|wednesday|thursday|friday|day\s+at)|"
-    r"recurring\s+(?:schedule|cron|automation)|cron\s+job|set\s+a\s+(?:timer|reminder)\s+(?:for|in)\s+\d+)\b|"
-    r"\b(?:\u043a\u0430\u0436\u0434\u043e\u0435\s+\u0443\u0442\u0440\u043e|\u043a\u0430\u0436\u0434\u044b\u0439\s+"
-    r"(?:\u043f\u043e\u043d\u0435\u0434\u0435\u043b\u044c\u043d\u0438\u043a|\u0434\u0435\u043d\u044c\s+\u0432|\u0447\u0430\u0441\s+\u043f\u043e\s+\u0440\u0430\u0441\u043f\u0438\u0441\u0430\u043d\u0438\u044e)|"
-    r"\u043f\u043e\u0441\u0442\u0430\u0432\u044c\s+\u0442\u0430\u0439\u043c\u0435\u0440\s+\u043d\u0430\s+\d+|"
-    r"\u043d\u0430\u0441\u0442\u0440\u043e\u0439\s+(?:\u0440\u0435\u0433\u0443\u043b\u044f\u0440\u043d\u043e\u0435\s+)?\u0440\u0430\u0441\u043f\u0438\u0441\u0430\u043d\u0438\u0435)\b"
-    r")",
+    r"(?:\b(?:every\s+(?:morning|evening|night|hour|monday|tuesday|wednesday|thursday|friday|day\s+at)|recurring\s+(?:schedule|cron|automation)|cron\s+job|set\s+a\s+(?:timer|reminder)\s+(?:for|in)\s+\d+)\b|"
+    r"\b(?:\u043a\u0430\u0436\u0434\u043e\u0435\s+\u0443\u0442\u0440\u043e|\u043a\u0430\u0436\u0434\u044b\u0439\s+(?:\u043f\u043e\u043d\u0435\u0434\u0435\u043b\u044c\u043d\u0438\u043a|\u0434\u0435\u043d\u044c\s+\u0432|\u0447\u0430\u0441\s+\u043f\u043e\s+\u0440\u0430\u0441\u043f\u0438\u0441\u0430\u043d\u0438\u044e)|\u043f\u043e\u0441\u0442\u0430\u0432\u044c\s+\u0442\u0430\u0439\u043c\u0435\u0440\s+\u043d\u0430\s+\d+|\u043d\u0430\u0441\u0442\u0440\u043e\u0439\s+(?:\u0440\u0435\u0433\u0443\u043b\u044f\u0440\u043d\u043e\u0435\s+)?\u0440\u0430\u0441\u043f\u0438\u0441\u0430\u043d\u0438\u0435)\b)",
     re.IGNORECASE,
 )
-
 LEARN_PERSIST_EXPLICIT_RE = re.compile(
-    r"(?:"
-    r"\b(?:save|persist|record|add)\s+(?:this|that)\s+(?:rule|lesson|preference|workflow)\s+"
-    r"(?:into|to|in|for)\s+(?:my\s+|future\s+)?(?:rules|skills|memory|sessions|chats)\b|"
-    r"\bremember\s+this\s+rule\s+for\s+future\b|"
-    r"\b(?:\u0437\u0430\u043f\u043e\u043c\u043d\u0438\s+(?:\u044d\u0442\u043e\s+)?(?:\u043f\u0440\u0430\u0432\u0438\u043b\u043e\s+)?\u043d\u0430\u0432\u0441\u0435\u0433\u0434\u0430|"
-    r"\u0441\u043e\u0445\u0440\u0430\u043d\u0438\s+(?:\u044d\u0442\u043e\s+)?\u0432\s+(?:\u043f\u0440\u0430\u0432\u0438\u043b\u0430|\u0441\u043a\u0438\u043b\u043b\u044b)|"
-    r"\u0437\u0430\u043f\u0438\u0448\u0438\s+\u0432\s+(?:\u043f\u0440\u0430\u0432\u0438\u043b\u0430|\u0441\u043a\u0438\u043b\u043b\u044b)\s+\u043d\u0430\s+\u0431\u0443\u0434\u0443\u0449\u0435\u0435)\b"
-    r")",
+    r"(?:\b(?:save|persist|record|add)\s+(?:this|that)\s+(?:rule|lesson|preference|workflow)\s+(?:into|to|in|for)\s+(?:my\s+|future\s+)?(?:rules|skills|memory|sessions|chats)\b|\bremember\s+this\s+rule\s+for\s+future\b|"
+    r"\b(?:\u0437\u0430\u043f\u043e\u043c\u043d\u0438\s+(?:\u044d\u0442\u043e\s+)?(?:\u043f\u0440\u0430\u0432\u0438\u043b\u043e\s+)?\u043d\u0430\u0432\u0441\u0435\u0433\u0434\u0430|\u0441\u043e\u0445\u0440\u0430\u043d\u0438\s+(?:\u044d\u0442\u043e\s+)?\u0432\s+(?:\u043f\u0440\u0430\u0432\u0438\u043b\u0430|\u0441\u043a\u0438\u043b\u043b\u044b)|\u0437\u0430\u043f\u0438\u0448\u0438\s+\u0432\s+(?:\u043f\u0440\u0430\u0432\u0438\u043b\u0430|\u0441\u043a\u0438\u043b\u043b\u044b)\s+\u043d\u0430\s+\u0431\u0443\u0434\u0443\u0449\u0435\u0435)\b)",
     re.IGNORECASE,
 )
 
@@ -368,7 +352,14 @@ class SlashCommandAutoRouter:
         is_exhaustive = CampaignExecutionPolicy.is_active_exhaustive_session(
             user_input, str(payload.get("transcriptPath") or "")
         )
-        if not ({"run-workflow", "teamwork", "swarm"} & explicit_cmds) and (
+        raw_ws = [str(payload.get("cwd") or "")] + (
+            [str(x) for x in payload.get("workspacePaths", []) if isinstance(x, str)]
+            if isinstance(payload.get("workspacePaths"), list) else []
+        )
+        scale_directive = None if is_career_search else CodebaseScalePolicy.build_scale_directive(user_input, raw_ws)
+        if not ({"run-workflow", "teamwork", "swarm"} & explicit_cmds) and scale_directive:
+            directives.append(scale_directive)
+        elif not ({"run-workflow", "teamwork", "swarm"} & explicit_cmds) and (
             is_exhaustive or WORKFLOW_OR_TEAMWORK_RE.search(user_input)
         ):
             wf_md = os.path.expanduser("~/.gemini/antigravity/builtin/skills/run-workflow/SKILL.md")
@@ -379,15 +370,16 @@ class SlashCommandAutoRouter:
                 "catching site errors via `finish` so 1 failed target never cancels siblings) - ALWAYS keep "
                 "`Model='inherit'` (never downgrade to flash/flash_lite, and never call 'swarm' without '/swarm')."
             )
-        elif not ({"run-workflow", "teamwork", "swarm"} & explicit_cmds) and not is_career_search and BROAD_MULTI_DOMAIN_MISSION_RE.search(user_input):
+        elif not ({"run-workflow", "teamwork", "swarm"} & explicit_cmds) and not is_career_search and (
+            BROAD_MULTI_DOMAIN_MISSION_RE.search(user_input) or CodebaseScalePolicy.is_whole_codebase_mission(user_input)
+        ):
             directives.append(
                 "AUTO-SLASH [/teamwork PARALLEL DOMAIN SUBAGENTS ACTIVATED]: Broad multi-subsystem / release-readiness "
                 "mission detected - NEVER audit 3+ independent domains serially in 1 single agent! On Turn 1 (right "
-                "after checking top-level project SKILL.md/memory), dispatch 3-6 parallel "
+                "after checking top-level project SKILL.md/memory), dispatch 3-9 parallel "
                 "`invoke_subagent(TypeName='self', Model='inherit', Role=..., Prompt=...)` subagents across disjoint "
-                "domains (e.g. Prod Infra/Ops & Timers, Core Feature/DB Flow, Billing/Webhooks & Security, UI/Legal "
-                "Templates - ALWAYS keeping Model='inherit'), synthesize their findings, and coordinate non-overlapping "
-                "fixes/deploys without race conditions."
+                "domains (<= 4,000 lines & <= 22 files per subagent, ALWAYS keeping Model='inherit'), synthesize "
+                "findings, extract shared SSOT helpers/tokens once, and coordinate disjoint fixes without races."
             )
 
         if not ({"schedule", "automation"} & explicit_cmds) and SCHEDULE_OR_AUTOMATION_RE.search(user_input):

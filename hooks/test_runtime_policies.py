@@ -2654,5 +2654,91 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             }
             self.assertIsNone(VisualAndReplyVerifier.verify_dual_viewport_qa(steps_clean, 0))
 
+    def test_proportional_codebase_scale_sharding_and_monolith_stop_gate(self) -> None:
+        from codebase_scale_policy import CodebaseScalePolicy
+        from slash_command_router import SlashCommandAutoRouter
+
+        whole_ru = (
+            "\u041f\u043e\u0441\u043c\u043e\u0442\u0440\u0438 \u0432\u0435\u0441\u044c "
+            "\u043f\u0440\u043e\u0435\u043a\u0442. \u0417\u0430\u043a\u043e\u043d\u0447\u0438 "
+            "\u0441\u0430\u0439\u0442 \u043e\u0442 \u043d\u0430\u0447\u0430\u043b\u0430 \u0434\u043e "
+            "\u043a\u043e\u043d\u0446\u0430. \u041d\u0438\u043a\u0430\u043a\u043e\u0433\u043e "
+            "\u0431\u043e\u043b\u044c\u0448\u043e\u0433\u043e \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u0430 "
+            "\u0441\u0442\u0440\u043e\u043a \u0432 \u0444\u0430\u0439\u043b\u0430\u0445 - "
+            "\u0440\u0430\u0437\u0431\u0438\u0432\u0430\u0439 \u043d\u0430 \u0444\u0430\u0439\u043b\u044b."
+        )
+        self.assertTrue(CodebaseScalePolicy.is_whole_codebase_mission(whole_ru))
+        self.assertTrue(CodebaseScalePolicy.has_active_no_large_files_mandate(whole_ru))
+        self.assertFalse(CodebaseScalePolicy.is_whole_codebase_mission("Fix avatar border radius on /profile"))
+        self.assertFalse(CodebaseScalePolicy.has_active_no_large_files_mandate("Fix avatar border radius on /profile"))
+
+        # 1. Small workspace (4 files, 600 lines) -> 1 shard, does NOT inject 64-agent run_workflow mandate
+        with tempfile.TemporaryDirectory() as small_dir:
+            for idx in range(4):
+                with open(os.path.join(small_dir, f"mod_{idx}.py"), "w", encoding="utf-8") as fh:
+                    fh.write("x = 1\n" * 150)
+            m_small = CodebaseScalePolicy.measure_workspace_scale([small_dir])
+            self.assertEqual(m_small.recommended_shards, 1)
+            self.assertIsNone(CodebaseScalePolicy.build_scale_directive(whole_ru, [small_dir]))
+
+        # 2. Large 250K-line workspace (~63-64 shards) -> injects proportional run_workflow fleet directive
+        with tempfile.TemporaryDirectory() as big_dir:
+            os.makedirs(os.path.join(big_dir, "src", "tests"), exist_ok=True)
+            for idx in range(125):
+                lines = 2000 if idx < 124 else 2500
+                with open(os.path.join(big_dir, "src", f"service_{idx}.py"), "w", encoding="utf-8") as fh:
+                    fh.write("val = 1\n" * lines)
+            # Large test file must NOT count as a non-test monolith
+            with open(os.path.join(big_dir, "src", "tests", "tests_api.py"), "w", encoding="utf-8") as fh:
+                fh.write("assert True\n" * 1200)
+
+            m_big = CodebaseScalePolicy.measure_workspace_scale([big_dir])
+            self.assertEqual(m_big.total_lines, 124 * 2000 + 2500 + 1200)
+            self.assertEqual(len(m_big.monoliths), 125)
+            self.assertGreaterEqual(m_big.recommended_shards, 62)
+            self.assertLessEqual(m_big.recommended_shards, 66)
+
+            directives = SlashCommandAutoRouter.build_auto_slash_directives(whole_ru, {"cwd": big_dir})
+            joined = "\n".join(directives)
+            self.assertIn("PROPORTIONAL CODEBASE-SCALE FLEET ACTIVATED", joined)
+            self.assertIn("run_workflow", joined)
+            self.assertNotIn("dispatch 3-6 parallel", joined)
+
+            # While a spawned subagent is still running, Stop gate must allow coordinator yield
+            pending_steps = [
+                {
+                    "type": "GENERIC",
+                    "content": 'Created the following subagent:\n{\n  "conversationId": "11111111-2222-3333-4444-555555555555"\n}',
+                },
+                {"type": "PLANNER_RESPONSE", "content": "Waiting for worker."},
+            ]
+            self.assertIsNone(
+                CodebaseScalePolicy.verify_monolith_elimination_on_stop(whole_ru, big_dir, pending_steps)
+            )
+
+            # Once all spawned subagents have replied, premature Stop with remaining >650L monoliths is blocked
+            done_steps = pending_steps + [
+                {
+                    "type": "SYSTEM_MESSAGE",
+                    "content": "<SYSTEM_MESSAGE>\n[Message] sender=11111111-2222-3333-4444-555555555555 content=Done\n</SYSTEM_MESSAGE>",
+                },
+                {"type": "PLANNER_RESPONSE", "content": "All done!"},
+            ]
+            gate_msg = CodebaseScalePolicy.verify_monolith_elimination_on_stop(whole_ru, big_dir, done_steps)
+            self.assertIsNotNone(gate_msg)
+            self.assertIn("WHOLE-CODEBASE MONOLITH COMPLETION GATE", gate_msg or "")
+            self.assertIn("service_124.py (2500L)", gate_msg or "")
+
+        # 3. Once all non-test modules are <= 650 lines, Stop gate allows completion
+        with tempfile.TemporaryDirectory() as modular_dir:
+            with open(os.path.join(modular_dir, "clean_mod.py"), "w", encoding="utf-8") as fh:
+                fh.write("x = 1\n" * 420)
+            self.assertIsNone(
+                CodebaseScalePolicy.verify_monolith_elimination_on_stop(
+                    whole_ru, modular_dir, [{"type": "PLANNER_RESPONSE", "content": "Done."}]
+                )
+            )
+
+
 
 
