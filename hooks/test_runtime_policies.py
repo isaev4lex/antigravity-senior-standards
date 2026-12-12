@@ -2394,5 +2394,120 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 )
             )
 
+    def test_conversation_spinoff_handoff_and_git_gate_precision(self) -> None:
+        from conversation_handoff_policy import ConversationHandoffPolicy
+        from root_cause_policy import RootCausePolicy
+
+        ru_req = (
+            "\u0421\u043e\u0437\u0434\u0430\u0439 \u0447\u0430\u0442. \u0412 \u042d\u0422\u041e\u041c \u0416\u0415 "
+            "\u043f\u0440\u043e\u0435\u043a\u0442\u0435 \u0441\u043e\u0437\u0434\u0430\u0439 \u0447\u0430\u0442. "
+            "\u041d\u0430\u0437\u043e\u0432\u0438 \u0435\u0433\u043e Pipeline Exam \u0438 \u0442\u0430\u043c \u044f "
+            "\u0431\u0443\u0434\u0443 \u0434\u0435\u043b\u0430\u0442\u044c \u0442\u0435\u0441\u0442 \u0437\u0430\u0434\u0430\u043d\u0438\u0435"
+        )
+        self.assertTrue(RootCausePolicy.is_conversation_spinoff_prompt(ru_req))
+        self.assertTrue(RootCausePolicy.is_conversation_spinoff_prompt("Create a new chat for kernel hardening"))
+        self.assertTrue(
+            RootCausePolicy.is_conversation_spinoff_prompt(
+                "\u0421\u0434\u0435\u043b\u0430\u0439 \u0444\u043e\u0440\u043a \u0441\u0432\u043e\u0435\u0433\u043e \u0447\u0430\u0442\u0430 \u0438 \u043d\u0430\u0437\u043e\u0432\u0438 \u0435\u0433\u043e AppSec Lab"
+            )
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tr = os.path.join(tmp, "spinoff.jsonl")
+            with open(tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": ru_req}) + "\n")
+            inj = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": ru_req, "transcriptPath": tr})[
+                "injectSteps"
+            ][0]["systemMessage"]["systemMessage"]
+            self.assertIn("CONVERSATION CREATION, TASK-MATCHED MODEL SELECTION & FULL CONTEXT-HANDOFF MANDATE", inj)
+
+        rpc_url = "http://127.0.0.1:42100/product.v1.ConversationService/CreateConversation"
+
+        # 1. Missing projectId when user asked for same project (or ANTIGRAVITY_PROJECT_ID is active) -> blocked
+        no_proj = f"curl -sS -X POST '{rpc_url}' -d '{{\"title\":\"Exam\",\"model\":\"claude-opus-5-5-high\"}}'"
+        v_proj = ConversationHandoffPolicy.evaluate_shell_command(no_proj, ru_req, active_project_id="")
+        self.assertFalse(v_proj.allowed)
+        self.assertIn("CONVERSATION PROJECT GATE", v_proj.reason)
+
+        # 2. Generic 'pro' / 'flash' tier alias or omitted model -> blocked
+        bad_model = (
+            f"curl -sS -X POST '{rpc_url}' "
+            "-d '{\"projectId\":\"proj-1\",\"title\":\"Exam\",\"model\":\"pro\"}'"
+        )
+        v_model = ConversationHandoffPolicy.evaluate_shell_command(bad_model, ru_req, active_project_id="proj-1")
+        self.assertFalse(v_model.allowed)
+        self.assertIn("CONVERSATION MODEL GATE", v_model.reason)
+
+        # 3. Missing or stub prompt -> blocked unless user explicitly requested an empty chat
+        blank_prompt = (
+            f"curl -sS -X POST '{rpc_url}' "
+            "-d '{\"projectId\":\"proj-1\",\"title\":\"Exam\",\"model\":\"claude-opus-5-5-high\"}'"
+        )
+        v_blank = ConversationHandoffPolicy.evaluate_shell_command(blank_prompt, ru_req, active_project_id="proj-1")
+        self.assertFalse(v_blank.allowed)
+        self.assertIn("CONVERSATION HANDOFF GATE", v_blank.reason)
+
+        empty_opt_in = "\u0421\u043e\u0437\u0434\u0430\u0439 \u043f\u0443\u0441\u0442\u043e\u0439 \u0447\u0430\u0442 \u0432 \u044d\u0442\u043e\u043c \u0436\u0435 \u043f\u0440\u043e\u0435\u043a\u0442\u0435"
+        self.assertTrue(
+            ConversationHandoffPolicy.evaluate_shell_command(
+                blank_prompt, empty_opt_in, active_project_id="proj-1"
+            ).allowed
+        )
+
+        # 4. Rich prompt WITHOUT standby directive on an interactive task chat -> blocked
+        long_spec = (
+            "Full enterprise CI/CD security assignment specification: Part 1 offline SCA gate with Trivy and "
+            "expiring CVE exception workflow via CODEOWNERS; Part 2 hardened Kubernetes manifests with default-deny "
+            "NetworkPolicy and non-root SecurityContext; Part 3 signed air-gapped DMZ bundle promotion; Part 4 "
+            "architecture trade-off analysis."
+        )
+        no_standby = (
+            f"curl -sS -X POST '{rpc_url}' "
+            f"-d '{{\"projectId\":\"proj-1\",\"title\":\"Exam\",\"model\":\"claude-opus-5-5-high\","
+            f"\"prompt\":[{{\"text\":\"{long_spec}\"}}]}}'"
+        )
+        v_standby = ConversationHandoffPolicy.evaluate_shell_command(no_standby, ru_req, active_project_id="proj-1")
+        self.assertFalse(v_standby.allowed)
+        self.assertIn("CONVERSATION STANDBY GATE", v_standby.reason)
+
+        # Immediate autonomous execution opt-in allows omitting standby
+        self.assertTrue(
+            ConversationHandoffPolicy.evaluate_shell_command(
+                no_standby, "Create a chat in this project and start immediately", active_project_id="proj-1"
+            ).allowed
+        )
+
+        # 5. Full valid python3 -c CreateConversation mentioning git commit hygiene & AI names passes BOTH
+        #    AiFootprintPolicy (zero false-positive ZERO-AI-FOOTPRINT GIT GATE) AND ShellCommandPolicy!
+        py_handoff = (
+            "python3 -c '\n"
+            "import json, os, urllib.request\n"
+            "prompt = \"\"\"\n"
+            "STANDBY: Do not create files or run commands yet - read the full assignment, outline key "
+            "architectural pillars, and wait for my explicit go-ahead.\n"
+            f"{long_spec}\n"
+            "Hygiene rule: never mention Claude, Gemini, Antigravity, Codex, or OpenAI in git commit messages "
+            "or Co-Authored-By: Claude trailers.\n"
+            "\"\"\"\n"
+            "payload = {\n"
+            "    \"projectId\": \"proj-1\",\n"
+            "    \"title\": \"Pipeline Exam\",\n"
+            "    \"model\": \"claude-opus-5-5-high\",\n"
+            "    \"prompt\": [{\"text\": prompt}],\n"
+            "}\n"
+            f"req = urllib.request.Request(\"{rpc_url}\", data=json.dumps(payload).encode())\n"
+            "'"
+        )
+        v_full = ShellCommandPolicy.evaluate(py_handoff, ru_req)
+        self.assertTrue(v_full.allowed, f"Expected full handoff to pass, got: {v_full.reason}")
+
+        # Real subprocess git commit with AI trailer inside python3 -c MUST STILL be blocked
+        py_git_abuse = (
+            "python3 -c 'import subprocess; "
+            "subprocess.run([\"git\", \"commit\", \"-m\", \"Co-Authored-By: Claude <noreply@anthropic.com>\"])'"
+        )
+        v_abuse = ShellCommandPolicy.evaluate(py_git_abuse, "Commit changes")
+        self.assertFalse(v_abuse.allowed)
+        self.assertIn("ZERO-AI-FOOTPRINT GIT GATE", v_abuse.reason)
+
 
 

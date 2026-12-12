@@ -225,6 +225,19 @@ END_TO_END_SINK_SIGNOFF_RE = re.compile(
     re.IGNORECASE,
 )
 
+CONVERSATION_SPINOFF_RE = re.compile(
+    r"(?:"
+    r"\b(?:create|start|open|spin\s+up|fork|make|spawn)\b[^\n.!?]{0,50}"
+    r"\b(?:new\s+|separate\s+|dedicated\s+)?(?:chat|conversation)\b|"
+    r"\bfork\s+(?:this|your|my|the)\s+(?:chat|conversation)\b|"
+    r"\b(?:\u0441\u043e\u0437\u0434\u0430\u0439|\u0437\u0430\u0432\u0435\u0434\u0438|\u043e\u0442\u043a\u0440\u043e\u0439|\u0441\u0434\u0435\u043b\u0430\u0439|\u0437\u0430\u043f\u0443\u0441\u0442\u0438)\b"
+    r"[^\n.!?]{0,55}\b(?:\u043d\u043e\u0432\w+\s+|\u043e\u0442\u0434\u0435\u043b\u044c\u043d\w+\s+)?(?:\u0447\u0430\u0442\w*|\u0434\u0438\u0430\u043b\u043e\u0433\w*|\u0444\u043e\u0440\u043a\b)|"
+    r"\b\u0444\u043e\u0440\u043a(?:\u043d\u0438)?\s+(?:\u0441\u0432\u043e[\u0435\u0439\u0451]\u0433?\u043e?\s+|\u044d\u0442\u043e\u0442\s+|\u044d\u0442\u043e\u0433\u043e\s+)?\u0447\u0430\u0442\w*|"
+    r"(?:\u05ea\u05d9\u05e6\u05d5\u05e8|\u05ea\u05e4\u05ea\u05d7|\u05e6\u05d5\u05e8)\s+(?:\u05e6'\u05d0\u05d8|\u05e9\u05d9\u05d7\u05d4)"
+    r")",
+    re.IGNORECASE,
+)
+
 CORE_FIRST_PRINCIPLES_KERNEL = (
     f"{MANDATE_TAG} FIRST-PRINCIPLES COGNITIVE KERNEL (EXECUTE IN <thought> ON EVERY TURN): "
     "(A) DERIVE FROM REAL CONSTRAINTS, PROJECT SKILLS/MEMORIES & FULL CAPACITY (W > 1) - ZERO MAGIC CONSTANTS: "
@@ -311,6 +324,10 @@ class RootCausePolicy:
     @staticmethod
     def is_end_to_end_signoff_prompt(user_input: str) -> bool:
         return bool(user_input and END_TO_END_SINK_SIGNOFF_RE.search(user_input))
+
+    @staticmethod
+    def is_conversation_spinoff_prompt(user_input: str) -> bool:
+        return bool(user_input and CONVERSATION_SPINOFF_RE.search(user_input))
 
     @classmethod
     def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
@@ -467,6 +484,25 @@ class RootCausePolicy:
             recurring_bug=is_recurring,
         ):
             blocks.append(slash_directive)
+        if cls.is_conversation_spinoff_prompt(last_user):
+            blocks.append(
+                "CONVERSATION CREATION, TASK-MATCHED MODEL SELECTION & FULL CONTEXT-HANDOFF MANDATE: "
+                "When creating or forking a new conversation via 'ConversationService/CreateConversation': "
+                "(1) SAME-PROJECT CONTINUITY: Pass 'projectId' from $ANTIGRAVITY_PROJECT_ID whenever set (unless "
+                "explicitly asked for an unassigned/global chat); "
+                "(2) LIVE FRONTIER MODEL SELECTION: Run 'agy models' FIRST to inspect available model IDs and "
+                "select the strongest concrete frontier model ID suited for that exact task domain (e.g. top "
+                "reasoning/architecture/security/coding model ID - NEVER omit 'model' and NEVER default to "
+                "generic 'flash' or 'pro' aliases unless requested); "
+                "(3) 100% SELF-CONTAINED BRIEF ('prompt'): A new conversation starts with ZERO memory of this "
+                "chat! Unless the user explicitly asked for an empty chat, synthesize an exhaustive initial "
+                "'prompt' transferring 100% of verbatim specs/assignments, constraints, architectural decisions, "
+                "environment facts, and edge-case nuances from this session; "
+                "(4) TURN-1 STANDBY GUARD: Unless the user explicitly ordered immediate autonomous execution in "
+                "the new chat, wrap 'prompt' in an explicit STANDBY directive ('Read & absorb only on Turn 1 - "
+                "DO NOT create/edit files or run commands yet; confirm readiness in the user's language with key "
+                "architectural pillars/questions and wait for the user's explicit go-ahead')."
+            )
         if cls.is_end_to_end_signoff_prompt(last_user):
             blocks.append(
                 "END-TO-END PRODUCTION SINK & STAKEHOLDER-VIEW VERIFICATION MANDATE: "

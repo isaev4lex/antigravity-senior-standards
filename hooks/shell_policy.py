@@ -279,6 +279,7 @@ class ShellCommandPolicy:
             )
 
         from ai_footprint_policy import AiFootprintPolicy
+        from conversation_handoff_policy import ConversationHandoffPolicy
         from infra_security_policy import InfraSecurityPolicy
 
         infra_verdict = InfraSecurityPolicy.evaluate_shell_command(command_line, last_user_input)
@@ -290,6 +291,10 @@ class ShellCommandPolicy:
         )
         if not footprint_verdict.allowed:
             return footprint_verdict
+
+        conv_verdict = ConversationHandoffPolicy.evaluate_shell_command(command_line, last_user_input)
+        if not conv_verdict.allowed:
+            return conv_verdict
 
         if DJANGO_VERBOSE_SPAM_RE.search(sanitized):
             return GateVerdict(

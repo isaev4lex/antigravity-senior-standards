@@ -43,9 +43,28 @@ REMOTE_AI_PATH_RE = re.compile(
 )
 
 GIT_IDENTITY_CMD_RE = re.compile(
-    r"\bgit\b[^\n;|&]*\b(?:commit|tag|merge|rebase|cherry-pick|notes|config)\b|"
+    r"(?:^|[|;&`\n(]|\$\(|\b(?:sudo|env|command|time|xargs)\s+|['\"])\s*"
+    r"(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|\S+)\s+)*"
+    r"(?:git\b[^\n;|&]*\b(?:commit|tag|merge|rebase|cherry-pick|notes|config)\b|"
+    r"(?:gh|glab)\s+(?:pr|mr|release|issue|repo)\b)|"
     r"\bGIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)\s*=|"
-    r"\b(?:gh|glab)\s+(?:pr|mr|release|issue|repo)\b"
+    r"\b(?:subprocess|os\.system|os\.popen|child_process)\b[\s\S]{0,240}?\bgit\b[\s\S]{0,120}?\b(?:commit|tag|merge|rebase|cherry-pick|notes|config)\b"
+)
+
+NON_SHELL_DATA_HEREDOC_RE = re.compile(
+    r"\b(?:cat|tee|python3?|node|perl|ruby)\b[^\n;|&]*<<-?\s*(?:'([^']+)'|\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))[^\n]*\n(.*?)\n\s*(?:\1|\2|\3)(?:\n|$)",
+    re.DOTALL,
+)
+INLINE_INTERPRETER_SCRIPT_RE = re.compile(
+    r"\b(?:python3?|node|perl|ruby)\s+(?:-[A-Za-z]+\s+)*-(?:c|e)\s+(?:'([^']*)'|\"((?:\\.|[^\"\\])*)\")",
+    re.DOTALL,
+)
+SUBPROCESS_SPAWN_RE = re.compile(
+    r"\b(?:subprocess|os\.system|os\.popen|os\.exec\w*|child_process|execSync|spawnSync)\b"
+)
+CURL_DATA_PAYLOAD_RE = re.compile(
+    r"(?:-d|--data(?:-(?:raw|binary|urlencode|ascii))?)\s+(?:'[^']*'|\"(?:\\.|[^\"\\])*\")",
+    re.DOTALL,
 )
 
 GIT_AUTHOR_CONTEXT_RE = re.compile(
@@ -116,8 +135,9 @@ class AiFootprintPolicy:
                     "GEMINI.md, CLAUDE.md, AGENTS.md) on remote/work servers. Local execution only.",
                 )
 
-        if GIT_IDENTITY_CMD_RE.search(command_line):
-            if cls._has_disallowed_git_ai(command_line, last_user_input, cwd):
+        git_surface = cls._extract_git_command_surface(command_line)
+        if GIT_IDENTITY_CMD_RE.search(git_surface):
+            if cls._has_disallowed_git_ai(git_surface, last_user_input, cwd):
                 return GateVerdict(
                     False,
                     "ZERO-AI-FOOTPRINT GIT GATE: Never use or mention Gemini, Antigravity, Claude, "
@@ -296,6 +316,20 @@ class AiFootprintPolicy:
                     f"'{m.group(0)}' is forbidden. Use neutral domain/product filenames."
                 )
         return None
+
+    @staticmethod
+    def _extract_git_command_surface(command_line: str) -> str:
+        def _strip_heredoc(match: re.Match[str]) -> str:
+            body = match.group(4) or ""
+            return match.group(0) if SUBPROCESS_SPAWN_RE.search(body) else "\n"
+
+        def _strip_inline_script(match: re.Match[str]) -> str:
+            body = match.group(1) if match.group(1) is not None else (match.group(2) or "")
+            return match.group(0) if SUBPROCESS_SPAWN_RE.search(body) else " '__INLINE_DATA__' "
+
+        surface = NON_SHELL_DATA_HEREDOC_RE.sub(_strip_heredoc, command_line)
+        surface = INLINE_INTERPRETER_SCRIPT_RE.sub(_strip_inline_script, surface)
+        return CURL_DATA_PAYLOAD_RE.sub(" '__HTTP_DATA__' ", surface)
 
     @staticmethod
     def _strip_local_ai_roots_and_urls(command_line: str) -> str:
