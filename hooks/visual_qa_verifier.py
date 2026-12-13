@@ -14,6 +14,108 @@ MAX_MOBILE_PNG_WIDTH = 960
 GEOMETRY_DEFECT_KV_RE = re.compile(
     r'"([a-zA-Z0-9_]*Count|pageHorizontalOverflowPx)"\s*:\s*(\d+)'
 )
+MAX_STALLED_PREAMBLE_CHARS = 520
+ASYNC_RUNNING_MARKER_RE = re.compile(
+    r"(?:running\s+as\s+a\s+background\s+task|running\s+in\s+the\s+background|"
+    r"launched\s+in\s+the\s+background|subagent\s+launched|workflow\s+started)",
+    re.IGNORECASE,
+)
+ASYNC_FINISHED_MARKER_RE = re.compile(
+    r"(?:finished\s+with\s+result:|background\s+task\s+completed|workflow\s+finished|subagent\s+finished)",
+    re.IGNORECASE,
+)
+WAITING_ON_ASYNC_PROSE_RE = re.compile(
+    r"(?:"
+    r"\b(?:waiting\s+for\b[^\n.!?]{0,60}\b(?:finish|complete|completion|checks?|build|ci|task|subagent|workflow)|"
+    r"running\s+in\s+the\s+background|already\s+running\s+in\s+the\s+background|"
+    r"will\s+report\s+(?:back\s+)?(?:once|when|as\s+soon\s+as))\b|"
+    r"(?:\u0436\u0434\u0443|\u0436\u0434[\u0435\u0451]\u043c|\u043e\u0436\u0438\u0434\u0430\u044e|\u0434\u043e\u0436\u0438\u0434\u0430\u044e\u0441\u044c)\s+"
+    r"(?:\u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043d\u0438\u044f|\u043e\u043a\u043e\u043d\u0447\u0430\u043d\u0438\u044f|\u0440\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442\w*|\u043e\u0442\u0432\u0435\u0442\w*)|"
+    r"\u0443\u0436\u0435\s+\u0437\u0430\u043f\u0443\u0449\u0435\u043d\w*|\u0432\s+\u0444\u043e\u043d\u0435|"
+    r"\u05de\u05de\u05ea\u05d9\u05df\s+\u05dc\u05e1\u05d9\u05d5\u05dd|\u05e8\u05e5\s+\u05d1\u05e8\u05e7\u05e2)",
+    re.IGNORECASE,
+)
+HUMAN_WAIT_OR_BLOCKER_RE = re.compile(
+    r"(?:"
+    r"\b(?:please\s+(?:confirm|click|approve|sign\s+in|log\s+in|solve\s+the\s+captcha|enter\s+your)|"
+    r"let\s+me\s+know|waiting\s+for\s+your|need(?:s)?\s+your\s+(?:click|approval|confirmation|input|login|password|token)|"
+    r"ready\s+when\s+you\s+are|captcha|2fa|otp)\b|"
+    r"(?:\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438\w*|\u0443\u0442\u043e\u0447\u043d\u0438\w*|"
+    r"\u0436\u0434\u0443\s+\u0442\u0432\u043e[\u0435\u0451]\w*|\u043d\u0443\u0436(?:\u0435\u043d|\u043d\u0430|\u043d\u043e)\s+\u0442\u0432\u043e\w*|"
+    r"\u043a\u0430\u043f\u0447\w*|\u0432\u043e\u0439\u0434\u0438\w*\s+\u0432|\u0432\u0432\u0435\u0434\u0438\w*\s+(?:\u043f\u0430\u0440\u043e\u043b\u044c|\u043a\u043e\u0434|\u0442\u043e\u043a\u0435\u043d)|"
+    r"\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439|\u043c\u043e\u0436\u0435\u0448\u044c\s+\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0442\u044c)|"
+    r"\u05ea\u05d0\u05e9\u05e8|\u05de\u05de\u05ea\u05d9\u05df\s+\u05dc\u05d0\u05d9\u05e9\u05d5\u05e8)",
+    re.IGNORECASE,
+)
+RU_ACTION_VERBS = (
+    r"\u043f\u0440\u043e\u0432\u0435\u0440\u044f\u044e|\u043f\u0440\u043e\u0432\u0435\u0440\u044e|"
+    r"\u0441\u043c\u043e\u0442\u0440\u044e|\u043f\u043e\u0441\u043c\u043e\u0442\u0440\u044e|\u0433\u043b\u044f\u043d\u0443|"
+    r"\u0447\u0438\u0442\u0430\u044e|\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u044e|"
+    r"\u043e\u0442\u043a\u0440\u044b\u0432\u0430\u044e|\u043e\u0442\u043a\u0440\u043e\u044e|"
+    r"\u0438\u0437\u0443\u0447\u0430\u044e|\u0438\u0437\u0443\u0447\u0443|"
+    r"\u0440\u0430\u0437\u0431\u0438\u0440\u0430\u044e|\u0440\u0430\u0437\u0431\u0435\u0440\u0443|"
+    r"\u0430\u043d\u0430\u043b\u0438\u0437\u0438\u0440\u0443\u044e|\u043f\u0440\u043e\u0430\u043d\u0430\u043b\u0438\u0437\u0438\u0440\u0443\u044e|"
+    r"\u0434\u0438\u0430\u0433\u043d\u043e\u0441\u0442\u0438\u0440\u0443\u044e|\u0441\u0432\u0435\u0440\u044f\u044e|\u0441\u0432\u0435\u0440\u044e|"
+    r"\u0441\u0440\u0430\u0432\u043d\u0438\u0432\u0430\u044e|\u0441\u0440\u0430\u0432\u043d\u044e|\u0438\u0449\u0443|\u043f\u043e\u0438\u0449\u0443|"
+    r"\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u044e|\u0437\u0430\u043f\u0443\u0449\u0443|"
+    r"\u043f\u0440\u043e\u0433\u043e\u043d\u044f\u044e|\u043f\u0440\u043e\u0433\u043e\u043d\u044e|"
+    r"\u0442\u0435\u0441\u0442\u0438\u0440\u0443\u044e|\u043f\u0440\u043e\u0442\u0435\u0441\u0442\u0438\u0440\u0443\u044e|"
+    r"\u0438\u0441\u043f\u0440\u0430\u0432\u043b\u044f\u044e|\u0438\u0441\u043f\u0440\u0430\u0432\u043b\u044e|"
+    r"\u043f\u043e\u043f\u0440\u0430\u0432\u043b\u044f\u044e|\u043f\u043e\u043f\u0440\u0430\u0432\u043b\u044e|\u043f\u0440\u0430\u0432\u043b\u044e|"
+    r"\u0447\u0438\u043d\u044e|\u043f\u043e\u0447\u0438\u043d\u044e|"
+    r"\u043e\u0431\u043d\u043e\u0432\u043b\u044f\u044e|\u043e\u0431\u043d\u043e\u0432\u043b\u044e|"
+    r"\u0434\u043e\u0431\u0430\u0432\u043b\u044f\u044e|\u0434\u043e\u0431\u0430\u0432\u043b\u044e|"
+    r"\u0443\u0431\u0438\u0440\u0430\u044e|\u0443\u0431\u0435\u0440\u0443|\u0443\u0434\u0430\u043b\u044f\u044e|\u0443\u0434\u0430\u043b\u044e|"
+    r"\u043f\u0435\u0440\u0435\u043f\u0438\u0441\u044b\u0432\u0430\u044e|\u043f\u0435\u0440\u0435\u043f\u0438\u0448\u0443|"
+    r"\u0432\u044b\u043d\u043e\u0448\u0443|\u0432\u044b\u043d\u0435\u0441\u0443|"
+    r"\u0441\u043e\u0431\u0438\u0440\u0430\u044e|\u0441\u043e\u0431\u0435\u0440\u0443|\u043f\u0435\u0440\u0435\u0441\u043e\u0431\u0438\u0440\u0430\u044e|\u043f\u0435\u0440\u0435\u0441\u043e\u0431\u0435\u0440\u0443|"
+    r"\u0434\u0435\u043f\u043b\u043e\u044e|\u0437\u0430\u0434\u0435\u043f\u043b\u043e\u044e|"
+    r"\u043d\u0430\u043a\u0430\u0442\u044b\u0432\u0430\u044e|\u043d\u0430\u043a\u0430\u0447\u0443|"
+    r"\u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u044e|\u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0449\u0443|"
+    r"\u043f\u043e\u0434\u043d\u0438\u043c\u0430\u044e|\u043f\u043e\u0434\u043d\u0438\u043c\u0443|"
+    r"\u043a\u043e\u043c\u043c\u0438\u0447\u0443|\u0437\u0430\u043a\u043e\u043c\u043c\u0438\u0447\u0443|"
+    r"\u043f\u0443\u0448\u0443|\u0437\u0430\u043f\u0443\u0448\u0443|\u0441\u0442\u0430\u0432\u043b\u044e|\u043f\u043e\u0441\u0442\u0430\u0432\u043b\u044e|"
+    r"\u043d\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u044e|\u043d\u0430\u0441\u0442\u0440\u043e\u044e|"
+    r"\u043d\u0430\u0447\u0438\u043d\u0430\u044e|\u043f\u0440\u0438\u0441\u0442\u0443\u043f\u0430\u044e"
+)
+RU_STALLED_ACTION_RE = re.compile(
+    r"^(?:(?:\u0441\u0435\u0439\u0447\u0430\u0441|\u043f\u0440\u044f\u043c\u043e\s+\u0441\u0435\u0439\u0447\u0430\u0441|"
+    r"\u0443\u0436\u0435|\u0441\u043d\u0430\u0447\u0430\u043b\u0430|\u0442\u0435\u043f\u0435\u0440\u044c|"
+    r"\u0434\u0430\u043b\u0435\u0435|\u0434\u0430\u043b\u044c\u0448\u0435|\u0434\u0430\u0432\u0430\u0439|"
+    r"\u0449\u0430\u0441|\u043e\u043a,|\u043f\u043e\u043d\u044f\u043b,)\s+){0,2}"
+    r"(?:\u044f\s+)?(?:" + RU_ACTION_VERBS + r")\b",
+    re.IGNORECASE,
+)
+EN_STALLED_EXPLICIT_RE = re.compile(
+    r"^(?:(?:now|next|first|okay,?|ok,?|got\s+it,?)\s+){0,2}"
+    r"(?:i\s*(?:'m|am|will|'ll)|we\s*(?:'re|are|will|'ll)|let\s+me|going\s+to)\s+"
+    r"(?:now\s+|first\s+|quickly\s+|immediately\s+)?"
+    r"(?:check(?:ing)?|inspect(?:ing)?|read(?:ing)?|look(?:ing)?\s+(?:at|into)|run(?:ning)?|"
+    r"test(?:ing)?|fix(?:ing)?|patch(?:ing)?|updat(?:e|ing)|edit(?:ing)?|writ(?:e|ing)|"
+    r"apply(?:ing)?|deploy(?:ing)?|build(?:ing)?|search(?:ing)?|verif(?:y|ying)|"
+    r"investigat(?:e|ing)|audit(?:ing)?|analyz(?:e|ing)|debug(?:ging)?|open(?:ing)?|"
+    r"fetch(?:ing)?|restart(?:ing)?|start(?:ing)?|creat(?:e|ing)|add(?:ing)?|"
+    r"remov(?:e|ing)|refactor(?:ing)?|diagnos(?:e|ing)|scan(?:ning)?)\b",
+    re.IGNORECASE,
+)
+EN_STALLED_GERUND_RE = re.compile(
+    r"^(?:(?:now|first|next)\s+)?(?:checking|inspecting|reading|looking\s+(?:at|into)|running|"
+    r"testing|fixing|patching|updating|editing|writing|applying|deploying|building|searching|"
+    r"verifying|investigating|auditing|analyzing|debugging|opening|fetching|restarting|"
+    r"starting|creating|refactoring|diagnosing|scanning)\b",
+    re.IGNORECASE,
+)
+EN_GERUND_COPULA_RE = re.compile(
+    r"^[^\n.!?]{0,45}\b(?:is|are|was|were|can|could|should|would|helps?|requires?|means?|causes?)\b",
+    re.IGNORECASE,
+)
+HE_STALLED_ACTION_RE = re.compile(
+    r"^(?:(?:\u05e2\u05db\u05e9\u05d9\u05d5|\u05e7\u05d5\u05d3\u05dd|\u05de\u05ea\u05d7\u05d9\u05dc)\s+)?"
+    r"(?:\u05d1\u05d5\u05d3\u05e7|\u05d0\u05d1\u05d3\u05d5\u05e7|\u05e7\u05d5\u05e8\u05d0|\u05d0\u05e7\u05e8\u05d0|"
+    r"\u05de\u05e8\u05d9\u05e5|\u05d0\u05e8\u05d9\u05e5|\u05de\u05ea\u05e7\u05df|\u05d0\u05ea\u05e7\u05df|"
+    r"\u05e4\u05d5\u05ea\u05d7|\u05d0\u05e4\u05ea\u05d7|\u05de\u05d7\u05e4\u05e9|\u05d0\u05d7\u05e4\u05e9|"
+    r"\u05de\u05e2\u05d3\u05db\u05df|\u05d0\u05e2\u05d3\u05db\u05df|\u05de\u05e0\u05ea\u05d7|\u05d0\u05e0\u05ea\u05d7)\b"
+)
 
 
 class VisualAndReplyVerifier:
@@ -41,8 +143,8 @@ class VisualAndReplyVerifier:
             "preservation, symmetric CTA rows, and zero mobile home-screen/install banners on laptop/desktop."
         )
 
-    @staticmethod
-    def verify_non_empty_final_reply(turn_steps: list[dict[str, Any]]) -> str | None:
+    @classmethod
+    def verify_non_empty_final_reply(cls, turn_steps: list[dict[str, Any]]) -> str | None:
         planner_steps = [s for s in turn_steps if s.get("type") == "PLANNER_RESPONSE"]
         if not planner_steps:
             return None
@@ -50,16 +152,78 @@ class VisualAndReplyVerifier:
         if last_planner.get("tool_calls"):
             return None
         final_text = str(last_planner.get("content") or "").strip()
-        if final_text:
+        if not final_text:
+            had_prior_activity = len(planner_steps) >= 2 or any(bool(s.get("tool_calls")) for s in planner_steps)
+            if not had_prior_activity:
+                return None
+            return (
+                "SENIOR-STANDARDS EMPTY FINAL REPLY GATE: Your final turn response is empty/whitespace-only after tool "
+                "execution, which causes the UI to collapse your earlier updates into the hidden steps drawer and render "
+                "a blank turn! Output a clear, visible summary of your current progress or complete final answer now."
+            )
+        return cls.verify_no_stalled_action_promise(turn_steps, final_text)
+
+    @classmethod
+    def verify_no_stalled_action_promise(
+        cls,
+        turn_steps: list[dict[str, Any]],
+        final_text: str,
+    ) -> str | None:
+        plain = re.sub(r"[*_`]+", "", final_text).strip()
+        if not plain or len(plain) > MAX_STALLED_PREAMBLE_CHARS:
             return None
-        had_prior_activity = len(planner_steps) >= 2 or any(bool(s.get("tool_calls")) for s in planner_steps)
-        if not had_prior_activity:
+        if "```" in final_text or re.search(r"^\s*#{1,4}\s+", final_text, re.MULTILINE):
+            return None
+        if plain.rstrip(" \"')]\u00bb").endswith("?"):
+            return None
+        if WAITING_ON_ASYNC_PROSE_RE.search(plain) or HUMAN_WAIT_OR_BLOCKER_RE.search(plain):
+            return None
+        if cls._has_pending_background_task(turn_steps):
+            return None
+
+        segments = [seg.strip(" -:\u2013") for seg in re.split(r"(?<=[.!])\s+|\n+", plain) if seg.strip()]
+        candidates = [segments[0]] if segments else []
+        if len(segments) >= 2:
+            candidates.append(segments[-1])
+
+        matched_segment = ""
+        for seg in candidates:
+            if cls._is_stalled_action_segment(seg):
+                matched_segment = seg[:140]
+                break
+        if not matched_segment:
             return None
         return (
-            "SENIOR-STANDARDS EMPTY FINAL REPLY GATE: Your final turn response is empty/whitespace-only after tool "
-            "execution, which causes the UI to collapse your earlier updates into the hidden steps drawer and render "
-            "a blank turn! Output a clear, visible summary of your current progress or complete final answer now."
+            f"SENIOR-STANDARDS STALLED ACTION GATE: You announced an in-progress action (\"{matched_segment}\") "
+            "and ended the turn with ZERO tool calls! Emitting text without a tool call terminates the turn "
+            "immediately and leaves the user hanging. Execute the promised tool calls RIGHT NOW in this turn "
+            "and report the verified result (never output a standalone progress preamble without tool calls)."
         )
+
+    @staticmethod
+    def _is_stalled_action_segment(segment: str) -> bool:
+        if RU_STALLED_ACTION_RE.search(segment) or HE_STALLED_ACTION_RE.search(segment):
+            return True
+        if EN_STALLED_EXPLICIT_RE.search(segment):
+            return True
+        if EN_STALLED_GERUND_RE.search(segment):
+            if not EN_GERUND_COPULA_RE.search(segment):
+                return True
+        return False
+
+    @staticmethod
+    def _has_pending_background_task(turn_steps: list[dict[str, Any]]) -> bool:
+        pending = False
+        for step in turn_steps:
+            stype = step.get("type")
+            content = str(step.get("content") or "")
+            if stype == "GENERIC":
+                if step.get("status") == "RUNNING" or ASYNC_RUNNING_MARKER_RE.search(content):
+                    pending = True
+            elif stype == "SYSTEM_MESSAGE":
+                if ASYNC_FINISHED_MARKER_RE.search(content):
+                    pending = False
+        return pending
 
     @classmethod
     def verify_dual_viewport_qa(

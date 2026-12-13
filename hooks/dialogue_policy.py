@@ -94,9 +94,9 @@ class DialoguePolicy:
         if len(planner_steps) == 1:
             return GateVerdict(
                 False,
-                "DIALOGUE GATE: Never start running tools in silence! First write 1-2 short, plain "
-                "sentences to the user (strictly zero praise/flattery) stating what you are checking "
-                "or doing right now alongside your initial tool calls.",
+                "DIALOGUE GATE: Never start running tools in silence! Include 1-2 short, plain "
+                "sentences (zero praise/flattery) stating what you are checking or doing IN THE SAME "
+                "RESPONSE alongside your tool calls (never emit a text-only preamble without tools).",
             )
 
         if cls._woke_from_background_task_silently(turn_steps):

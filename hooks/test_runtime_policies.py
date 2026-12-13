@@ -2977,6 +2977,100 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
         )
         self.assertTrue(FileAuthoringPolicy.evaluate("/app/worker.py", clean_py).allowed)
 
+    def test_stalled_action_gate_catches_preamble_stalls_without_false_positives(self) -> None:
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tpath = tf.name
+
+        def eval_steps(steps: list[dict[str, object]], user_msg: str = "Fix it") -> dict[str, object]:
+            with open(tpath, "w", encoding="utf-8") as fh:
+                for item in steps:
+                    fh.write(json.dumps(item) + "\n")
+            return TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                    "transcriptPath": tpath,
+                    "lastUserInput": user_msg,
+                }
+            )
+
+        try:
+            # 1. Exact Turn-1 post-compaction Russian stall with 0 tool calls -> BLOCKED
+            ru_stall = [
+                {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "What happened?!"},
+                {"source": "SYSTEM", "type": "CHECKPOINT", "content": "# Resuming from a compaction"},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [],
+                    "content": (
+                        "\u041f\u0440\u043e\u0432\u0435\u0440\u044f\u044e \u043f\u0440\u044f\u043c\u043e "
+                        "\u0441\u0435\u0439\u0447\u0430\u0441 \u0436\u0438\u0432\u044c\u0451\u043c "
+                        "\u043d\u0430 server, \u043f\u043e\u0447\u0435\u043c\u0443 node-11 "
+                        "\u043f\u043e\u043b\u0443\u0447\u0438\u043b \u043e\u0448\u0438\u0431\u043a\u0443."
+                    ),
+                },
+            ]
+            res_ru = eval_steps(ru_stall)
+            self.assertEqual(res_ru.get("decision"), "continue")
+            self.assertIn("STALLED ACTION GATE", str(res_ru.get("reason")))
+
+            # 2. English Turn-1 stall & mid-turn continuation stall -> BLOCKED
+            en_stall = [
+                {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Check logs"},
+                {"type": "PLANNER_RESPONSE", "tool_calls": [], "content": "Checking live server logs right now."},
+            ]
+            self.assertEqual(eval_steps(en_stall).get("decision"), "continue")
+
+            mid_stall = [
+                {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Fix auth"},
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "read_file", "args": {"Path": "/app/a.py"}}]},
+                {"type": "GENERIC", "content": "code"},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [],
+                    "content": "Found the bug in auth.py. Now I'll patch the handler and run tests.",
+                },
+            ]
+            self.assertEqual(eval_steps(mid_stall).get("decision"), "continue")
+
+            # 3. Hebrew Turn-1 stall -> BLOCKED
+            he_stall = [
+                {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Check"},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [],
+                    "content": "\u05d1\u05d5\u05d3\u05e7 \u05e2\u05db\u05e9\u05d9\u05d5 \u05d0\u05ea \u05d4\u05dc\u05d5\u05d2\u05d9\u05dd \u05d1\u05e9\u05e8\u05ea.",
+                },
+            ]
+            self.assertEqual(eval_steps(he_stall).get("decision"), "continue")
+
+            # 4. Zero false positives: active background task, questions, past-tense completions, gerund nouns
+            bg_wait = [
+                {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Deploy"},
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "ci"}}]},
+                {"type": "GENERIC", "status": "RUNNING", "content": "Tool is running as a background task"},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [],
+                    "content": "CI is already running in the background - waiting for checks to finish.",
+                },
+            ]
+            self.assertEqual(eval_steps(bg_wait).get("decision"), "allow")
+
+            for clean_reply in (
+                "\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u043b \u0441\u0435\u0440\u0432\u0435\u0440: \u0432\u0441\u0435 32 \u0443\u0437\u043b\u0430 \u043e\u043d\u043b\u0430\u0439\u043d.",
+                "\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u0442\u043e\u043b\u044c\u043a\u043e staging \u0438\u043b\u0438 prod?",
+                "Running tests is required before merging.",
+                "Checked logs: all workers are healthy.",
+            ):
+                ok_steps = [
+                    {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Status"},
+                    {"type": "PLANNER_RESPONSE", "tool_calls": [], "content": clean_reply},
+                ]
+                self.assertEqual(eval_steps(ok_steps).get("decision"), "allow", clean_reply)
+        finally:
+            os.unlink(tpath)
+
 
 
 
