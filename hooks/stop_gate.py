@@ -150,7 +150,7 @@ class TurnCompletionGate:
             if static_issue:
                 return cls._continue_preserving_reply(static_issue, turn_steps)
 
-        infra_reply_issue = InfraSecurityPolicy.verify_reply_commands(turn_steps)
+        infra_reply_issue = InfraSecurityPolicy.verify_reply_commands(turn_steps, state.modified_files, raw_user_input, is_worker)
         if infra_reply_issue:
             return cls._continue_preserving_reply(infra_reply_issue, turn_steps)
 

@@ -19,13 +19,31 @@ BLOCKING_GUARD_SAFETY_RE = re.compile(
     r"(?:"
     r"\b(?:circuit\s+breaker|kill[- ]?switch|lockout|auto[- ]?lock|quarantine|"
     r"false\s+positives?|false\s+negatives?|attestation|updateguard|keybox|"
-    r"crl\b[^\n.!?]{0,40}\b(?:revok\w*|block\w*|lock\w*)|integrity\s+(?:fail\w*|lock\w*|guard|check))\b|"
-    r"\b(?:\u043b\u043e\u0436\u043d\w+\s+(?:\u0441\u0440\u0430\u0431\u0430\u0442\u044b\u0432\w*|\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\w*)|"
+    r"x\.?509|not_valid_after|not_after|ocsp|"
+    r"crl\b[^\n.!?]{0,40}\b(?:revok\w*|block\w*|lock\w*|expir\w*)|integrity\s+(?:fail\w*|lock\w*|guard|check|sweep))\b|"
+    r"\b(?:\u043b\u043e\u0436\u043d\w+\s+(?:\u0441\u0440\u0430\u0431\u0430\u0442\u044b\w*|\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\w*)|"
+    r"\u0444\u043e\u043b\u0441\s+\u043f\u043e\u0437\u0438\u0442\u0438\u0432\w*|"
     r"\u0431\u0435\u0437\s+\u043b\u043e\u0436\u043d\w+|\u0431\u0435\u0437\s+\u0443\u043f\u0443\u0449\u0435\u043d\w*|"
-    r"\u043f\u0435\u0440\u0435\u0431\u043b\u043e\u043a\u0438\u0440\w*|\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\w*\s+\u0432\u0441\u0435|"
+    r"\u043f\u0435\u0440\u0435\u0431\u043b\u043e\u043a\u0438\u0440\w*|\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\w*\s+(?:\u0432\u0441\u0435|\u0443\u0441\u0442\u0440\u043e\u0439\u0441\u0442\u0432\w*|\u0442\u0435\u043b\u0435\u0444\u043e\u043d\w*)|"
+    r"\u043d\u0435\s+\u0431\u043b\u043e\u043a\u0438\u0440\u0443\u0435\u0442|\u043d\u0435\s+\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d\w*|"
     r"\u0440\u0430\u0437\u0431\u043b\u043e\u043a\u0438\u0440\w*|\u0438\u043d\u0442\u0435\u0433\u0440\u0438\u0442\u0438|\u043a\u0430\u0440\u0430\u043d\u0442\u0438\u043d\w*)\b"
     r")",
     re.IGNORECASE,
+)
+CRITICAL_GUARD_MODULE_RE = re.compile(
+    r"(?:attestation|updateguard|integrity[_-]?sweep|circuit[_-]?breaker|"
+    r"kill[_-]?switch|lockout|quarantine|revocation|crl[_-]?check|"
+    r"cert[_-]?verif|token[_-]?verif|authz[_-]?guard)",
+    re.IGNORECASE,
+)
+GUARD_CODE_EXTENSIONS = frozenset(
+    {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".java", ".c", ".cc", ".cpp"}
+)
+GUARD_AUDIT_OPT_OUT_PHRASES = (
+    "\u043d\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0439",
+    "\u0441\u0430\u043c \u043f\u0440\u043e\u0432\u0435\u0440\u044e",
+    "\u0431\u0435\u0437 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438",
+    "\u0442\u043e\u043b\u044c\u043a\u043e \u043a\u043e\u0434",
 )
 
 INFRA_PRIVILEGE_DOWNGRADE_RE = re.compile(
@@ -57,11 +75,13 @@ DIRECT_SUDOERS_OVERWRITE_RE = re.compile(
 INFRA_CONFIG_EXTENSIONS = frozenset(
     {".sh", ".bash", ".zsh", ".yml", ".yaml", ".conf", ".cfg", ".ini", ".env", ".service", ".toml"}
 )
-INFRA_CONFIG_BASENAMES = frozenset({"dockerfile", "compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml", "sshd_config", "sudoers"})
+INFRA_CONFIG_BASENAMES = frozenset(
+    {"dockerfile", "compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml", "sshd_config", "sudoers"}
+)
 
 
 class InfraSecurityPolicy:
-    """Blocks privilege escalation and convenience-over-security footguns across tools and replies."""
+    """Blocks privilege escalation and enforces 3-state adversarial review on critical guard/verifier code."""
 
     GATE_REASON = (
         "INFRASTRUCTURE SECURITY GATE: Never weaken host/server security boundaries for convenience "
@@ -103,44 +123,133 @@ class InfraSecurityPolicy:
         return GateVerdict(True)
 
     @classmethod
-    def verify_reply_commands(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+    def verify_reply_commands(
+        cls,
+        turn_steps: list[dict[str, Any]],
+        modified_files: list[str] | None = None,
+        raw_user_input: str = "",
+        is_worker: bool = False,
+    ) -> str | None:
         last_text = ""
         for step in turn_steps:
             if step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
                 last_text = str(step.get("content") or "").strip()
-        if not last_text:
-            return None
+        if last_text:
+            for match in FENCED_BLOCK_RE.finditer(last_text):
+                lang = (match.group(1) or "").strip().lower()
+                body = match.group(2) or ""
+                if lang in SHELL_FENCE_LANGS:
+                    if INFRA_PRIVILEGE_DOWNGRADE_RE.search(body) or DIRECT_SUDOERS_OVERWRITE_RE.search(body):
+                        return cls.GATE_REASON
 
-        for match in FENCED_BLOCK_RE.finditer(last_text):
-            lang = (match.group(1) or "").strip().lower()
-            body = match.group(2) or ""
-            if lang in SHELL_FENCE_LANGS:
-                if INFRA_PRIVILEGE_DOWNGRADE_RE.search(body) or DIRECT_SUDOERS_OVERWRITE_RE.search(body):
+            prose = FENCED_BLOCK_RE.sub(" ", last_text)
+            for match in INLINE_RUN_CMD_RE.finditer(prose):
+                snippet = match.group(1) or ""
+                if INFRA_PRIVILEGE_DOWNGRADE_RE.search(snippet) or DIRECT_SUDOERS_OVERWRITE_RE.search(snippet):
                     return cls.GATE_REASON
 
-        prose = FENCED_BLOCK_RE.sub(" ", last_text)
-        for match in INLINE_RUN_CMD_RE.finditer(prose):
-            snippet = match.group(1) or ""
-            if INFRA_PRIVILEGE_DOWNGRADE_RE.search(snippet) or DIRECT_SUDOERS_OVERWRITE_RE.search(snippet):
-                return cls.GATE_REASON
+        if modified_files and not is_worker:
+            return cls.verify_critical_guard_audit(turn_steps, modified_files, raw_user_input)
         return None
+
+    @classmethod
+    def verify_critical_guard_audit(
+        cls,
+        turn_steps: list[dict[str, Any]],
+        modified_files: list[str],
+        raw_user_input: str = "",
+    ) -> str | None:
+        user_lower = (raw_user_input or "").lower()
+        if any(phrase in user_lower for phrase in GUARD_AUDIT_OPT_OUT_PHRASES):
+            return None
+
+        guard_prompt = bool(BLOCKING_GUARD_SAFETY_RE.search(raw_user_input or ""))
+        critical_touched: list[str] = []
+        for raw_path in modified_files:
+            norm = os.path.abspath(os.path.expanduser(raw_path)).replace("\\", "/")
+            lower_norm = norm.lower()
+            if "/.gemini/" in lower_norm or "/antigravity-senior-standards/" in lower_norm:
+                continue
+            base = os.path.basename(lower_norm)
+            _, ext = os.path.splitext(base)
+            if ext not in GUARD_CODE_EXTENSIONS:
+                continue
+            if cls._is_test_basename(base):
+                continue
+            if CRITICAL_GUARD_MODULE_RE.search(base) or guard_prompt:
+                critical_touched.append(os.path.basename(norm))
+
+        if not critical_touched:
+            return None
+
+        first_edit_idx = -1
+        audited_after_edit = False
+        for idx, step in enumerate(turn_steps):
+            if step.get("type") != "PLANNER_RESPONSE":
+                continue
+            for tc in step.get("tool_calls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                tname = str(tc.get("name") or "")
+                targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                if tname in ("write_file", "edit_file") and first_edit_idx < 0:
+                    first_edit_idx = idx
+                elif tname == "invoke_subagent" and first_edit_idx >= 0 and idx >= first_edit_idx:
+                    sub_type = str(targs.get("TypeName") or "").strip('"').lower()
+                    if sub_type in ("principal-auditor", "research", "self"):
+                        audited_after_edit = True
+
+        if first_edit_idx < 0 or audited_after_edit:
+            return None
+
+        files_label = ", ".join(sorted(set(critical_touched))[:5])
+        return (
+            f"SENIOR-STANDARDS CRITICAL GUARD ADVERSARIAL AUDIT GATE: You modified critical guard/verifier/lockout "
+            f"code ({files_label}) without running an independent adversarial subagent audit! Author-written tests "
+            "share the author's blind spots on FP/FN edge cases. Invoke 'principal-auditor' (Model='inherit') on all "
+            "modified modules to check: (1) 3-state verdict hysteresis (VERIFIED_OK vs VERIFIED_BAD vs INCONCLUSIVE "
+            "- NEVER map swallowed timeouts or 0-artifact empty probes to ''/True unlock!), (2) 100% verifier "
+            "predicate completeness (non-empty config/keys, full X.509/token chain + trusted root, not_before/not_after "
+            "expiry on EVERY link with zero expiry=0 cache wildcards, all REVOKED/SUSPENDED states, runtime "
+            "preconditions + live-oracle override), (3) conjunctive AND blast-radius scoping (never OR across shared "
+            "image/tier names onto upgraded hosts), and (4) self-recovery across all update channels (panel, external "
+            "CLI, in-place file rotation) + keep-data pre-upgrade cutoff + retry backoff. Fix every finding and re-run "
+            "tests before reporting done."
+        )
+
+    @staticmethod
+    def _is_test_basename(base: str) -> bool:
+        return (
+            base in ("tests.py", "conftest.py")
+            or base.startswith(("test_", "tests_"))
+            or base.endswith(("_test.py", "_tests.py"))
+            or ".test." in base
+            or ".spec." in base
+        )
 
     @staticmethod
     def get_guard_safety_protocol(last_user_input: str) -> str | None:
         if not last_user_input or not BLOCKING_GUARD_SAFETY_RE.search(last_user_input):
             return None
         return (
-            "AUTOMATED GUARD, CIRCUIT-BREAKER & BLAST-RADIUS SAFETY PROTOCOL (ZERO FALSE POSITIVES + ZERO MISSES): "
-            "(1) DIRECT ARTIFACT/EPOCH PROVENANCE ON IN-PLACE ('KEEP-DATA') UPGRADES: NEVER condemn or cache-ban a "
-            "live newly rotated config/key/build from indirect historical DB/SQLite/log rows that predate the upgrade "
-            "- bind verdicts cryptographically to the active live artifact (or fence strictly by monotonic upgrade epoch "
-            "taken BEFORE activation, never max(upgraded_at, failed_at) and never sorting ancient history above fresh "
-            "keys when epoch=0); "
-            "(2) BOUNDED BLAST RADIUS & TWO-WAY SELF-RECOVERY: One noisy/indirect probe quarantines ONLY that target "
-            "- NEVER execute a fleet-wide shutdown/lockout across all N healthy active workers ('fleet_wide=True') "
-            "without direct multi-signal confirmation, NEVER poison shared multi-day Redis/DB caches from stale history, "
-            "and NEVER exclude locked targets from periodic live recovery re-probes once healthy; "
-            "(3) SYMMETRIC REGRESSION TESTS (FP + FN MATRICES): Test BOTH real failures (fresh/empty/upgraded targets "
-            "missed by passive caches -> MUST lock) AND keep-data upgrades / stale-DB/clock-skew / single-outlier "
-            "survivors -> MUST NOT trigger false lockouts."
+            "AUTOMATED GUARD, CIRCUIT-BREAKER, VERIFIER COMPLETENESS & 3-STATE HYSTERESIS PROTOCOL (ZERO FP + ZERO FN): "
+            "(1) 3-STATE VERDICT HYSTERESIS (NEVER 2-STATE BOOLEAN / EMPTY-STRING ''): Explicitly separate "
+            "VERIFIED_OK, VERIFIED_BAD(reason), and INCONCLUSIVE(reason). NEVER map swallowed timeouts, unreachable "
+            "hosts, or 0-row/empty probes to ''/True! Require VERIFIED_BAD to lock, require VERIFIED_OK (with physical "
+            "non-empty artifact) to unlock/admit/cache-positive, and treat INCONCLUSIVE as hold-current-state with "
+            "bounded retry backoff (never infinite 24/7 boot-stop loops); "
+            "(2) 100% VERIFIER SPECIFICATION COMPLETENESS ('NOT IN CRL != VALID'): Verify ALL downstream acceptance "
+            "conditions: physical non-empty key/config file presence (never 'if part and ...' skipping empty configs), "
+            "full chain continuity + genuine production/hardware root anchor (reject debug/software/self-signed roots), "
+            "temporal window (not_before <= now + skew <= not_after / exp) on EVERY chain link (expired certs are "
+            "omitted from CRLs; forbid not_after=0 wildcards in cache), ALL bad statuses (REVOKED, SUSPENDED, HOLD, "
+            "EXPIRED), required runtime preconditions, and live end-to-end oracle override (any live failure invalidates "
+            "cached surrogate OK immediately); "
+            "(3) BOUNDED BLAST RADIUS, CONJUNCTIVE SCOPING & KEEP-DATA PROVENANCE: Scope locks by exact (host/version "
+            "AND artifact_digest) - NEVER OR across shared image/tier names (which re-locks already-upgraded hosts "
+            "during rolling updates) and never execute fleet-wide shutdown from 1 unconfirmed outlier. Pass monotonic "
+            "pre-upgrade cutoffs/prev_max_id so keep-data SQLite/log history never poisons newly upgraded builds; "
+            "(4) ALL-CHANNEL SELF-RECOVERY & MANDATORY ADVERSARIAL AUDIT: Detect updates across ALL channels (panel, "
+            "external vendor CLI scripts, AND in-place host file rotations via stat mtime/digest). After editing guard "
+            "code, MUST invoke 'principal-auditor' (Model='inherit') and prove the full 6-case FP+FN test matrix."
         )

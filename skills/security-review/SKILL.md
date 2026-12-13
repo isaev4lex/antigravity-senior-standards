@@ -36,8 +36,9 @@ Run this adversarial audit before shipping any feature, API endpoint, auth flow,
 9. **SSRF & Local IPC Hardening (OWASP A10):**
    - Block `file:`, `gopher:`, `javascript:`, loopback/RFC1918, and cloud metadata IPs (`169.254.169.254`, `metadata.google.internal`, `100.100.100.200`, `fd00:ec2::254`) including DNS-rebinding/redirect re-checks.
    - Local IPC uses `0600` Unix sockets inside `0700` directories verified via OS kernel peer credentials + constant-time token comparison (`hmac.compare_digest`), never open TCP debug ports.
-10. **Self-Healing Runtime Resilience:**
+10. **Self-Healing Runtime Resilience & 3-State Cryptographic/Health Verifiers:**
     - Every external call, DB query, worker, or socket has bounded timeouts, clean teardown, automatic crash/disconnect recovery, and real capability health checks.
+    - Every certificate/X.509/JWT/attestation/quarantine verifier uses explicit **3-state verdicts** (`VERIFIED_OK`, `VERIFIED_BAD`, `INCONCLUSIVE` - never swallowing exceptions or `0`-row empty probes into `OK`!), validates physical key presence + full chain + trusted root + `not_before`/`not_after` expiry on every link + all `REVOKED`/`SUSPENDED` statuses, scopes lockouts conjunctively (`AND`, never `OR` across shared image names), and self-recovers across in-place/external rotations.
 
 ## 2. Mandatory Negative Resilience Test Pass
 

@@ -3071,6 +3071,74 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
         finally:
             os.unlink(tpath)
 
+    def test_critical_guard_adversarial_audit_gate_enforces_independent_review(self) -> None:
+        from infra_security_policy import InfraSecurityPolicy
+
+        protocol = InfraSecurityPolicy.get_guard_safety_protocol(
+            "Fix attestation false positives and false negatives so expired certs always lock"
+        ) or ""
+        self.assertIn("3-STATE VERDICT HYSTERESIS", protocol)
+        self.assertIn("NOT IN CRL != VALID", protocol)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            guard_mod = os.path.join(tmpdir, "attestation.py")
+            normal_mod = os.path.join(tmpdir, "views.py")
+            with open(guard_mod, "w", encoding="utf-8") as fh:
+                fh.write("def check():\n    return True\n")
+            with open(normal_mod, "w", encoding="utf-8") as fh:
+                fh.write("def index():\n    return 200\n")
+
+            unaudited_steps = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Updating attestation logic.",
+                    "tool_calls": [{"name": "edit_file", "args": {"Path": guard_mod}}],
+                },
+                {"type": "GENERIC", "content": "Edited"},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Running unit tests.",
+                    "tool_calls": [{"name": "run_command", "args": {"CommandLine": "pytest -q"}}],
+                },
+                {"type": "GENERIC", "content": "OK"},
+                {"type": "PLANNER_RESPONSE", "content": "Fixed and tested."},
+            ]
+            issue = InfraSecurityPolicy.verify_reply_commands(
+                unaudited_steps, [guard_mod], "Fix attestation lockout"
+            )
+            self.assertIn("CRITICAL GUARD ADVERSARIAL AUDIT GATE", issue or "")
+
+            audited_steps = unaudited_steps[:-1] + [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Running independent adversarial audit.",
+                    "tool_calls": [
+                        {
+                            "name": "invoke_subagent",
+                            "args": {"TypeName": "principal-auditor", "Role": "Guard Auditor", "Prompt": "Audit"},
+                        }
+                    ],
+                },
+                {"type": "GENERIC", "content": "No defects remaining"},
+                {"type": "PLANNER_RESPONSE", "content": "Fixed, audited, and tested."},
+            ]
+            self.assertIsNone(
+                InfraSecurityPolicy.verify_reply_commands(audited_steps, [guard_mod], "Fix attestation lockout")
+            )
+
+            # Normal CRUD/view edits on non-guard tasks never trigger the critical guard gate
+            normal_steps = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Updating view.",
+                    "tool_calls": [{"name": "edit_file", "args": {"Path": normal_mod}}],
+                },
+                {"type": "PLANNER_RESPONSE", "content": "Updated view."},
+            ]
+            self.assertIsNone(
+                InfraSecurityPolicy.verify_reply_commands(normal_steps, [normal_mod], "Add pagination to blog list")
+            )
+
 
 
 
