@@ -2895,6 +2895,29 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             ).allowed
         )
 
+    def test_circuit_breaker_and_guard_blast_radius_protocol_triggers_cleanly(self) -> None:
+        from infra_security_policy import InfraSecurityPolicy
+        from root_cause_policy import RootCausePolicy
+        from slash_command_router import SlashCommandAutoRouter
+
+        ru_guard = (
+            "\u0418\u0437-\u0437\u0430 \u0442\u0432\u043e\u0435\u0433\u043e \u043a\u043e\u0434\u0430 "
+            "\u0432\u0441\u044f \u0444\u0435\u0440\u043c\u0430 \u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d\u0430 - "
+            "\u0441\u0434\u0435\u043b\u0430\u0439 \u0431\u0435\u0437 \u043b\u043e\u0436\u043d\u044b\u0445 "
+            "\u0441\u0440\u0430\u0431\u0430\u0442\u044b\u0432\u0430\u043d\u0438\u0439 \u043d\u043e \u0438 "
+            "\u0431\u0435\u0437 \u0443\u043f\u0443\u0449\u0435\u043d\u0438\u0439!"
+        )
+        en_guard = "Harden the circuit breaker and auto-lockout quarantine with zero false positives and zero misses."
+        self.assertIn("AUTOMATED GUARD, CIRCUIT-BREAKER", InfraSecurityPolicy.get_guard_safety_protocol(ru_guard) or "")
+        self.assertIn("BOUNDED BLAST RADIUS", InfraSecurityPolicy.get_guard_safety_protocol(en_guard) or "")
+        self.assertIsNone(InfraSecurityPolicy.get_guard_safety_protocol("Center the submit button horizontally"))
+
+        inj = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": ru_guard})["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("AUTOMATED GUARD, CIRCUIT-BREAKER", inj)
+
+        router_dirs = "\n".join(SlashCommandAutoRouter.build_auto_slash_directives(en_guard, {}))
+        self.assertIn("/production-engineering", router_dirs)
+
 
 
 

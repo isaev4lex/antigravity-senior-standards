@@ -18,6 +18,7 @@ from typing import Any
 
 from campaign_policy import CampaignExecutionPolicy
 from codebase_scale_policy import CodebaseScalePolicy
+from infra_security_policy import InfraSecurityPolicy
 from models import is_user_turn_boundary
 from slash_command_router import SlashCommandAutoRouter
 
@@ -430,6 +431,9 @@ class RootCausePolicy:
                 "(4) quarantine invalid/empty/dead targets out of the active ring so broken rows never waste "
                 "anti-ban request budget."
             )
+        guard_protocol = InfraSecurityPolicy.get_guard_safety_protocol(last_user)
+        if guard_protocol:
+            blocks.append(guard_protocol)
         if is_ui_ia or CodebaseScalePolicy.is_whole_codebase_mission(last_user):
             blocks.append(
                 "VISUAL PRESERVATION, VIEWPORT PROPORTION & ANTI-BLINDNESS QA PROTOCOL: "

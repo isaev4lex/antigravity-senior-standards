@@ -111,14 +111,14 @@ UI_UX_BUILD_RE = re.compile(
 )
 
 PRODUCTION_ENGINEERING_RE = re.compile(
-    r"\b(?:implement|architect|build|refactor|migrate|deploy|wire|"
+    r"\b(?:implement|architect|build|refactor|migrate|deploy|wire|harden|fix|"
     r"\u0441\u0434\u0435\u043b\u0430\u0439|\u043d\u0430\u043f\u0438\u0448\u0438|\u043f\u0435\u0440\u0435\u043f\u0438\u0448\u0438|"
     r"\u043f\u0440\u0438\u043a\u0440\u0443\u0442\u0438|\u0440\u0430\u0437\u0432\u0435\u0440\u043d\u0438|\u0441\u043c\u0438\u0433\u0440\u0438\u0440\u0443\u0439)\b"
     r"[^\n.!?]{0,85}\b(?:daemon|background\s+worker|celery|queue\s+worker|sync\s+pipeline|"
     r"rollout\s+pipeline|db\s+migration|database\s+migration|storage\s+migration|scraper\s+pool|"
-    r"lease\s+lock|circuit\s+breaker|zero[- ]downtime|"
+    r"lease\s+lock|circuit\s+breaker|kill[- ]?switch|lockout|quarantine|attestation|zero[- ]downtime|"
     r"\u0434\u0435\u043c\u043e\u043d\w*|\u0444\u043e\u043d\u043e\u0432\w+\s+\u0432\u043e\u0440\u043a\u0435\u0440\w*|"
-    r"\u043e\u0447\u0435\u0440\u0435\u0434\w*\s+\u0432\u043e\u0440\u043a\u0435\u0440\w*|"
+    r"\u043e\u0447\u0435\u0440\u0435\u0434\w*\s+\u0432\u043e\u0440\u043a\u0435\u0440\w*|\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\w*|\u043a\u0430\u0440\u0430\u043d\u0442\u0438\u043d\w*|"
     r"\u043c\u0438\u0433\u0440\u0430\u0446\u0438\w+\s+(?:\u0431\u0434|\u0431\u0430\u0437\u044b|\u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\w*)|"
     r"\u043f\u0430\u0439\u043f\u043b\u0430\u0439\u043d\w*\s+\u0441\u0438\u043d\u0445\u0440\u043e\u043d\u0438\u0437\u0430\u0446\w*)\b",
     re.IGNORECASE,
