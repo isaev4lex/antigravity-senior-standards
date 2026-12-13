@@ -2918,6 +2918,65 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
         router_dirs = "\n".join(SlashCommandAutoRouter.build_auto_slash_directives(en_guard, {}))
         self.assertIn("/production-engineering", router_dirs)
 
+    def test_human_grade_readme_and_step_narration_hygiene_gates(self) -> None:
+        # 1. Decorative emoji README headings are blocked
+        emoji_readme = "# Service\n\n## \U0001F680 Quick Start\n\nRun `make dev`.\n"
+        v_emoji = FileAuthoringPolicy.evaluate("/tmp/proj/README.md", emoji_readme, is_new_full_write=True)
+        self.assertFalse(v_emoji.allowed)
+        self.assertIn("HUMAN-GRADE README GATE", v_emoji.reason)
+
+        # 2. Promotional brochure cliche spam in README is blocked
+        fluff_readme = (
+            "# Service\n\nAn enterprise-grade, cutting-edge engine that seamlessly connects pipelines.\n"
+        )
+        v_fluff = FileAuthoringPolicy.evaluate("/tmp/proj/README.md", fluff_readme, is_new_full_write=True)
+        self.assertFalse(v_fluff.allowed)
+        self.assertIn("HUMAN-GRADE README GATE", v_fluff.reason)
+
+        # 3. Bloated newly authored README (>220 lines) is blocked unless detailed docs were requested
+        bloated_readme = "# Service\n\n" + "".join(f"- Detail {i}\n" for i in range(245))
+        v_bloat = FileAuthoringPolicy.evaluate("/tmp/proj/README.md", bloated_readme, is_new_full_write=True)
+        self.assertFalse(v_bloat.allowed)
+        self.assertIn("HUMAN-GRADE README GATE", v_bloat.reason)
+
+        v_opt_in = FileAuthoringPolicy.evaluate(
+            "/tmp/proj/README.md",
+            bloated_readme,
+            is_new_full_write=True,
+            last_user_input="Write a detailed readme for the repository",
+        )
+        self.assertTrue(v_opt_in.allowed)
+
+        # 4. Tight real-engineer README passes cleanly
+        clean_readme = (
+            "# Relay Service\n\n"
+            "HTTP worker pulling queued jobs and writing JSON snapshots.\n\n"
+            "## Run\n\n```bash\ndocker compose up -d\n```\n"
+        )
+        self.assertTrue(FileAuthoringPolicy.evaluate("/tmp/proj/README.md", clean_readme, is_new_full_write=True).allowed)
+
+        # 5. Sequential '# Step 1 / Step 2 / Step 3' tutorial comment narration in source code is blocked
+        tutorial_py = (
+            "def sync(items):\n"
+            "    # Step 1: Parse items\n"
+            "    parsed = [x for x in items]\n"
+            "    # Step 2: Validate entries\n"
+            "    valid = [x for x in parsed if x]\n"
+            "    # Step 3: Return normalized list\n"
+            "    return valid\n"
+        )
+        v_steps = FileAuthoringPolicy.evaluate("/app/worker.py", tutorial_py)
+        self.assertFalse(v_steps.allowed)
+        self.assertIn("COMMENT HYGIENE GATE", v_steps.reason)
+
+        # Normal single invariant comment passes cleanly
+        clean_py = (
+            "def sync(items):\n"
+            "    # Preserve insertion order for deterministic checksums\n"
+            "    return [x for x in items if x]\n"
+        )
+        self.assertTrue(FileAuthoringPolicy.evaluate("/app/worker.py", clean_py).allowed)
+
 
 
 

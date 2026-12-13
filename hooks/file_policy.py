@@ -14,9 +14,36 @@ MIN_LINES_FOR_COMMENT_DENSITY = 25
 MAX_INLINE_COMMENT_RATIO = 0.22
 MAX_CONTIGUOUS_COMMENT_LINES = 8
 MAX_DOCSTRING_NON_EMPTY_LINES = 14
+MAX_CONCISE_README_LINES = 220
 
 BOX_DRAWING_DIVIDER_RE = re.compile(r"[\u2500-\u257f]{3,}")
 ASCII_BANNER_DIVIDER_RE = re.compile(r"^\s*(?:#|//|/\*|\*)\s*(?:[=\-*~]{16,})\s*(?:\*/)?\s*$")
+STEP_NARRATION_COMMENT_RE = re.compile(
+    r"^\s*(?:#|//)\s*(?:step|stage)\s+([1-9]\d?)\s*[:.)\-]",
+    re.IGNORECASE | re.MULTILINE,
+)
+README_EMOJI_HEADING_RE = re.compile(
+    r"^\s*#{1,4}\s+[\U0001F300-\U0001FAFF\u2600-\u27BF]",
+    re.MULTILINE,
+)
+AI_BROCHURE_CLICHE_RE = re.compile(
+    r"\b(?:seamlessly|enterprise[- ]grade|cutting[- ]edge|battle[- ]tested|"
+    r"comprehensive\s+solution|robust\s+and\s+scalable|elevate\s+your|"
+    r"unleash\s+the\s+power|delve\s+into|state[- ]of[- ]the[- ]art\s+solution|effortlessly)\b",
+    re.IGNORECASE,
+)
+FULL_DOCS_OPT_IN_TOKENS = (
+    "detailed readme",
+    "comprehensive readme",
+    "full documentation",
+    "full docs",
+    "documentation guide",
+    "specification",
+    "wiki",
+    "\u043f\u043e\u0434\u0440\u043e\u0431\u043d\u044b\u0439 readme",
+    "\u043f\u043e\u0434\u0440\u043e\u0431\u043d\u0443\u044e \u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442\u0430\u0446\u0438\u044e",
+    "\u043f\u043e\u043b\u043d\u0443\u044e \u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442\u0430\u0446\u0438\u044e",
+)
 LICENSE_HEADER_MARKER_RE = re.compile(r"\b(?:copyright|spdx-license-identifier|apache|mit license)\b", re.IGNORECASE)
 
 NATIVE_SELECT_RE = re.compile(r"<\s*select(?:\s|>|/)", re.IGNORECASE)
@@ -124,6 +151,8 @@ class FileAuthoringPolicy:
         is_new_full_write: bool = False,
         last_user_input: str = "",
         existing_target: str = "",
+        *,
+        from_disk_audit: bool = False,
     ) -> GateVerdict:
         if not path or not authored_text:
             return GateVerdict(True)
@@ -157,45 +186,16 @@ class FileAuthoringPolicy:
         _, ext = os.path.splitext(lower_path)
         base = os.path.basename(lower_path)
 
-        if ext in UI_MARKUP_EXTENSIONS and "native-select-allowed" not in authored_text:
-            if NATIVE_SELECT_RE.search(authored_text):
-                return GateVerdict(
-                    False,
-                    "BLOCKED BY SENIOR-STANDARDS: Native <select> elements are banned in UI (non-adaptive, "
-                    "OS-locked, buggy). Build a custom-styled adaptive popover/listbox component with keyboard "
-                    "navigation and viewport-edge positioning.",
-                )
+        if base == "readme.md" and not from_disk_audit:
+            readme_issue = cls._evaluate_readme_hygiene(
+                norm_path, authored_text, existing_target, is_new_full_write, last_user_input
+            )
+            if readme_issue:
+                return GateVerdict(False, readme_issue)
 
-        if (ext in UI_MARKUP_EXTENSIONS or ext in {".js", ".ts", ".mjs"}) and not cls.is_test_file(base):
-            if "raw-textarea-allowed" not in authored_text and RAW_LIST_TEXTAREA_RE.search(authored_text):
-                return GateVerdict(
-                    False,
-                    "STRUCTURED LIST UX GATE: Never use a raw newline <textarea> for structured lists "
-                    "(hosts, IPs, CIDRs, domains, URLs, emails, targets). Build an interactive structured list "
-                    "with an '+ Add' input/button, live per-item validation, paste-splitting, and 'x' removal.",
-                )
-            if ENUM_PREFIX_UI_LEAK_RE.search(authored_text):
-                return GateVerdict(
-                    False,
-                    "HUMAN COPY UX GATE: Never expose raw backend enum keys with count suffixes "
-                    "(e.g. 'a - List (2)') in UI labels. Render clean human product labels "
-                    "(e.g. 'Allowlist' with a separate '2 items' badge).",
-                )
-
-        if ext in {".css", ".scss"} and not cls.is_test_file(base):
-            if WRAPPED_PILL_TRACK_CSS_RE.search(authored_text):
-                return GateVerdict(
-                    False,
-                    "RESPONSIVE UX GATE: Never put 'flex-wrap: wrap' on a segmented pill track (.seg / "
-                    ".page-nav / .filter-tabs) - it breaks pill tracks into ugly 2-row stacks on mobile. "
-                    "Use 'flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%' instead.",
-                )
-            if TINY_BUTTON_CSS_RE.search(authored_text):
-                return GateVerdict(
-                    False,
-                    "TOUCH TARGET UX GATE: Interactive action/remove/close buttons must be at least 32x32px "
-                    "on desktop and 44x44px on coarse/mobile viewports (never 20-28px micro-targets).",
-                )
+        ui_verdict = cls._evaluate_ui_and_ux_gates(ext, base, authored_text)
+        if ui_verdict is not None:
+            return ui_verdict
 
         if not cls.is_test_file(base) and "heic-exempt" not in authored_text:
             parity_issue = cls._find_narrow_media_whitelist(ext, authored_text)
@@ -257,6 +257,49 @@ class FileAuthoringPolicy:
         return GateVerdict(True)
 
     @classmethod
+    def _evaluate_ui_and_ux_gates(cls, ext: str, base: str, authored_text: str) -> GateVerdict | None:
+        if ext in UI_MARKUP_EXTENSIONS and "native-select-allowed" not in authored_text:
+            if NATIVE_SELECT_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "BLOCKED BY SENIOR-STANDARDS: Native <select> elements are banned in UI (non-adaptive, "
+                    "OS-locked, buggy). Build a custom-styled adaptive popover/listbox component with keyboard "
+                    "navigation and viewport-edge positioning.",
+                )
+
+        if (ext in UI_MARKUP_EXTENSIONS or ext in {".js", ".ts", ".mjs"}) and not cls.is_test_file(base):
+            if "raw-textarea-allowed" not in authored_text and RAW_LIST_TEXTAREA_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "STRUCTURED LIST UX GATE: Never use a raw newline <textarea> for structured lists "
+                    "(hosts, IPs, CIDRs, domains, URLs, emails, targets). Build an interactive structured list "
+                    "with an '+ Add' input/button, live per-item validation, paste-splitting, and 'x' removal.",
+                )
+            if ENUM_PREFIX_UI_LEAK_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "HUMAN COPY UX GATE: Never expose raw backend enum keys with count suffixes "
+                    "(e.g. 'a - List (2)') in UI labels. Render clean human product labels "
+                    "(e.g. 'Allowlist' with a separate '2 items' badge).",
+                )
+
+        if ext in {".css", ".scss"} and not cls.is_test_file(base):
+            if WRAPPED_PILL_TRACK_CSS_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "RESPONSIVE UX GATE: Never put 'flex-wrap: wrap' on a segmented pill track (.seg / "
+                    ".page-nav / .filter-tabs) - it breaks pill tracks into ugly 2-row stacks on mobile. "
+                    "Use 'flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%' instead.",
+                )
+            if TINY_BUTTON_CSS_RE.search(authored_text):
+                return GateVerdict(
+                    False,
+                    "TOUCH TARGET UX GATE: Interactive action/remove/close buttons must be at least 32x32px "
+                    "on desktop and 44x44px on coarse/mobile viewports (never 20-28px micro-targets).",
+                )
+        return None
+
+    @classmethod
     def _has_cyrillic_in_comments_or_identifiers(cls, ext: str, text: str) -> bool:
         if not CYRILLIC_RE.search(text):
             return False
@@ -302,6 +345,55 @@ class FileAuthoringPolicy:
                 "COMMENT HYGIENE GATE: Decorative comment banner bars ('# ========', '// --------') are banned in "
                 "source/config files. Use clean modular structure instead of banner dividers."
             )
+        new_steps = set(STEP_NARRATION_COMMENT_RE.findall(authored_text))
+        old_steps = set(STEP_NARRATION_COMMENT_RE.findall(existing_target))
+        if len(new_steps) >= 3 and len(new_steps) > len(old_steps):
+            return (
+                "COMMENT HYGIENE GATE: Sequential '# Step 1 / Step 2 / Step 3' tutorial narration comments are an "
+                "AI boilerplate tell. Remove step narration and express workflow stages via clearly named helpers."
+            )
+        return None
+
+    @staticmethod
+    def _evaluate_readme_hygiene(
+        norm_path: str,
+        authored_text: str,
+        existing_target: str,
+        is_new_full_write: bool,
+        last_user_input: str,
+    ) -> str | None:
+        if len(README_EMOJI_HEADING_RE.findall(authored_text)) > len(README_EMOJI_HEADING_RE.findall(existing_target)):
+            return (
+                "HUMAN-GRADE README GATE: Decorative emoji section headings ('## <emoji> ...') are a classic "
+                "AI brochure tell. Use plain, crisp section titles without decorative emojis."
+            )
+        new_cliches = {m.group(0).lower() for m in AI_BROCHURE_CLICHE_RE.finditer(authored_text)} - {
+            m.group(0).lower() for m in AI_BROCHURE_CLICHE_RE.finditer(existing_target)
+        }
+        if len(new_cliches) >= 3:
+            sample = ", ".join(sorted(new_cliches)[:4])
+            return (
+                f"HUMAN-GRADE README GATE: Promotional brochure buzzwords ({sample}) scream AI-generated copy. "
+                "Replace marketing fluff with concrete technical facts, commands, and constraints."
+            )
+        if is_new_full_write:
+            user_lower = last_user_input.lower()
+            if not any(tok in user_lower for tok in FULL_DOCS_OPT_IN_TOKENS):
+                prior_long = False
+                if os.path.isfile(norm_path) and not os.path.islink(norm_path):
+                    try:
+                        with open(norm_path, "r", encoding="utf-8", errors="replace") as fh:
+                            prior_long = (fh.read().count("\n") + 1) > MAX_CONCISE_README_LINES
+                    except OSError:
+                        prior_long = False
+                line_count = authored_text.count("\n") + 1
+                if not prior_long and line_count > MAX_CONCISE_README_LINES:
+                    return (
+                        f"HUMAN-GRADE README GATE: Newly authored README.md has {line_count} lines (limit: "
+                        f"{MAX_CONCISE_README_LINES} lines unless detailed docs were explicitly requested). "
+                        "Real senior engineers write tight, scannable READMEs: 1-2 sentence overview, "
+                        "install/run commands, env vars, key layout, and gotchas - zero bloated brochures."
+                    )
         return None
 
     @classmethod
@@ -381,7 +473,14 @@ class FileAuthoringPolicy:
                 content = fh.read()
         except OSError:
             return None
-        verdict = cls.evaluate(path, content, is_new_full_write=False, last_user_input=last_user_input, existing_target="")
+        verdict = cls.evaluate(
+            path,
+            content,
+            is_new_full_write=False,
+            last_user_input=last_user_input,
+            existing_target="",
+            from_disk_audit=True,
+        )
         return None if verdict.allowed else verdict.reason
 
     @staticmethod
