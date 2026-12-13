@@ -2854,6 +2854,48 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             finally:
                 os.unlink(tpath)
 
+    def test_zero_box_drawing_comment_walls_docstrings_and_personal_home_paths(self) -> None:
+        # 1. Box-drawing dividers and ASCII banner comments are blocked across Python/JS/YAML
+        box_py = "# " + ("\u2501" * 16) + " Section " + ("\u2501" * 16) + "\nx = 1\n"
+        self.assertFalse(FileAuthoringPolicy.evaluate("/app/worker.py", box_py).allowed)
+
+        banner_js = "// " + ("=" * 20) + "\nconst ok = true;\n"
+        self.assertFalse(FileAuthoringPolicy.evaluate("/app/index.js", banner_js).allowed)
+
+        # 2. Long contiguous comment walls (e.g. 20 lines in docker-compose.yml or hidden inside 500-line .py) are blocked
+        compose_wall = "".join(f"# explanatory compose essay line {i}\n" for i in range(14)) + "services:\n  app:\n    image: x\n"
+        self.assertFalse(FileAuthoringPolicy.evaluate("/app/docker-compose.yml", compose_wall).allowed)
+
+        py_hidden_wall = (
+            "".join(f"# essay line {i}\n" for i in range(14))
+            + "".join(f"v_{i} = {i}\n" for i in range(250))
+        )
+        self.assertFalse(FileAuthoringPolicy.evaluate("/app/exits.py", py_hidden_wall).allowed)
+
+        # 3. Oversized Python docstring essay (>14 non-empty lines) is blocked, concise docstring is allowed
+        giant_doc = '"""Module spec essay.\n' + "".join(f"Detail line {i}.\n" for i in range(18)) + '"""\nx = 1\n'
+        self.assertFalse(FileAuthoringPolicy.evaluate("/app/service.py", giant_doc).allowed)
+
+        clean_compose = "# Non-obvious lock invariant: waits for readiness probe.\nservices:\n  app:\n    image: x\n"
+        self.assertTrue(FileAuthoringPolicy.evaluate("/app/docker-compose.yml", clean_compose).allowed)
+
+        # 4. Personal workstation user paths in project repos are blocked, while /Users/dev placeholders pass
+        bad_home = "/Users/" + "alice_local/Desktop/project/data.json"
+        v_leak = AiFootprintPolicy.evaluate_file_write(
+            "/app/dev/review_tmp/check.py",
+            f'DATA_PATH = "{bad_home}"\n',
+        )
+        self.assertFalse(v_leak.allowed)
+        self.assertIn("PRIVACY GATE", v_leak.reason)
+
+        self.assertTrue(
+            AiFootprintPolicy.evaluate_file_write(
+                "/app/scripts/check.py",
+                'DATA_PATH = "/Users/dev/project/data.json"\n',
+            ).allowed
+        )
+
+
 
 
 

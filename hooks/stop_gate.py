@@ -9,6 +9,7 @@ from typing import Any
 
 from ai_footprint_policy import AiFootprintPolicy
 from ast_security_scanner import AstAndVulnerabilityScanner
+from file_policy import FileAuthoringPolicy
 from browser_workflow_policy import (
     BrowserWorkflowPolicy, COMBOBOX_TREE_LINE_RE, ON_PAGE_SEARCH_CONTROL_RE, OPTION_TREE_LINE_RE, UI_ABSENCE_CLAIM_RE,
 )
@@ -142,6 +143,9 @@ class TurnCompletionGate:
                 fp_issue = AiFootprintPolicy.audit_file_on_disk(mod_path, raw_user_input)
                 if fp_issue:
                     return cls._continue_preserving_reply(fp_issue, turn_steps)
+                fh_issue = FileAuthoringPolicy.audit_file_on_disk(mod_path, raw_user_input)
+                if fh_issue:
+                    return cls._continue_preserving_reply(fh_issue, turn_steps)
             static_issue = AstAndVulnerabilityScanner.audit_files(state.modified_files)
             if static_issue:
                 return cls._continue_preserving_reply(static_issue, turn_steps)

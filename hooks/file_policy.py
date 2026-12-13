@@ -12,6 +12,12 @@ MAX_NEW_SOURCE_FILE_LINES = 650
 MAX_MONOLITH_WIRING_NET_LINES = 5
 MIN_LINES_FOR_COMMENT_DENSITY = 25
 MAX_INLINE_COMMENT_RATIO = 0.22
+MAX_CONTIGUOUS_COMMENT_LINES = 8
+MAX_DOCSTRING_NON_EMPTY_LINES = 14
+
+BOX_DRAWING_DIVIDER_RE = re.compile(r"[\u2500-\u257f]{3,}")
+ASCII_BANNER_DIVIDER_RE = re.compile(r"^\s*(?:#|//|/\*|\*)\s*(?:[=\-*~]{16,})\s*(?:\*/)?\s*$")
+LICENSE_HEADER_MARKER_RE = re.compile(r"\b(?:copyright|spdx-license-identifier|apache|mit license)\b", re.IGNORECASE)
 
 NATIVE_SELECT_RE = re.compile(r"<\s*select(?:\s|>|/)", re.IGNORECASE)
 RAW_LIST_TEXTAREA_RE = re.compile(
@@ -85,6 +91,10 @@ MODULAR_SOURCE_EXTENSIONS = frozenset(
         ".html", ".htm", ".vue", ".svelte", ".go", ".rs", ".cpp", ".java",
     }
 )
+COMMENT_HYGIENE_EXTENSIONS = MODULAR_SOURCE_EXTENSIONS | frozenset(
+    {".yml", ".yaml", ".toml", ".sh", ".bash", ".zsh", ".sql", ".c", ".cc", ".h", ".cjs"}
+)
+COMMENT_HYGIENE_BASENAMES = frozenset({"dockerfile", "makefile", "containerfile"})
 OS_AUTOSTART_PATH_SEGMENTS = (
     "/library/launchagents/",
     "/library/launchdaemons/",
@@ -214,7 +224,16 @@ class FileAuthoringPolicy:
                 "docstrings, and identifiers across all projects. Write all code and comments strictly in English.",
             )
 
-        if ext in MODULAR_SOURCE_EXTENSIONS and not cls.is_test_file(base):
+        is_hygiene_target = (
+            ext in COMMENT_HYGIENE_EXTENSIONS or any(base.startswith(b) for b in COMMENT_HYGIENE_BASENAMES)
+        )
+        if is_hygiene_target and not cls.is_test_file(base):
+            banner_issue = cls._find_comment_banner_tells(authored_text, existing_target)
+            if banner_issue:
+                return GateVerdict(False, banner_issue)
+            wall_issue = cls._find_prose_comment_walls(ext, authored_text, existing_target)
+            if wall_issue:
+                return GateVerdict(False, wall_issue)
             density_hit = cls._exceeds_comment_density(authored_text)
             if density_hit is not None:
                 comment_lines, non_empty = density_hit
@@ -268,6 +287,102 @@ class FileAuthoringPolicy:
                         return True
             return False
         return bool(PY_DOCSTRING_FALLBACK_CYRILLIC_RE.search(text))
+
+    @staticmethod
+    def _find_comment_banner_tells(authored_text: str, existing_target: str = "") -> str | None:
+        if len(BOX_DRAWING_DIVIDER_RE.findall(authored_text)) > len(BOX_DRAWING_DIVIDER_RE.findall(existing_target)):
+            return (
+                "COMMENT HYGIENE GATE: Unicode box-drawing divider lines (U+2500..U+257F) are banned in "
+                "source/config files. Organize code with clean modules and cohesive functions instead of ASCII banners."
+            )
+        new_banners = sum(1 for ln in authored_text.splitlines() if ASCII_BANNER_DIVIDER_RE.match(ln))
+        old_banners = sum(1 for ln in existing_target.splitlines() if ASCII_BANNER_DIVIDER_RE.match(ln))
+        if new_banners > old_banners:
+            return (
+                "COMMENT HYGIENE GATE: Decorative comment banner bars ('# ========', '// --------') are banned in "
+                "source/config files. Use clean modular structure instead of banner dividers."
+            )
+        return None
+
+    @classmethod
+    def _find_prose_comment_walls(cls, ext: str, text: str, existing_target: str = "") -> str | None:
+        if existing_target:
+            old_issue = cls._detect_comment_wall_or_long_doc(ext, existing_target)
+            if old_issue:
+                return None
+        return cls._detect_comment_wall_or_long_doc(ext, text)
+
+    @classmethod
+    def _detect_comment_wall_or_long_doc(cls, ext: str, text: str) -> str | None:
+        run_len = 0
+        run_lines: list[str] = []
+        in_block_comment = False
+        for idx, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            is_comment = False
+            if in_block_comment:
+                is_comment = True
+                if "*/" in stripped:
+                    in_block_comment = False
+            elif stripped.startswith("/*") and ext in C_STYLE_COMMENT_EXTENSIONS:
+                is_comment = True
+                if "*/" not in stripped[2:]:
+                    in_block_comment = True
+            elif PURE_NARRATING_COMMENT_RE.match(line):
+                is_comment = True
+
+            if is_comment:
+                run_len += 1
+                run_lines.append(stripped)
+                if run_len > MAX_CONTIGUOUS_COMMENT_LINES and not (
+                    idx <= 25 and LICENSE_HEADER_MARKER_RE.search(" ".join(run_lines))
+                ):
+                    return (
+                        f"COMMENT HYGIENE GATE: Giant prose comment wall ({run_len} consecutive comment lines > "
+                        f"{MAX_CONTIGUOUS_COMMENT_LINES}-line limit) detected. Delete essay comments in code, "
+                        "Dockerfiles, and Compose files; keep only brief non-obvious 'why' invariants."
+                    )
+            else:
+                run_len = 0
+                run_lines.clear()
+
+        if ext == ".py":
+            for candidate in (text, textwrap.dedent(text)):
+                try:
+                    tree = ast.parse(candidate)
+                except SyntaxError:
+                    continue
+                for node in ast.walk(tree):
+                    if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                        doc = ast.get_docstring(node, clean=False) or ""
+                        non_empty_doc = sum(1 for ln in doc.splitlines() if ln.strip())
+                        if non_empty_doc > MAX_DOCSTRING_NON_EMPTY_LINES:
+                            return (
+                                f"COMMENT HYGIENE GATE: Oversized Python docstring essay ({non_empty_doc} non-empty "
+                                f"lines > {MAX_DOCSTRING_NON_EMPTY_LINES}-line limit). Keep docstrings to a concise "
+                                "1-3 sentence summary without multi-paragraph specification walls."
+                            )
+                break
+        return None
+
+    @classmethod
+    def audit_file_on_disk(cls, path: str, last_user_input: str = "") -> str | None:
+        if not path:
+            return None
+        norm = os.path.abspath(os.path.expanduser(path)).replace("\\", "/").lower()
+        if any(seg in norm for seg in ("/.gemini/", "/.claude/", "/.codex/", "/.cursor/", "/scratch/", "/tmp/", "/private/tmp/")):
+            return None
+        if not os.path.isfile(path) or os.path.islink(path):
+            return None
+        try:
+            if os.path.getsize(path) > 512 * 1024:
+                return None
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                content = fh.read()
+        except OSError:
+            return None
+        verdict = cls.evaluate(path, content, is_new_full_write=False, last_user_input=last_user_input, existing_target="")
+        return None if verdict.allowed else verdict.reason
 
     @staticmethod
     def _exceeds_comment_density(text: str) -> tuple[int, int] | None:

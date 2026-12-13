@@ -103,6 +103,23 @@ SHELL_TARGET_TOKEN_RE = re.compile(
     r"(?:\b(?:touch|mkdir|cp|mv|tee)\s+(?:-[A-Za-z]+\s+)*|>{1,2}\s*)([^\s;|&><`'\"]+)"
 )
 
+LOCAL_HOME_PATH_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9._-])/(Users|home)/([A-Za-z0-9._-]+)|([A-Za-z]:\\Users\\([A-Za-z0-9._-]+)))"
+)
+SAFE_PLACEHOLDER_USERS = frozenset(
+    {
+        "dev", "user", "alice", "bob", "jane", "test", "runner", "runneradmin",
+        "ubuntu", "deploy", "app", "node", "nonroot", "nobody", "www-data",
+        "postgres", "root", "vscode", "codespace", "admin", "shared", "appuser",
+    }
+)
+PROJECT_NOISE_EXTS = frozenset(
+    {
+        ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".css",
+        ".yml", ".yaml", ".toml", ".json", ".sh", ".bash", ".zsh", ".sql", ".md", ".txt",
+    }
+)
+
 FORBIDDEN_REPO_SEGMENTS = frozenset(
     {
         ".gemini",
@@ -239,6 +256,16 @@ class AiFootprintPolicy:
         if path_issue:
             return GateVerdict(False, path_issue)
 
+        if authored_text and not cls._is_home_shell_dotfile(norm_path):
+            home_leak = cls._find_local_home_path_leak(authored_text, existing_target, user_lower)
+            if home_leak:
+                return GateVerdict(
+                    False,
+                    f"ZERO-AI-FOOTPRINT PRIVACY GATE: Project file '{base}' hardcodes local workstation user path "
+                    f"'{home_leak}'. Replace personal host paths with relative workspace paths, environment "
+                    "variables, or neutral placeholders (/Users/dev).",
+                )
+
         if authored_text and not cls._is_ai_domain_project(norm_path) and not cls._is_home_shell_dotfile(norm_path):
             target_lower = existing_target.lower()
             for match in PROJECT_AI_WORD_RE.finditer(authored_text):
@@ -267,6 +294,20 @@ class AiFootprintPolicy:
             return None
         verdict = cls.evaluate_file_write(norm_path, text, last_user_input=last_user_input)
         return None if verdict.allowed else verdict.reason
+
+    @staticmethod
+    def _find_local_home_path_leak(authored_text: str, existing_target: str, user_lower: str) -> str | None:
+        existing_hits = {m.group(0).lower() for m in LOCAL_HOME_PATH_RE.finditer(existing_target)}
+        for m in LOCAL_HOME_PATH_RE.finditer(authored_text):
+            raw = m.group(0)
+            username = (m.group(2) or m.group(4) or "").strip()
+            low_user = username.lower()
+            if not low_user or low_user in SAFE_PLACEHOLDER_USERS:
+                continue
+            if raw.lower() in existing_hits or low_user in user_lower:
+                continue
+            return raw
+        return None
 
     @staticmethod
     def is_exempt_local_ai_path(norm_path: str) -> bool:
