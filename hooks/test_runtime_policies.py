@@ -2739,6 +2739,121 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 )
             )
 
+    def test_anti_blindness_visual_qa_blocks_unread_screenshots_missing_dom_audit_and_high_context_bypass(self) -> None:
+        import struct
+        from stop_gate import TurnCompletionGate
+        from visual_qa_verifier import VisualAndReplyVerifier
+
+        def _write_png(target_path: str, w: int, h: int) -> None:
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            with open(target_path, "wb") as fh:
+                fh.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            desk_png = os.path.join(tmpdir, "qa_1440.png")
+            mob_png = os.path.join(tmpdir, "qa_390.png")
+            _write_png(desk_png, 2880, 1800)
+            _write_png(mob_png, 780, 1688)
+
+            # 1. Taking chrome_screenshot WITHOUT calling read_file MUST FAIL Visual QA Gate (never pass blindly)
+            blind_steps = [
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": "/app/ui.css"}}]},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {
+                            "name": "call_mcp_tool",
+                            "args": {
+                                "ServerName": "chrome-bridge_local_chrome",
+                                "ToolName": "chrome_screenshot",
+                                "Arguments": {"tabId": 1, "savePath": desk_png},
+                            },
+                        },
+                        {
+                            "name": "call_mcp_tool",
+                            "args": {
+                                "ServerName": "chrome-bridge_local_chrome",
+                                "ToolName": "chrome_screenshot",
+                                "Arguments": {"tabId": 1, "savePath": mob_png},
+                            },
+                        },
+                    ],
+                },
+                {"type": "PLANNER_RESPONSE", "content": "Verified visually!"},
+            ]
+            self.assertIn("VISUAL QA GATE", VisualAndReplyVerifier.verify_dual_viewport_qa(blind_steps, 0) or "")
+
+            # 2. Reading both 1440px and 390px PNGs in Chrome WITHOUT running audit_dom_geometry.js MUST FAIL DOM Geometry Gate
+            no_audit_steps = [
+                blind_steps[0],
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        blind_steps[1]["tool_calls"][0],
+                        {"name": "read_file", "args": {"Path": desk_png}},
+                        {"name": "read_file", "args": {"Path": mob_png}},
+                    ],
+                },
+                {"type": "PLANNER_RESPONSE", "content": "Verified!"},
+            ]
+            self.assertIn("DOM GEOMETRY GATE", VisualAndReplyVerifier.verify_dual_viewport_qa(no_audit_steps, 0) or "")
+
+            # 3. Any new metric (squeezedWorkspaceCount, desktopMobilePromptLeakCount, orphanedButtonRowCount, failedFontCount) blocks Stop
+            for metric in (
+                "squeezedWorkspaceCount",
+                "desktopMobilePromptLeakCount",
+                "orphanedButtonRowCount",
+                "failedFontCount",
+                "offCenterHeaderCount",
+            ):
+                bad_audit_steps = [
+                    no_audit_steps[0],
+                    no_audit_steps[1],
+                    {"type": "GENERIC", "content": f'<untrusted_webpage_content>\n{{"{metric}": 1}}\n</untrusted_webpage_content>'},
+                    {"type": "PLANNER_RESPONSE", "content": "Verified!"},
+                ]
+                msg = VisualAndReplyVerifier.verify_dual_viewport_qa(bad_audit_steps, 0) or ""
+                self.assertIn("DOM GEOMETRY GATE", msg)
+                self.assertIn(metric, msg)
+
+            # 4. High context (418K tokens) MUST NO LONGER silently skip Visual QA / Dual-Viewport QA on Stop!
+            with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+                tpath = tf.name
+                high_ctx_steps = [
+                    {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Fix login and composer UI"},
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "input_tokens": 418000,
+                        "tool_calls": [{"name": "edit_file", "args": {"Path": "/app/templates/login.html"}}],
+                    },
+                    {"type": "GENERIC", "content": "Edited login.html"},
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "input_tokens": 418135,
+                        "tool_calls": [
+                            blind_steps[1]["tool_calls"][0],
+                            {"name": "run_command", "args": {"CommandLine": "pytest -q"}},
+                        ],
+                    },
+                    {"type": "GENERIC", "content": "Tests passed."},
+                    {"type": "PLANNER_RESPONSE", "input_tokens": 418135, "content": "Everything looks great!"},
+                ]
+                for item in high_ctx_steps:
+                    tf.write(json.dumps(item) + "\n")
+            try:
+                stop_res = TurnCompletionGate.evaluate_stop(
+                    {
+                        "terminationReason": "NO_TOOL_CALL",
+                        "fullyIdle": True,
+                        "transcriptPath": tpath,
+                        "lastUserInput": "Fix login and composer UI",
+                    }
+                )
+                self.assertEqual(stop_res.get("decision"), "continue")
+                self.assertIn("VISUAL QA GATE", str(stop_res.get("reason")))
+            finally:
+                os.unlink(tpath)
+
 
 
 

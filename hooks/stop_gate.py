@@ -25,7 +25,8 @@ from visual_qa_verifier import VisualAndReplyVerifier
 MAX_TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024
 MAX_STOP_CONTINUATIONS_PER_TURN = 3
 MAX_EXHAUSTIVE_STOP_CONTINUATIONS = 19
-HIGH_CONTEXT_TOKEN_CEILING = 250000
+HIGH_CONTEXT_TOKEN_CEILING = 850000
+SOFT_DIALOGUE_LINT_CEILING = 320000
 
 VISUAL_UI_EXTENSIONS = frozenset(
     {".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte"}
@@ -134,8 +135,9 @@ class TurnCompletionGate:
 
         state = cls._collect_turn_state(turn_steps)
         latest_tokens = cls._latest_context_tokens(turn_steps)
-        high_context = latest_tokens >= HIGH_CONTEXT_TOKEN_CEILING
-        if state.modified_files and not high_context:
+        emergency_high_context = latest_tokens >= HIGH_CONTEXT_TOKEN_CEILING
+        soft_dialogue_skip = latest_tokens >= SOFT_DIALOGUE_LINT_CEILING
+        if state.modified_files and not emergency_high_context:
             for mod_path in state.modified_files:
                 fp_issue = AiFootprintPolicy.audit_file_on_disk(mod_path, raw_user_input)
                 if fp_issue:
@@ -152,32 +154,31 @@ class TurnCompletionGate:
         if slash_handoff_issue:
             return cls._continue_preserving_reply(slash_handoff_issue, turn_steps)
 
-        if high_context:
+        if emergency_high_context:
             if state.needs_chrome_detach and not is_worker:
                 BrowserWorkflowPolicy.auto_detach_turn_tabs(state.active_chrome_tabs, expanded)
             return {"decision": "allow"}
 
-        for issue in (
-            DialoguePolicy.verify_last_response_no_flattery(turn_steps),
-            DialoguePolicy.verify_disruptive_command_warnings(turn_steps),
-            DialoguePolicy.verify_human_message_drafts(turn_steps, raw_user_input),
-            DialoguePolicy.verify_explanation_clarity(turn_steps),
-            DialoguePolicy.verify_no_permission_stalling(turn_steps, raw_user_input),
+        checks = [
             None if is_worker else BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(turn_steps, raw_user_input),
             None if is_worker else DialoguePolicy.verify_pending_user_action_visible(turn_steps),
-            CitationLinkVerifier.verify_last_response(turn_steps),
-        ):
+        ]
+        if not soft_dialogue_skip:
+            checks.extend((
+                DialoguePolicy.verify_last_response_no_flattery(turn_steps),
+                DialoguePolicy.verify_disruptive_command_warnings(turn_steps),
+                DialoguePolicy.verify_human_message_drafts(turn_steps, raw_user_input),
+                DialoguePolicy.verify_explanation_clarity(turn_steps),
+                DialoguePolicy.verify_no_permission_stalling(turn_steps, raw_user_input),
+                CitationLinkVerifier.verify_last_response(turn_steps),
+            ))
+        for issue in checks:
             if issue:
                 return cls._continue_preserving_reply(issue, turn_steps)
 
         return cls._evaluate_runtime_completion_gates(
-            state,
-            turn_steps,
-            raw_user_input,
-            latest_tokens,
-            is_worker=is_worker,
-            transcript_path=expanded,
-            cwd=str(payload.get("cwd") or ""),
+            state, turn_steps, raw_user_input, latest_tokens,
+            is_worker=is_worker, transcript_path=expanded, cwd=str(payload.get("cwd") or ""),
         )
 
     @classmethod
@@ -526,9 +527,6 @@ class TurnCompletionGate:
             norm_ref = f"ref_{raw_ref}" if raw_ref.isdigit() else raw_ref
             if (valid_tid, norm_ref) not in state.picker_refs and (-1, norm_ref) not in state.picker_refs:
                 state.unverified_submit_tabs.add(valid_tid)
-
-        if tool_name == "chrome_screenshot":
-            state.last_visual_inspect_idx = idx
 
         if tool_name == "chrome_detach":
             if valid_tid is not None:

@@ -17,6 +17,7 @@ import re
 from typing import Any
 
 from campaign_policy import CampaignExecutionPolicy
+from codebase_scale_policy import CodebaseScalePolicy
 from models import is_user_turn_boundary
 from slash_command_router import SlashCommandAutoRouter
 
@@ -169,13 +170,14 @@ UI_DASHBOARD_IA_RE = re.compile(
     r"(?:"
     r"\b(?:dashboard|admin\s*(?:panel|ui|console)?|monitoring\s*(?:ui|page|view|panel|dashboard)|"
     r"status\s*page|control\s*panel|analytics\s*(?:ui|page|view)|web\s*(?:ui|interface|viewer))\b|"
-    r"\b(?:build|design|redesign|create|make|overhaul)\b[^\n.!?]{0,45}\b(?:ui|interface|frontend|panel|viewer|screen)\b|"
+    r"\b(?:build|design|redesign|create|make|overhaul|refactor|fix)\b[^\n.!?]{0,45}\b"
+    r"(?:ui|ux|interface|frontend|panel|viewer|screen|layout|pages?|templates?|styles?|css|fonts?)\b|"
     r"\bi\s+need\s+to\s+see\s*:|"
     r"\b(?:\u0434\u0430\u0448\u0431\u043e\u0440\u0434\w*|\u0430\u0434\u043c\u0438\u043d\u043a\w*|"
     r"\u0432\u0435\u0431-?(?:\u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\w*|\u043f\u0430\u043d\u0435\u043b\w*|\u043c\u043e\u0440\u0434\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*)|"
     r"\u0432\u044c\u044e\u0435\u0440\w*|\u043f\u0430\u043d\u0435\u043b\w*\s+(?:\u043c\u043e\u043d\u0438\u0442\u043e\u0440\u0438\u043d\u0433\w*|\u0443\u043f\u0440\u0430\u0432\u043b\u0435\u043d\w*))\b|"
-    r"\b(?:\u0441\u0434\u0435\u043b\u0430\u0439|\u043f\u0435\u0440\u0435\u0434\u0435\u043b\u0430\u0439|\u0441\u043e\u0431\u0435\u0440\u0438|\u043d\u0430\u0440\u0438\u0441\u0443\u0439)\b[^\n.!?]{0,45}"
-    r"\b(?:\u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\w*|\u0434\u0438\u0437\u0430\u0439\u043d\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*|\u043f\u0430\u043d\u0435\u043b\w*|\u044d\u043a\u0440\u0430\u043d\w*)\b|"
+    r"\b(?:\u0441\u0434\u0435\u043b\u0430\u0439|\u043f\u0435\u0440\u0435\u0434\u0435\u043b\u0430\u0439|\u0441\u043e\u0431\u0435\u0440\u0438|\u043d\u0430\u0440\u0438\u0441\u0443\u0439|\u043f\u043e\u0447\u0438\u043d\u0438|\u043f\u043e\u043f\u0440\u0430\u0432\u044c)\b[^\n.!?]{0,55}"
+    r"\b(?:\u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\w*|\u0434\u0438\u0437\u0430\u0439\u043d\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*|\u043f\u0430\u043d\u0435\u043b\w*|\u044d\u043a\u0440\u0430\u043d\w*|\u0432[\u0435\u0451]\u0440\u0441\u0442\u043a\w*|\u0448\u0440\u0438\u0444\u0442\w*|\u0441\u0430\u0439\u0442\w*)\b|"
     r"\b\u043c\u043d\u0435\s+\u043d\u0430\u0434\u043e\s+\u0432\u0438\u0434\u0435\u0442\u044c\s*:?|"
     r"\b\u043f\u043e\u043d\u044f\u0442\u043d\u043e\s+\u043d\u0430\u0434\u043e\s+\u0441\u0434\u0435\u043b\u0430\u0442\u044c\b|"
     r"(?:\u05d3\u05e9\u05d1\u05d5\u05e8\u05d3|\u05e4\u05d0\u05e0\u05dc\s+\u05e0\u05d9\u05d4\u05d5\u05dc)"
@@ -427,6 +429,23 @@ class RootCausePolicy:
                 "on Pass 1 without parenthetical 'if we wire pool X' teasers; "
                 "(4) quarantine invalid/empty/dead targets out of the active ring so broken rows never waste "
                 "anti-ban request budget."
+            )
+        if is_ui_ia or CodebaseScalePolicy.is_whole_codebase_mission(last_user):
+            blocks.append(
+                "VISUAL PRESERVATION, VIEWPORT PROPORTION & ANTI-BLINDNESS QA PROTOCOL: "
+                "(1) PRESERVE ESTABLISHED VISUAL IDENTITY & CHROME BOUNDARIES ON REFACTORS: Capture baseline BEFORE "
+                "screenshots and computed typography (fontFamily, fontSize, fontWeight) before altering existing "
+                "templates/CSS; NEVER strip webfonts, flatten distinct display/editorial typography into generic "
+                "settings styles, inject full logged-in search/nav bars onto focused minimal auth/checkout flows, or "
+                "overwrite explicit labels/subtitles unless asked; "
+                "(2) DESKTOP WORKSPACE PROPORTIONS & CTA BALANCE: Match multi-column editor/composer widths on wide "
+                "desktops (`~880-1120px` responsive grid -> `100%` stacked on `<768px`) to surrounding page sections; "
+                "NEVER crush multi-column panels into a narrow `<=600px` mobile tower leaving giant dead voids on "
+                "both sides, and NEVER shove solo form/auth CTAs into a far-right corner under wide inputs; "
+                "(3) DEVICE-APPROPRIATE PWA/MOBILE PROMPTS: Gate 'Add to home screen / Install app' banners strictly "
+                "to mobile/tablet touch devices (`desktopMobilePromptLeakCount === 0` on laptop/desktop mouse views); "
+                "(4) ADVERSARIAL PIXEL READOUT (ZERO BLINDNESS): Always inspect BOTH 1440px and 390px PNGs with "
+                "read_file AND run audit_dom_geometry.js (all 19 metrics === 0) across EVERY modified screen/modal."
             )
         if is_ui_ia:
             blocks.append(

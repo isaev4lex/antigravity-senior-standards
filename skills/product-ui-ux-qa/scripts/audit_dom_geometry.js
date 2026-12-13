@@ -1,5 +1,5 @@
 /**
- * @fileoverview Universal DOM Geometry, Multi-Device Responsiveness, Optical Centering & UX Auditor.
+ * @fileoverview Universal DOM Geometry, Multi-Device Responsiveness, Viewport Proportion & UX Auditor.
  * Evaluate at BOTH Desktop (1440px) AND Mobile (390px) widths alongside unblurred 2x Retina screenshots.
  * @license Apache-2.0
  */
@@ -26,6 +26,10 @@
       const enumLeaks = [];
       const orphanedSignOutHeaders = [];
       const unexplainedKpiCards = [];
+      const squeezedWorkspaces = [];
+      const desktopMobilePromptLeaks = [];
+      const orphanedButtonRows = [];
+      const failedFonts = [];
       const surfaceRadii = {};
       const nativeSelects = Array.from(document.querySelectorAll("select")).map((el) =>
         DomGeometryAuditor._describe(el)
@@ -128,7 +132,7 @@
               const topGap = cr.top - rect.top;
               const bottomGap = rect.bottom - cr.bottom;
               const leftGap = cr.left - rect.left;
-              const rightGap = cr.right - cr.right;
+              const rightGap = rect.right - cr.right;
               if (Math.abs(topGap - bottomGap) > maxInsetDeltaPx || Math.abs(leftGap - rightGap) > maxInsetDeltaPx) {
                 asymmetricInsets.push({
                   element: DomGeometryAuditor._describe(el),
@@ -148,9 +152,14 @@
       DomGeometryAuditor._auditHeaderSymmetry(offCenterHeaders, orphanedSignOutHeaders, maxHeaderCenterDriftPx);
       DomGeometryAuditor._auditTabsAndSegments(unhighlightedTabGroups, wrappedSegmentedControls);
       DomGeometryAuditor._auditKpiComprehension(unexplainedKpiCards);
+      DomGeometryAuditor._auditDesktopProportions(vw, isMobile, squeezedWorkspaces);
+      DomGeometryAuditor._auditDesktopMobilePrompts(vw, isMobile, desktopMobilePromptLeaks);
+      DomGeometryAuditor._auditFormActionBalance(orphanedButtonRows);
+      const fontSummary = DomGeometryAuditor._auditFonts(failedFonts);
 
       return {
         viewport: { width: vw, height: vh, dpr: window.devicePixelRatio, isMobile },
+        fontSummary,
         pageHorizontalOverflowPx,
         nativeSelectCount: nativeSelects.length,
         clippedCount: clipped.length,
@@ -166,6 +175,10 @@
         rawListTextareaCount: rawListTextareas.length,
         enumLeakCount: enumLeaks.length,
         unexplainedKpiCardCount: unexplainedKpiCards.length,
+        squeezedWorkspaceCount: squeezedWorkspaces.length,
+        desktopMobilePromptLeakCount: desktopMobilePromptLeaks.length,
+        orphanedButtonRowCount: orphanedButtonRows.length,
+        failedFontCount: failedFonts.length,
         surfaceRadii,
         nativeSelects,
         clipped: clipped.slice(0, 20),
@@ -181,6 +194,147 @@
         rawListTextareas,
         enumLeaks,
         unexplainedKpiCards,
+        squeezedWorkspaces,
+        desktopMobilePromptLeaks,
+        orphanedButtonRows,
+        failedFonts,
+      };
+    }
+
+    static _auditDesktopProportions(vw, isMobile, out) {
+      if (isMobile || vw < 1024) return;
+      const nonAncestors = Array.from(
+        document.querySelectorAll("main > *, section, [class*='hero'], [class*='profile'], [class*='summary']")
+      ).filter((el) => {
+        if (!(el instanceof HTMLElement) || !DomGeometryAuditor._isVisible(el)) return false;
+        if (el.closest("header, nav, footer, dialog, [role='dialog'], .modal, .drawer")) return false;
+        const r = el.getBoundingClientRect();
+        return r.height >= 44 && r.height <= 640 && r.width >= 880 && r.width < vw * 0.96;
+      });
+
+      const panels = Array.from(
+        document.querySelectorAll("form, section, article, .card, .panel, [class*='composer'], [class*='workspace'], [class*='editor']")
+      );
+      for (const panel of panels) {
+        if (!(panel instanceof HTMLElement) || !DomGeometryAuditor._isVisible(panel)) continue;
+        if (panel.closest("dialog, [role='dialog'], .modal, .drawer, .popover, header, nav, aside, footer")) continue;
+        const pr = panel.getBoundingClientRect();
+        if (pr.width <= 200 || pr.width > 600 || pr.height < 220) continue;
+
+        const siblingAnchorMax = nonAncestors.reduce((mx, a) => {
+          if (a === panel || a.contains(panel) || panel.contains(a)) return mx;
+          return Math.max(mx, a.getBoundingClientRect().width);
+        }, 0);
+        if (siblingAnchorMax < 880 || pr.width / siblingAnchorMax >= 0.62) continue;
+
+        const controls = Array.from(
+          panel.querySelectorAll("input:not([type='hidden']), textarea, select, button, [role='switch'], [role='combobox']")
+        ).filter((c) => c instanceof HTMLElement && DomGeometryAuditor._isVisible(c));
+        const hasTextarea = controls.some((c) => c.tagName.toLowerCase() === "textarea");
+        const gridNodes = Array.from(panel.querySelectorAll("div, section, fieldset")).slice(0, 80);
+        const hasMultiColGrid = gridNodes.some((node) => {
+          if (!(node instanceof HTMLElement)) return false;
+          const gs = getComputedStyle(node);
+          return gs.display === "grid" && (gs.gridTemplateColumns || "").trim().split(/\s+/).length >= 2;
+        });
+        if (hasMultiColGrid || hasTextarea || controls.length >= 5) {
+          out.push({
+            element: DomGeometryAuditor._describe(panel),
+            panelWidthPx: Math.round(pr.width),
+            surroundingWidthPx: Math.round(siblingAnchorMax),
+            viewportWidth: vw,
+            controls: controls.length,
+          });
+        }
+      }
+    }
+
+    static _auditDesktopMobilePrompts(vw, isMobile, out) {
+      if (isMobile || vw < 1024) return;
+      const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+      if (coarse) return;
+      const phraseRe =
+        /\b(?:add\s+to\s+(?:your\s+)?home\s+screen|for\s+full[- ]?screen\s+one[- ]?tap\s+access)\b|\u043d\u0430\s+\u044d\u043a\u0440\u0430\u043d\s+\u0434\u043e\u043c\u043e\u0439/i;
+      const installBtnRe = /^install\s+(?:the\s+)?app$/i;
+      const els = document.querySelectorAll(
+        "button, a, [role='button'], [data-pwa-install], [data-pwa-install-wrap], div, section, aside"
+      );
+      for (const el of els) {
+        if (!(el instanceof HTMLElement) || !DomGeometryAuditor._isVisible(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 960 || r.height > 220) continue;
+        const txt = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ");
+        if (!txt || txt.length > 220) continue;
+        const isExplicitPwa = el.matches("[data-pwa-install], [data-pwa-install-wrap]");
+        if (phraseRe.test(txt) || installBtnRe.test(txt) || (isExplicitPwa && /install|home\s*screen/i.test(txt))) {
+          if (el.parentElement && el.parentElement.closest("[data-pwa-install-wrap]")) continue;
+          out.push({ element: DomGeometryAuditor._describe(el), text: txt.slice(0, 120) });
+        }
+      }
+    }
+
+    static _auditFormActionBalance(out) {
+      const seenRows = new Set();
+      const forms = Array.from(document.querySelectorAll("form"));
+      for (const form of forms) {
+        if (!(form instanceof HTMLElement) || !DomGeometryAuditor._isVisible(form)) continue;
+        if (form.closest("dialog, [role='dialog'], header, nav, aside, footer, .modal, .drawer, table")) continue;
+        const textInputs = Array.from(
+          form.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio'])")
+        ).filter((i) => i instanceof HTMLElement && DomGeometryAuditor._isVisible(i));
+        if (!textInputs.length) continue;
+        const maxInputW = Math.max(...textInputs.map((i) => i.getBoundingClientRect().width));
+        if (maxInputW < 320) continue;
+
+        const candidates = Array.from(form.querySelectorAll("div, footer"));
+        const nextEl = form.nextElementSibling;
+        if (nextEl instanceof HTMLElement) candidates.push(nextEl);
+        for (const row of candidates) {
+          if (!(row instanceof HTMLElement) || seenRows.has(row) || !DomGeometryAuditor._isVisible(row)) continue;
+          if (row.closest("form") && row.closest("form") !== form) continue;
+          const rr = row.getBoundingClientRect();
+          if (rr.width < 320 || rr.width > 580 || rr.height > 96) continue;
+          const btns = Array.from(row.querySelectorAll("button, a[href], [role='button']")).filter(
+            (b) => b instanceof HTMLElement && DomGeometryAuditor._isVisible(b) && b.parentElement === row
+          );
+          if (btns.length < 1 || btns.length > 2) continue;
+          const nonBtnKids = Array.from(row.children).filter(
+            (ch) => ch instanceof HTMLElement && DomGeometryAuditor._isVisible(ch) && !btns.includes(ch)
+          );
+          const rowText = (row.innerText || row.textContent || "").replace(/\s+/g, " ").trim();
+          const btnText = btns.map((b) => (b.innerText || b.textContent || "").replace(/\s+/g, " ").trim()).join(" ");
+          if (nonBtnKids.length > 0 || rowText.length > btnText.length + 4) continue;
+          const minLeft = Math.min(...btns.map((b) => b.getBoundingClientRect().left));
+          const btnWidthSum = btns.reduce((s, b) => s + b.getBoundingClientRect().width, 0);
+          if (minLeft - rr.left > rr.width * 0.44 && btnWidthSum < maxInputW * 0.68) {
+            seenRows.add(row);
+            out.push({
+              row: DomGeometryAuditor._describe(row),
+              leftGapPx: Math.round(minLeft - rr.left),
+              rowWidthPx: Math.round(rr.width),
+            });
+          }
+        }
+      }
+    }
+
+    static _auditFonts(failedOut) {
+      let loadedCount = 0;
+      if (document.fonts && typeof document.fonts.forEach === "function") {
+        document.fonts.forEach((f) => {
+          if (f.status === "loaded") loadedCount += 1;
+          else if (f.status === "error") failedOut.push({ family: f.family, status: f.status });
+        });
+      }
+      const h1 = document.querySelector("h1");
+      const h1Style = h1 ? getComputedStyle(h1) : null;
+      const bodyStyle = getComputedStyle(document.body);
+      return {
+        bodyFont: bodyStyle.fontFamily,
+        bodySize: bodyStyle.fontSize,
+        h1Font: h1Style ? h1Style.fontFamily : null,
+        h1Size: h1Style ? h1Style.fontSize : null,
+        loadedFaces: loadedCount,
       };
     }
 

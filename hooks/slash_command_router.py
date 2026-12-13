@@ -99,14 +99,14 @@ SECURITY_SENSITIVE_CODE_BUILD_RE = re.compile(
 )
 
 UI_UX_BUILD_RE = re.compile(
-    r"\b(?:build|design|redesign|style|fix|create|overhaul|update|"
+    r"\b(?:build|design|redesign|style|fix|create|overhaul|update|refactor|"
     r"\u0441\u0434\u0435\u043b\u0430\u0439|\u043f\u0435\u0440\u0435\u0434\u0435\u043b\u0430\u0439|\u0441\u0432\u0435\u0440\u0441\u0442\u0430\u0439|"
-    r"\u043f\u043e\u043f\u0440\u0430\u0432\u044c|\u043e\u0431\u043d\u043e\u0432\u0438|\u043d\u0430\u0440\u0438\u0441\u0443\u0439)\b"
+    r"\u043f\u043e\u043f\u0440\u0430\u0432\u044c|\u043f\u043e\u0447\u0438\u043d\u0438|\u043e\u0431\u043d\u043e\u0432\u0438|\u043d\u0430\u0440\u0438\u0441\u0443\u0439)\b"
     r"[^\n.!?]{0,75}\b(?:dashboard|modal|drawer|sidebar|navbar|header|layout|ui|ux|css|tailwind|"
-    r"landing\s+page|web\s+(?:panel|page|interface|app)|component|mobile\s+view|"
+    r"landing\s+page|web\s+(?:panel|page|interface|app)|website|site|pages?|templates?|fonts?|component|mobile\s+view|"
     r"\u0434\u0430\u0448\u0431\u043e\u0440\u0434\w*|\u043c\u043e\u0434\u0430\u043b\u043a\w*|\u0432[\u0435\u0451]\u0440\u0441\u0442\u043a\w*|"
     r"\u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\w*|\u0432\u0435\u0431-\u043f\u0430\u043d\u0435\u043b\w*|"
-    r"\u0430\u0434\u043c\u0438\u043d\u043a\w*|\u044d\u043a\u0440\u0430\u043d\w*|\u043a\u043d\u043e\u043f\u043a\w*\s+\u0438\s+\u0442\u0430\u0431\w*)\b",
+    r"\u0430\u0434\u043c\u0438\u043d\u043a\w*|\u044d\u043a\u0440\u0430\u043d\w*|\u0448\u0440\u0438\u0444\u0442\w*|\u0441\u0430\u0439\u0442\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*|\u043a\u043d\u043e\u043f\u043a\w*\s+\u0438\s+\u0442\u0430\u0431\w*)\b",
     re.IGNORECASE,
 )
 
@@ -305,9 +305,10 @@ class SlashCommandAutoRouter:
             auditor_js = os.path.join(plugin_root, "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js")
             directives.append(
                 f"AUTO-SLASH [/product-ui-ux-qa ACTIVATED]: Frontend/UI authoring scope detected. Follow '{ui_md}': "
-                "3-second cold-eyes IA, grid optical centering, >=25 RGB active-tab contrast, structured '+ Add' "
-                "list editors with Cancel/Esc (zero raw list textareas, zero native <select>), mobile stacked "
-                f"cards/bottom sheets, and Dual-Viewport 1440px + 390px Retina verification via '{auditor_js}' (all 15 metrics === 0)."
+                "preserve existing fonts/palette/auth chrome boundaries on refactors, match desktop workspace width "
+                "(no crushed <=600px panels under wide heroes or right-shoved lonely form buttons), hide home-screen "
+                "app-install banners on laptops/desktops, run '{auditor_js}' (all 19 metrics === 0) at 1440px + 390px, "
+                "and critically read EVERY captured PNG with read_file."
             )
 
         if "production-engineering" not in explicit_cmds and PRODUCTION_ENGINEERING_RE.search(user_input):
