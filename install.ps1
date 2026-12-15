@@ -41,6 +41,7 @@ function Resolve-PythonBinary {
 $PythonBin = Resolve-PythonBinary
 $TempDir = $null
 $StageDir = Join-Path $PluginsRoot (".stage_senior_standards_" + $PID)
+$OldDir = Join-Path $PluginsRoot (".old_senior_standards_" + $PID)
 
 try {
   $SourceDir = $null
@@ -122,8 +123,10 @@ with open(os.path.join(stage_dir, "hooks.json"), "w", encoding="utf-8") as fh:
   & $PythonBin -c $WriteHooksPy $StageDir $PythonBin
   if ($LASTEXITCODE -ne 0) { throw "Failed to configure hooks.json" }
 
-  if (Test-Path $PluginDir) { Remove-Item -Recurse -Force $PluginDir }
+  if (Test-Path $OldDir) { Remove-Item -Recurse -Force $OldDir }
+  if (Test-Path $PluginDir) { Move-Item -Path $PluginDir -Destination $OldDir }
   Move-Item -Path $StageDir -Destination $PluginDir
+  if (Test-Path $OldDir) { Remove-Item -Recurse -Force $OldDir -ErrorAction SilentlyContinue }
 
   Write-Host "==> Running post-install self-verification..."
   & $PythonBin (Join-Path $PluginDir "scripts\test.py") --installed
@@ -133,8 +136,11 @@ with open(os.path.join(stage_dir, "hooks.json"), "w", encoding="utf-8") as fh:
   Write-Host ""
   Write-Host "Senior Standards v$PluginVer installed successfully at:"
   Write-Host "  $PluginDir"
-  Write-Host "Open a new conversation in Google Antigravity - all rules, skills, subagents, and cognitive hooks are active."
+  Write-Host "Active immediately across all existing and new Google Antigravity conversations (zero chat restart required)."
 } finally {
+  if ($OldDir -and (Test-Path $OldDir)) {
+    Remove-Item -Recurse -Force $OldDir -ErrorAction SilentlyContinue
+  }
   if ($StageDir -and (Test-Path $StageDir)) {
     Remove-Item -Recurse -Force $StageDir -ErrorAction SilentlyContinue
   }

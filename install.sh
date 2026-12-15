@@ -40,6 +40,9 @@ cleanup() {
   if [[ -n "${STAGE_DIR:-}" && -d "${STAGE_DIR:-}" ]]; then
     rm -rf "${STAGE_DIR}"
   fi
+  if [[ -n "${OLD_DIR:-}" && -d "${OLD_DIR:-}" ]]; then
+    rm -rf "${OLD_DIR}"
+  fi
 }
 trap cleanup EXIT
 
@@ -149,8 +152,13 @@ PY
 
 chmod 0755 "${STAGE_DIR}/skills/product-ui-ux-qa/scripts/audit_dom_geometry.js" 2>/dev/null || true
 
-rm -rf "${PLUGIN_DIR}"
+OLD_DIR="${HOME}/.gemini/config/plugins/.old_${PLUGIN_NAME}_$$"
+rm -rf "${OLD_DIR}"
+if [[ -d "${PLUGIN_DIR}" ]]; then
+  mv "${PLUGIN_DIR}" "${OLD_DIR}"
+fi
 mv "${STAGE_DIR}" "${PLUGIN_DIR}"
+rm -rf "${OLD_DIR}"
 
 echo "==> Running post-install self-verification..."
 "${PYTHON_BIN}" "${PLUGIN_DIR}/scripts/test.py" --installed
@@ -159,4 +167,4 @@ PLUGIN_VER="$("${PYTHON_BIN}" -c "import json, sys; print(json.load(open(sys.arg
 echo ""
 echo "Senior Standards v${PLUGIN_VER} installed successfully at:"
 echo "  ${PLUGIN_DIR}"
-echo "Open a new conversation in Google Antigravity - all rules, skills, subagents, and cognitive hooks are active."
+echo "Active immediately across all existing and new Google Antigravity conversations (zero chat restart required)."
