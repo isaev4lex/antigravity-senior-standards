@@ -70,7 +70,7 @@ try {
   if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
   New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
-  foreach ($item in @("plugin.json", "README.md", "LICENSE", "SECURITY.md", "rules", "skills", "agents", "assets", "hooks", "scripts")) {
+  foreach ($item in @("plugin.json", "README.md", "LICENSE", "SECURITY.md", "rules", "cards", "skills", "agents", "assets", "hooks", "scripts")) {
     $src = Join-Path $SourceDir $item
     if (Test-Path $src) {
       Copy-Item -Recurse -Force $src (Join-Path $StageDir $item)
@@ -100,7 +100,7 @@ hooks_cfg = {
     "senior-standards-pre-tool": {
         "PreToolUse": [
             {
-                "matcher": "read_file|run_command|write_file|edit_file|invoke_subagent|call_mcp_tool|mcp_chrome-bridge_local_chrome_.*|schedule|update_steps",
+                "matcher": "read_file|run_command|write_file|edit_file|invoke_subagent|run_workflow|call_mcp_tool|mcp_chrome-bridge_local_chrome_.*|schedule|update_steps",
                 "hooks": [
                     {"type": "command", "command": cmd_for("pre-tool"), "timeout": 5}
                 ],

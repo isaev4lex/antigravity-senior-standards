@@ -80,6 +80,15 @@ def main() -> None:
     _verify_entry_point_roundtrip()
 
     if not installed_only:
+        print("==> Running 84-prompt retrieval, trap, latency & 20-turn token benchmark...")
+        bench_proc = subprocess.run(
+            [sys.executable, os.path.join(SCRIPTS_DIR, "benchmark.py"), "--check"],
+            cwd=REPO_ROOT,
+            check=False,
+        )
+        if bench_proc.returncode != 0:
+            raise SystemExit(bench_proc.returncode)
+
         print("==> Verifying deterministic release packager...")
         _verify_release_packager()
 

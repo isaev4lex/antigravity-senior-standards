@@ -44,7 +44,11 @@ class TestUniversalPluginHygiene(unittest.TestCase):
                     text = fh.read()
                 self.assertNotIn(EM_DASH_CHAR, text, f"Found banned U+2014 in {full}")
         agents_bytes = os.path.getsize(os.path.join(PLUGIN_DIR, "rules", "AGENTS.md"))
-        self.assertLessEqual(agents_bytes, 23800, f"rules/AGENTS.md ({agents_bytes} B) nears 24000-byte loader cap")
+        self.assertLessEqual(agents_bytes, 6000, f"rules/AGENTS.md ({agents_bytes} B) exceeds ~1.2k-token compact core budget")
+        readme_path = os.path.join(PLUGIN_DIR, "README.md")
+        with open(readme_path, "r", encoding="utf-8") as fh:
+            readme_verdict = FileAuthoringPolicy.evaluate(readme_path, fh.read(), is_new_full_write=True)
+        self.assertTrue(readme_verdict.allowed, f"README.md failed hygiene gate: {readme_verdict.reason}")
 
     def test_zero_cyrillic_and_clean_ast_on_all_plugin_code(self) -> None:
         code_files = [
@@ -61,6 +65,8 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "ast_security_scanner.py"),
             os.path.join(PLUGIN_DIR, "hooks", "browser_workflow_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "campaign_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "card_lexicon.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "card_retriever.py"),
             os.path.join(PLUGIN_DIR, "hooks", "codebase_scale_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "conversation_handoff_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "infra_security_policy.py"),
@@ -70,6 +76,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "visual_qa_verifier.py"),
             os.path.join(PLUGIN_DIR, "hooks", "guard.py"),
             os.path.join(PLUGIN_DIR, "scripts", "guard.py"),
+            os.path.join(PLUGIN_DIR, "scripts", "benchmark.py"),
             os.path.join(PLUGIN_DIR, "scripts", "test.py"),
             os.path.join(PLUGIN_DIR, "scripts", "package_release.py"),
             os.path.join(PLUGIN_DIR, "hooks", "test_runtime_policies.py"),
@@ -768,6 +775,138 @@ class TestPortalSearchAndLiveProgressPolicies(unittest.TestCase):
             with open(mod, "w", encoding="utf-8") as fh:
                 fh.write("def helper():\n    return 2\n\n" + legacy_fn)
             self.assertIsNone(AstAndVulnerabilityScanner.audit_files([mod]))
+
+
+class TestProgressiveCardArchitectureV5(unittest.TestCase):
+    def test_semantic_zero_overlap_and_brittle_trap_resistance(self) -> None:
+        from campaign_policy import CampaignExecutionPolicy
+        from card_retriever import CardRetriever, TranscriptWindowContext, load_all_cards
+        from root_cause_policy import RootCausePolicy
+
+        cards = load_all_cards()
+        self.assertEqual(len(cards), 16)
+        self.assertEqual(len({c.card_id for c in cards}), 16)
+
+        semantic_pairs = (
+            ("Our collector gets blocked after fifty requests by login walls", "pool-scheduling-antiban"),
+            ("After an upgrade keeping /data, the health check disabled every healthy node", "verifier-3state-hysteresis"),
+            ("It typed the country name into the country picker and repeated +1 in the phone input", "web-form-combobox-phone"),
+            ("Don't you have access to Chrome? Why ask me what the page showed?", "browser-live-verification"),
+        )
+        for prompt, expected_id in semantic_pairs:
+            ranked = CardRetriever.score_cards(prompt, prompt)
+            top_ids = [c.card_id for _s, c in ranked[:3]]
+            self.assertIn(expected_id, top_ids, f"Semantic miss for '{prompt}': {top_ids}")
+
+        for trap in (
+            "Should I use continue or break inside this Python loop?",
+            "Explain how git rebase --continue works",
+            "Search for an item in a binary tree",
+            "All unit tests pass locally",
+            "\u041a\u0442\u043e \u044d\u0442\u043e \u0438 \u0447\u0451 \u0445\u043e\u0442\u044f\u0442?",
+        ):
+            self.assertFalse(CampaignExecutionPolicy.is_exhaustive_execution_prompt(trap), trap)
+            out = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": trap})
+            msg = out["injectSteps"][0]["systemMessage"]["systemMessage"] if out.get("injectSteps") else ""
+            self.assertNotIn("[CARD:campaign-", msg)
+
+        ctx = TranscriptWindowContext(
+            prev_user_input="X.509 CRL attestation check caused false positive lockouts",
+            recent_files=["attestation_guard.py"],
+        )
+        rich_q = CardRetriever.build_rich_query("Fix it now", ctx)
+        top_followup = [c.card_id for _s, c in CardRetriever.score_cards("Fix it now", rich_q)]
+        self.assertIn("verifier-3state-hysteresis", top_followup)
+
+    def test_multi_turn_deduplication_checkpoint_reset_action_triggers_and_miss_log(self) -> None:
+        from root_cause_policy import RootCausePolicy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = os.path.join(tmp, "dedup.jsonl")
+            p1 = "Our scraper hits 429 rate limits on a single exit; wire the SOCKS5 pool"
+            with open(tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": p1}) + "\n")
+
+            r1 = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": p1, "transcriptPath": tpath})
+            m1 = r1["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[CARD:core-kernel]", m1)
+            self.assertIn("[CARD:pool-scheduling-antiban]", m1)
+
+            with open(tpath, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "SYSTEM_MESSAGE", "content": m1}) + "\n")
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Wired pool."}) + "\n")
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Tune scraper jitter"}) + "\n")
+
+            # Turn 2: both core-kernel and pool-scheduling-antiban are already active -> 0 duplicate injections
+            r2 = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": "Tune scraper jitter", "transcriptPath": tpath})
+            self.assertEqual(r2, {})
+
+            # Mid-turn action trigger (invocationNum == 1) when editing a .css file
+            with open(tpath, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Updating styles.",
+                            "tool_calls": [{"name": "edit_file", "args": {"Path": '"/app/ui/panel.css"'}}],
+                        }
+                    )
+                    + "\n"
+                )
+            mid1 = RootCausePolicy.evaluate_pre_invocation(
+                {"invocationNum": 1, "lastUserInput": "Tune scraper jitter", "transcriptPath": tpath}
+            )
+            mid_msg = mid1["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[CARD:ui-preserve-proportions-qa]", mid_msg)
+
+            with open(tpath, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "SYSTEM_MESSAGE", "content": mid_msg}) + "\n")
+            mid2 = RootCausePolicy.evaluate_pre_invocation(
+                {"invocationNum": 2, "lastUserInput": "Tune scraper jitter", "transcriptPath": tpath}
+            )
+            self.assertEqual(mid2, {})
+
+            # After CHECKPOINT compaction, cards re-hydrate cleanly on the next relevant turn
+            with open(tpath, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "CHECKPOINT", "content": "summary"}) + "\n")
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": p1}) + "\n")
+            r_post_cp = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": p1, "transcriptPath": tpath})
+            self.assertIn("[CARD:pool-scheduling-antiban]", r_post_cp["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+            # Stop-hook card-miss logger writes JSONL miss only when the violated gate's card was absent
+            miss_log = os.path.join(tmp, "misses.jsonl")
+            stop_tr = os.path.join(tmp, "stop_miss.jsonl")
+            with open(stop_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Tweak button"}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Edited.",
+                            "tool_calls": [
+                                {"name": "write_file", "args": {"Path": '"/Users/dev/app/components/Btn.tsx"'}},
+                                {"name": "run_command", "args": {"CommandLine": '"npm test"'}},
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+            old_env = os.environ.get("SENIOR_STANDARDS_MISS_LOG")
+            os.environ["SENIOR_STANDARDS_MISS_LOG"] = miss_log
+            try:
+                res_stop = GuardDispatcher.run_stop(
+                    {"terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "transcriptPath": stop_tr, "lastUserInput": "Tweak button"}
+                )
+                self.assertEqual(res_stop.get("decision"), "continue")
+                with open(miss_log, "r", encoding="utf-8") as fh:
+                    logged = [json.loads(line) for line in fh if line.strip()]
+                self.assertEqual(len(logged), 1)
+                self.assertEqual(logged[0]["missed_card"], "ui-preserve-proportions-qa")
+            finally:
+                if old_env is None:
+                    os.environ.pop("SENIOR_STANDARDS_MISS_LOG", None)
+                else:
+                    os.environ["SENIOR_STANDARDS_MISS_LOG"] = old_env
 
 
 if __name__ == "__main__":

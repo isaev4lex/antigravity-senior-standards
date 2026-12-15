@@ -119,13 +119,10 @@ TOTAL_EXHAUSTION_REPLY_RE = re.compile(
 
 
 SESSION_RESUME_PROMPT_RE = re.compile(
-    r"(?:"
     r"^\s*(?:go(?:\s+on|\s+ahead)?|continue|resume|keep\s+going|proceed|"
     r"\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439|\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0438|"
     r"\u0434\u0430\u0432\u0430\u0439(?:\s+\u0434\u0430\u043b\u044c\u0448\u0435|\s+\u0440\u0430\u0431\u043e\u0442\u0430\u0439)?|"
-    r"\u0434\u0430\u043b\u044c\u0448\u0435|\u0440\u0430\u0431\u043e\u0442\u0430\u0439|\u043f\u043e\u0433\u043d\u0430\u043b\u0438|\u0433\u043e)\b[\s.!?,]*$|"
-    r"\b(?:continue|resume|\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439|\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0438)\b"
-    r")",
+    r"\u0434\u0430\u043b\u044c\u0448\u0435|\u0440\u0430\u0431\u043e\u0442\u0430\u0439|\u043f\u043e\u0433\u043d\u0430\u043b\u0438|\u0433\u043e)\b[\s.!?,]*$",
     re.IGNORECASE,
 )
 
@@ -213,13 +210,20 @@ class CampaignExecutionPolicy:
         return (found_exh, found_con, found_mem)
 
     @classmethod
-    def build_pre_invocation_directives(cls, user_input: str, transcript_path: str = "") -> list[str]:
+    def build_pre_invocation_directives(
+        cls,
+        user_input: str,
+        transcript_path: str = "",
+        *,
+        active_card_ids: set[str] | None = None,
+    ) -> list[str]:
+        active = active_card_ids or set()
         is_exhaustive, is_constraints, is_memory = cls.resolve_session_flags(user_input, transcript_path)
         directives: list[str] = []
 
-        if is_exhaustive or is_constraints or is_memory:
+        if (is_exhaustive or is_constraints or is_memory) and "campaign-memory" not in active:
             directives.append(
-                "SKILL, WORKSPACE MEMORY & DEDUPLICATION LEDGER GROUNDING (TURN 1 MANDATE): "
+                "[CARD:campaign-memory] SKILL, WORKSPACE MEMORY & DEDUPLICATION LEDGER GROUNDING (TURN 1 MANDATE): "
                 "(1) ZERO FAKE MEMORY: NEVER rely on vague chat recollection when matching installed <skills> "
                 "(SKILL.md), workspace memory/playbook files (MEMORY.md, submit/search recipes), deduplication "
                 "ledgers (.csv/.json/DB), or existing queue/batch scripts exist on disk - read them on Turn 1 BEFORE "
@@ -228,9 +232,9 @@ class CampaignExecutionPolicy:
                 "duplicate targets are re-processed and zero deprecated/uncleaned files are ever attached."
             )
 
-        if is_constraints or is_exhaustive:
+        if (is_constraints or is_exhaustive) and "campaign-predicates" not in active:
             directives.append(
-                "MULTI-CONSTRAINT PREDICATE COMPILER, ASSET ROUTING & CONFIRMED-DELIVERY PROTOCOL: "
+                "[CARD:campaign-predicates] MULTI-CONSTRAINT PREDICATE COMPILER, ASSET ROUTING & CONFIRMED-DELIVERY PROTOCOL: "
                 "Compile all user rules into an explicit <thought> Decision Matrix and verify EVERY item against ALL 4 "
                 "invariants before acting: "
                 "(1) STRICT PRIORITY TIERS (Tier 1 -> Tier 2 -> Tier 3; exhaust primary/domestic pool across all "
@@ -247,9 +251,9 @@ class CampaignExecutionPolicy:
                 "Review/code screen, and see an explicit confirmation receipt BEFORE counting/logging the item)."
             )
 
-        if is_exhaustive:
+        if is_exhaustive and "campaign-waves" not in active:
             directives.append(
-                "AUTO-SLASH [/goal + AUTONOMOUS SAME-MODEL AGENT FLEET] - EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION: "
+                "[CARD:campaign-waves] AUTO-SLASH [/goal + AUTONOMOUS SAME-MODEL AGENT FLEET] - EXHAUSTIVE MULTI-CHANNEL WAVE EXECUTION: "
                 "High-volume continuous execution is active. NEVER crawl serially in 1 single main agent filling 1 "
                 "field per turn, NEVER stop after 1-5 items, and NEVER wait for the user to mention agents! "
                 "(1) TURN-1 QUEUE & DISCOVERY PARTITIONING: Check workspace memories/recipes, deduplication ledgers "

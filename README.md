@@ -4,25 +4,65 @@
 [![Release](https://img.shields.io/github/v/release/isaev4lex/antigravity-senior-standards)](https://github.com/isaev4lex/antigravity-senior-standards/releases/latest)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-A **100% universal, zero-dependency, cross-platform cognitive & compiler-grade verification engine** for **Google Antigravity** (`macOS`, `Linux`, and `Windows`) that upgrades Gemini and agentic models from reactive single-symptom patching to **frontier Principal Systems Architecture, Abductive-Deductive Causal Falsification, OWASP Top 10+ Security, and Apple-grade Adaptive UX**.
+Progressive rule-card routing and deterministic code/UI verification hooks for **Google Antigravity** (`macOS`, `Linux`, `Windows`), implemented entirely in the Python 3.10+ standard library (`0` third-party packages, `0` network calls).
 
-- **Unthrottled Frontier Intelligence:** Deep multi-hypothesis reasoning, full `inherit` frontier capability on `research` and `principal-auditor` subagents, and high-signal attention purity (zero lockfile/minified noise).
-- **Deterministic Compiler-Grade Stop Gates:** Pure-Python AST call-signature verification, undefined-symbol & cross-module import resolution, OWASP vulnerability & reliability trap scanning, and 15-metric dual-viewport DOM geometry & KPI comprehension auditing in `< 40ms`.
-- **Zero Telemetry, Zero Network Calls, Zero Third-Party Packages:** Runs 100% locally via Python 3.9+ stdlib (`0` PyPI packages, `0` npm packages).
-- **Universal Language Mirroring:** Automatically mirrors the user's conversation language (English, Russian, Hebrew, Spanish, German, Japanese, Korean, Arabic, etc.) across live updates and `update_steps`, while keeping 100% of code, identifiers, and minimal *why*-only comments strictly in English.
+Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating injected reminders across multi-turn chats, `v5.0` splits engineering standards across four layers so rules cost tokens only when relevant or violated.
 
 ---
 
-## 1-Command Installation (macOS, Linux & Windows)
+## 4-Layer Architecture
 
-### Option A: Native Antigravity CLI (All Platforms)
+```mermaid
+flowchart TD
+  L1["Every turn (System prompt)\nrules/AGENTS.md: ~1.4k-token cached core + 1-line card index"] --> L2
+  L2["Before reasoning (PreInvocation, invocationNum == 0)\nBM25 + 22-D concept & cross-pair retriever over cards/*.md\nEnriched with recent files & last error; deduplicated across sticky turns"] --> L3
+  L3["Tool execution & mid-turn (PreToolUse + invocationNum >= 1)\nDeterministic code checks (0 tokens until broken)\n+ action-triggered cards matched on {tool, path, code}"] --> L4
+  L4["Before finishing (Stop hook)\nAST call-signature, OWASP, async/transaction & DOM geometry checks\nRule text surfaced only on failure + optional miss audit log"]
+```
 
+1. **Compact Cached Prefix (`rules/AGENTS.md` - `5,351` bytes / `~1,390` tokens):** Holds only invariants that apply to every turn (verify before guessing, full equivalence-class fixes, Act-vs-Confirm autonomy boundary, modular English-only code hygiene, OWASP baseline) plus a 1-line index of all domain cards (`cards/<id>.md`) so the model can also read any card directly on demand.
+2. **Context-Aware Retriever (`PreInvocation`):** Builds a query from `lastUserInput`, `prev_user_input` (for short follow-ups like `"fix it"`), `recent_files`, and `last_error`. Scores domain cards in `< 2ms` using subword-aware `BM25` + a 22-dimensional multilingual (`EN/RU/HE`) concept vector + pairwise cross-concept interaction boosts (matching `"collector blocked after fifty requests"` to `pool-scheduling-antiban` with zero shared keywords). Tracks `[CARD:<id>]` and preloaded `SKILL.md` tags across the post-compaction window (`STICKY_USER_TURNS = 8`) so active cards are never stacked twice, while re-hydrating cleanly after context compaction (`CHECKPOINT`).
+3. **Zero-Token Code Checks & Mid-Turn Action Triggers (`PreToolUse` + `invocationNum >= 1`):** Rules checkable in code (blocking sync I/O inside `async def`, network/sleep inside `transaction.atomic()`, missing HTTP `timeout=`, `shell=True`/`eval`/SQLi/XSS, narrow upload whitelists omitting `.heic`, duplicate unchanged file reads, unrequested lockfile dumps) cost **0 prompt tokens** until broken. When an allowed tool enters a new domain mid-turn (e.g. `edit_file` on `.css` or `attestation.py`, or `chrome_select_option`), the matching card is injected once before the next model step.
+4. **Stop Verification & Miss Auditing (`Stop`):** Verifies Python call signatures, unresolved symbols/imports, `file:///` links, dual-viewport (`1440px` + `390px`) Retina UI QA on touched frontend files, and adversarial `principal-auditor` review on critical auth/cert/auto-lock guards. Setting `SENIOR_STANDARDS_MISS_LOG=/path/to/misses.jsonl` logs any `Stop` violation whose domain card was absent from that turn so new prompts can be added directly to the benchmark.
+
+---
+
+## Measured Benchmark (`python3 scripts/benchmark.py`)
+
+Reproduce locally with `python3 scripts/benchmark.py --check` (`84` labeled prompts: `70` positive across EN/RU/HE, zero-keyword-overlap semantic phrasing, and context-dependent short follow-ups + `14` brittle-keyword traps such as `"continue"`, `"resume"`, `"search"`, `"all"`, `"agent"`, translations, and cold-email questions):
+
+| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v5.0.0` (4-Layer Progressive Cards) | Delta |
+| :--- | :---: | :---: | :---: |
+| Always-on `rules/AGENTS.md` | `23,730 B` (`~6,164` tok) | `5,351 B` (`~1,390` tok) | **-77.4%** |
+| End-of-chat rule tokens (`20-turn` Trivial Q&A) | `~15,240` tok | `~1,390` tok | **-90.9%** |
+| End-of-chat rule tokens (`20-turn` Backend Bugfix) | `~24,167` tok | `~3,785` tok | **-84.3%** |
+| End-of-chat rule tokens (`20-turn` Frontend UI Refactor) | `~28,668` tok | `~4,166` tok | **-85.5%** |
+| End-of-chat rule tokens (`20-turn` Scraper & Cert Guard) | `~28,668` tok | `~3,693` tok | **-87.1%** |
+| Cumulative billed rule tokens across 20 turns (4-workflow avg) | `~315,509` tok | `~51,759` tok | **-83.6%** |
+| Retrieval `Recall@1` / `Recall@5` (`70` positive prompts) | Keyword regex | **`97.1%` / `100.0%`** | `100.0%` semantic `@5` |
+| Brittle-keyword trap clean rate (`14` negative traps) | Misfired on `continue` | **`100.0%`** (`14/14` clean) | `0` false triggers |
+| Retriever latency (`p50` / `p95`, cold Python stdlib) | - | **`0.13 ms` / `1.35 ms`** | `< 0.03%` of 5s hook budget |
+
+*(Token counts use `bytes / 3.85` across identical 20-turn `transcript.jsonl` simulations in `scripts/benchmark.py`.)*
+
+---
+
+## Design Boundaries: Subagent Spend, Act-vs-Confirm & Hygiene
+
+- **Restrained Subagent Spend:** Routine debugging, 1-3 file edits, and normal questions run in the single main agent with zero automatic subagent fan-out. Parallel worker waves activate **only** when the user explicitly asks for an exhaustive multi-item campaign or a whole-codebase audit/overhaul (`> 20,000` lines via `/project-guru`).
+- **Act vs. Confirm Safety Boundary:** The agent executes safe, reversible, in-scope code fixes and internal bottleneck cleanups directly without stalling on `"Should I fix it?"`. It **pauses to confirm first** (with explicit blast-radius warnings) before destructive file/DB deletions, schema or data-loss migrations, high-blast-radius architectural changes, unrequested cross-system writes, mass external submissions, or `sudo` elevation.
+- **Repository & Environment Hygiene:** Keeps tool-generated scratch directories (`.gemini/`, `CLAUDE.md`, `review_tmp*`), personal workstation paths (`/Users/<name>`), ASCII divider banners, `# Step 1` tutorial comment spam, and unrequested `Co-Authored-By` trailers out of project commits, and blocks running local AI CLIs over `ssh` on remote servers.
+
+---
+
+## Installation
+
+### Antigravity CLI (macOS, Linux, Windows)
 ```bash
 agy plugin install https://github.com/isaev4lex/antigravity-senior-standards
 ```
 
-### Option B: One-Line Terminal Install (No `git clone` or `agy` PATH Required)
-
+### Standalone Installer
 **macOS & Linux:**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/isaev4lex/antigravity-senior-standards/main/install.sh | bash
@@ -33,67 +73,28 @@ curl -fsSL https://raw.githubusercontent.com/isaev4lex/antigravity-senior-standa
 irm https://raw.githubusercontent.com/isaev4lex/antigravity-senior-standards/main/install.ps1 | iex
 ```
 
-*(Open a new conversation in Google Antigravity after installing - all cognitive rules, lifecycle hooks, skills, and the `principal-auditor` subagent activate automatically.)*
-
 ---
 
-## Why This Exists: Default LLM Agent vs. Senior Standards
+## Repository Layout & Local Verification
 
-Out-of-the-box coding agents rely on soft prose prompts that collapse under long contexts, producing six classic failure modes. Senior Standards eliminates them **mechanically** via pre-reasoning cognitive escalation (`PreInvocation`), live action guards (`PreToolUse`), and deterministic compiler-style verification (`Stop`):
-
-| Default Agent Failure Mode | How Senior Standards Upgrades Reasoning Mechanically |
+| Path | Role |
 | :--- | :--- |
-| **First-Guess Bias, Magic Constants, `W = 1` Bottlenecks & `"Should I do it?"` Stalling:** Invents arbitrary constants (`interval_hours=12`), leaves scrapers on `1` IP with reactive post-ban rotation (`15.5h`) while `32` SOCKS5 exits sit unused on the same tunnel, teases `"if we wire the pool it drops to 1.5h"`, or stalls asking `"Should I wire it? / Делать?"`. | **Always-On `RootCausePolicy` (`PreInvocation` + `Stop`) + `NO-STALLING` & `SELF-CONTRADICTION` Gates:** Injects the **First-Principles Cognitive Kernel** before `<thought>` on **every** substantive turn: enforces dynamic proactive multi-exit pool scheduling ($W > 1$, `oldest-checked first` + per-exit jitter), Amdahl outlier elimination on Pass 1 (zero unimplemented pool teasers), immediate execution on bottleneck challenges (zero `"Делать?"` stalling), `>= 2` falsified hypotheses, and full SSOT sweeps. |
-| **Hallucinated Call Signatures, Symbols & Broken Imports:** Changes `fn(a, b)` in one file while leaving `fn(a)` or `fn(bad_kw=1)` in another, or invents helper names and relative imports. | **`PythonCallSignatureVerifier` + `CodeHallucinationScanner` (`Stop`):** Deterministic AST verifier checks positional arity, keyword names, required kw-only args, duplicate bindings, undefined Python symbols, missing local PY/JS/TS imports, and dead `file:///` links before the turn can finish. |
-| **Silent Production Traps, Async Freezes, DB Lock Holds, Spaghetti & Vulnerabilities:** Ships `time.sleep()` or sync `requests.get()` inside `async def`, holds `with transaction.atomic():` across network HTTP calls or `sleep()`, uses `def f(items=[])` mutable defaults, HTTP calls without `timeout=`, `except Exception: pass`, `180`-line nested functions, `eval`/`shell=True`/SQLi/XSS, or `NOPASSWD` / `chmod 777` shortcuts. | **`AstAndVulnerabilityScanner` + `InfraSecurityPolicy` (`PreToolUse` & `Stop`):** Pure-AST scanner blocks event-loop-freezing sync calls in `async def`, blocking network/sleep I/O inside `with atomic()`, mutable defaults, unbounded outbound HTTP calls, silent exception swallowing, bare `except:`, functions `> 140` lines or nesting `> 6`, OWASP injection/TLS sinks, and privilege downgrades. |
-| **Attention Pollution & Compaction Spirals:** Dumps `package-lock.json`, `.min.js` bundles, duplicate unchanged file reads, and 45-minute unscoped monolith test suites into context. | **`TokenEfficiencyPolicy` + `ShellCommandPolicy` (`PreToolUse`):** Protects attention signal-to-noise with 2-tier reading (`<= 1,600` lines read whole; `> 1,600`-line monoliths mapped via `ast`/`awk` + targeted function slices), blocks generated noise, scopes test runs to touched subsystems, and preserves full `inherit` intelligence on `research` & `principal-auditor`. |
-| **Silent Black-Box Execution, Premature 2-Item Surrender, Constraint Amnesia & Blind Web Forms:** Stops after 2-3 items on a non-stop campaign, skips project skills/ledgers, drops location/tier/file-routing constraints, types country names into `+code` dropdowns or repeats `+code` inside split `Phone` fields, presses `Enter` on async comboboxes, or closes tabs right after clicking `Submit` without checking if delivery actually succeeded. | **`CampaignExecutionPolicy` + `DialoguePolicy` + `BrowserWorkflowPolicy` (`PreInvocation`, `PreToolUse` & `Stop`):** Grounds Turn 1 in project `<skills>`/memories/dedup ledgers, compiles strict `Priority x Spatial-Mode x Floor x Asset-Routing` predicates, drives up to **18 autonomous multi-tab waves per turn** (`EXHAUSTIVE EXECUTION CONTINUATION GATE`), enforces tab-scoped `Combobox / Dial-Code / Split-Phone` physics, and blocks unverified form closes/completions (`POST-SUBMIT` & `FORM VALIDATION` gates). |
-| **Cryptic Dashboards & Desktop-Only "AI Slop" UI:** Naked 1-word KPI cards without denominators, missing input-funnel accounting or timer distinction, off-center flex headers, faceless `Sign out` buttons, raw `"one per line"` `<textarea>` lists, native `<select>`, and broken `390px` mobile layouts. | **`RootCausePolicy` (`UI_DASHBOARD_IA`) + `FileAuthoringPolicy` + `product-ui-ux-qa` (`audit_dom_geometry.js` + `VISUAL QA GATE`):** Mandates 3-second cold-eyes operational comprehension (closed-loop `Total == Active + Problematic` with per-item reasons, step pause vs full recheck cycle, DB + storage footprint, platform split), blocks raw list textareas & native `<select>`, and enforces `1440px` + `390px` Retina QA across all **15 DOM geometry & UX comprehension metrics (`=== 0`)**. |
+| `rules/AGENTS.md` | `~1.4k`-token cached core rules + 1-line domain card index. |
+| `cards/*.md` | `16` modular cards (`core-kernel` + `15` domain cards) with `when`, `concepts`, and `{tools, paths, code}` triggers. |
+| `hooks/*.py` | `CardRetriever`, `RootCausePolicy`, `AstAndVulnerabilityScanner`, `PythonCallSignatureVerifier`, `TurnCompletionGate`, and action policies. |
+| `skills/*/SKILL.md` | On-demand runbooks: `production-engineering`, `product-ui-ux-qa` (`audit_dom_geometry.js`), `security-review`, `project-guru`. |
+| `agents/principal-auditor.md` | Adversarial line-by-line architecture, concurrency, and security review subagent. |
+| `scripts/benchmark.py` | `84`-prompt retrieval, brittle-trap, latency, and 20-turn session token benchmark (`--check`). |
 
----
-
-## Cognitive Lifecycle Architecture
-
-```mermaid
-flowchart LR
-  U["User Prompt"] --> PI["PreInvocation Cognitive Escalator\nRootCausePolicy (Always-On First-Principles Kernel + 8 Modes)\nScheduler & W>1 Pool Physics · Bottleneck Execution · Recurring Bug\nCausal Falsification · 5-Boundary Sim · Dashboard IA · Clarity · Human Voice"]
-  PI --> M["Unthrottled Frontier Reasoning\n+ Always-On rules/AGENTS.md"]
-  M --> PT["PreToolUse Action Guards\nDialoguePolicy · ContextSignalGuard\nShellCommandPolicy · FileAuthoringPolicy\nInfraSecurityPolicy · AiFootprintPolicy\nLongFileReadGuard · BrowserWorkflowPolicy"]
-  PT --> T["Tool Execution"]
-  T --> S["Compiler-Grade Stop Verification\nPythonCallSignatureVerifier · CodeHallucinationScanner\nAstAndVulnerabilityScanner (Async & Atomic-Lock Gates) · CitationLinkVerifier\n15-Metric Visual QA · NoStallingGate · BottleneckEliminationGate\nSelfContradictionGate · HumanVoiceGate · ExplanationClarityGate · ZombieTaskGate"]
-  S -->|Defect Caught -> Deterministic Self-Repair| M
-  S -->|100% Root-Cause Verified on Pass 1| R["Principal-Grade Delivery"]
-```
-
----
-
-## Bundled Components
-
-| Component | Path | Purpose |
-| :--- | :--- | :--- |
-| **Always-On Rules** | `rules/AGENTS.md` | Compact (`~21 KB`, zero loader truncation) Principal Systems Architecture, Abductive-Deductive Causal Falsification, 5-Axis Product Physics, OWASP Top 10+, Apple HIG, and Zero-AI-Footprint rules. |
-| **Lifecycle Hooks** | `hooks.json` -> `scripts/guard.py` -> `hooks/*.py` | 15 modular OOP cognitive, zero-false-positive slash-command auto-routing (`/goal`, `/boost`, `/security-review`, `/product-ui-ux-qa`, `/production-engineering`, `/project-guru`, `/plan`, `/grill-me`, `/run-workflow`, `/teamwork`, `/learn`, `/schedule`, `/browser`, `/compact`, plus installed workspace/plugin skills), and static-verification engines across `PreInvocation`, `PreToolUse`, and `Stop`. |
-| **Subagent** | `agents/principal-auditor.md` | Independent adversarial line-by-line Architecture, Concurrency, Security & UX Auditor (`principal-auditor`) running at full `inherit` model capability. |
-| **Skill: `/production-engineering`** | `skills/production-engineering/SKILL.md` | End-to-end production lifecycle runbook: optimistic DB leases, CAS fencing, 3-state external health, zero-data-loss cutover, and deprecation locks. |
-| **Skill: `/product-ui-ux-qa`** | `skills/product-ui-ux-qa/SKILL.md` + `scripts/audit_dom_geometry.js` | Operational dashboard information architecture ("3-second cold-eyes comprehension"), Apple-grade visual hierarchy, optical centering, structured `+ Add` list editors, mobile bottom sheets, and 15-metric automated DOM & KPI comprehension auditor. |
-| **Skill: `/security-review`** | `skills/security-review/SKILL.md` | Adversarial OWASP Top 10+ review & negative resilience testing (IDOR, RLS, SSRF, race conditions, prototype pollution, human-friendly rate limiting). |
-| **Skill: `/project-guru`** | `skills/project-guru/SKILL.md` | Deep whole-codebase line-by-line mastery protocol for explicit full-repository audits. |
-
----
-
-## Verification & Uninstall
-
-Run the full cross-platform test suite (unit, AST call-signature, OWASP, production-trap, cognitive-escalation, hygiene, and installer roundtrip checks) and official Antigravity validator locally:
+Run all unit tests, AST/security self-audits, release packaging checks, benchmark assertions, and official schema validation:
 
 ```bash
 python3 scripts/test.py
+python3 scripts/benchmark.py --check
 agy plugin validate . --strict
 ```
 
-**Uninstall:**
-- **Antigravity CLI:** `agy plugin uninstall senior-standards`
-- **macOS / Linux:** `./uninstall.sh` (or remove `~/.gemini/config/plugins/senior-standards`)
-- **Windows PowerShell:** `.\uninstall.ps1` (or remove `%USERPROFILE%\.gemini\config\plugins\senior-standards`)
+**Uninstall:** `agy plugin uninstall senior-standards` (or `./uninstall.sh` on macOS/Linux, `.\uninstall.ps1` on Windows).
 
 ## License
 

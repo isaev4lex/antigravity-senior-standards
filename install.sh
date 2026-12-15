@@ -74,7 +74,7 @@ STAGE_DIR="${HOME}/.gemini/config/plugins/.stage_${PLUGIN_NAME}_$$"
 rm -rf "${STAGE_DIR}"
 mkdir -p "${STAGE_DIR}"
 
-for item in plugin.json README.md LICENSE SECURITY.md rules skills agents assets hooks scripts; do
+for item in plugin.json README.md LICENSE SECURITY.md rules cards skills agents assets hooks scripts; do
   if [[ -e "${SOURCE_DIR}/${item}" ]]; then
     cp -R "${SOURCE_DIR}/${item}" "${STAGE_DIR}/${item}"
   fi
@@ -119,7 +119,7 @@ hooks_cfg = {
     "senior-standards-pre-tool": {
         "PreToolUse": [
             {
-                "matcher": "read_file|run_command|write_file|edit_file|invoke_subagent|call_mcp_tool|mcp_chrome-bridge_local_chrome_.*|schedule|update_steps",
+                "matcher": "read_file|run_command|write_file|edit_file|invoke_subagent|run_workflow|call_mcp_tool|mcp_chrome-bridge_local_chrome_.*|schedule|update_steps",
                 "hooks": [
                     {
                         "type": "command",

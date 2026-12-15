@@ -241,6 +241,8 @@ class SlashCommandAutoRouter:
         payload: dict[str, Any],
         latest_context_tokens: int = 0,
         recurring_bug: bool = False,
+        *,
+        active_skill_tags: set[str] | None = None,
     ) -> list[str]:
         if not user_input or PAUSE_OR_READONLY_PROMPT_RE.search(user_input):
             return []
@@ -256,7 +258,7 @@ class SlashCommandAutoRouter:
             user_input, explicit_cmds, is_career_search, recurring_bug, plugin_root, directives
         )
         cls._route_orchestration_modes(user_input, explicit_cmds, is_career_search, payload, directives)
-        cls._route_dynamic_installed_skills(user_input, explicit_cmds, payload, directives)
+        cls._route_dynamic_installed_skills(user_input, explicit_cmds, payload, directives, active_skill_tags)
 
         if latest_context_tokens >= COMPACT_ADVISORY_TOKEN_THRESHOLD and "compact" not in explicit_cmds:
             directives.append(
@@ -443,7 +445,9 @@ class SlashCommandAutoRouter:
         explicit_cmds: set[str],
         payload: dict[str, Any],
         directives: list[str],
+        active_skill_tags: set[str] | None = None,
     ) -> None:
+        loaded_tags = active_skill_tags or set()
         workspaces = cls._collect_workspace_paths(payload)
         candidates = cls._discover_external_skill_files(workspaces)
         scored: list[tuple[int, str, str]] = []
@@ -453,6 +457,8 @@ class SlashCommandAutoRouter:
             if not meta or meta["disabled"]:
                 continue
             name = meta["name"]
+            if f"/{name}" in loaded_tags:
+                continue
             if name.lower() in INTERNAL_SKIP_SKILLS or name.lower() in explicit_cmds:
                 continue
             score = cls._score_external_skill(name, meta["description"], skill_path, user_input, workspaces)

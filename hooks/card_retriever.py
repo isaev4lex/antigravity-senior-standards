@@ -1,0 +1,428 @@
+"""
+Context-aware rule card registry, post-compaction deduplicator, action-trigger matcher,
+and zero-dependency hybrid BM25 + dense semantic concept & cross-pair retriever (< 6ms).
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from card_lexicon import (
+    CONCEPT_PATTERNS,
+    CROSS_CONCEPT_INTERACTIONS,
+    GENERIC_STOPWORDS,
+    INLINE_NEGATED_POLL_RE,
+    TECHNICAL_SUBSTANCE_RE,
+)
+from models import is_user_turn_boundary
+
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CARDS_DIR = os.path.join(PLUGIN_ROOT, "cards")
+MAX_TRANSCRIPT_WINDOW_BYTES = 196608
+STICKY_USER_TURNS = 8
+MAX_RETRIEVED_DOMAIN_CARDS = 4
+RETRIEVAL_SCORE_THRESHOLD = 0.28
+
+CARD_TAG_RE = re.compile(r"\[CARD:([a-z0-9-]+)\]")
+PRELOADED_SKILL_TAG_RE = re.compile(r"AUTO-SLASH \[(/[A-Za-z0-9_-]+) PROJECT SKILL PRELOADED")
+WORD_TOKEN_RE = re.compile(r"[A-Za-z0-9_\u0400-\u04FF\u0590-\u05FF]{2,}")
+
+
+@dataclass(frozen=True)
+class RuleCard:
+    card_id: str
+    when: str
+    concepts: tuple[str, ...]
+    tools: tuple[str, ...]
+    paths: tuple[str, ...]
+    code: tuple[str, ...]
+    pinned: bool
+    checked_by: tuple[str, ...]
+    body: str
+    bm25_terms: tuple[str, ...] = ()
+
+
+@dataclass
+class TranscriptWindowContext:
+    is_fresh_turn_0: bool = True
+    latest_tokens: int = 0
+    active_card_ids: set[str] = field(default_factory=set)
+    active_skill_tags: set[str] = field(default_factory=set)
+    recent_files: list[str] = field(default_factory=list)
+    last_error: str = ""
+    prev_user_input: str = ""
+    current_turn_tool_calls: list[dict[str, Any]] = field(default_factory=list)
+
+
+_CARDS_CACHE: list[RuleCard] | None = None
+_BM25_IDF_CACHE: dict[str, float] | None = None
+
+
+def _tokenize_bm25(text: str) -> tuple[str, ...]:
+    tokens: list[str] = []
+    for raw in WORD_TOKEN_RE.findall((text or "").lower()):
+        if raw in GENERIC_STOPWORDS or len(raw) < 2:
+            continue
+        tokens.append(raw)
+        if len(raw) >= 5:
+            tokens.append(f"p4:{raw[:4]}")
+        if len(raw) >= 7:
+            tokens.append(f"p6:{raw[:6]}")
+    return tuple(tokens)
+
+
+def _parse_bracket_list(raw: str) -> tuple[str, ...]:
+    inner = raw.strip().strip("[]")
+    if not inner:
+        return ()
+    out: list[str] = []
+    for part in inner.split(","):
+        cleaned = part.strip().strip("\"'")
+        if cleaned:
+            out.append(cleaned)
+    return tuple(out)
+
+
+def load_all_cards() -> list[RuleCard]:
+    global _CARDS_CACHE, _BM25_IDF_CACHE
+    if _CARDS_CACHE is not None:
+        return _CARDS_CACHE
+
+    cards: list[RuleCard] = []
+    if not os.path.isdir(CARDS_DIR):
+        _CARDS_CACHE = []
+        _BM25_IDF_CACHE = {}
+        return _CARDS_CACHE
+
+    for fname in sorted(os.listdir(CARDS_DIR)):
+        if not fname.endswith(".md"):
+            continue
+        fpath = os.path.join(CARDS_DIR, fname)
+        if not os.path.isfile(fpath) or os.path.islink(fpath):
+            continue
+        with open(fpath, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+        if "\n---\n" not in raw:
+            continue
+        header, body = raw.split("\n---\n", 1)
+        meta: dict[str, str] = {}
+        for line in header.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                meta[k.strip().lower()] = v.strip()
+        cid = meta.get("id") or fname[:-3]
+        when = meta.get("when") or ""
+        concepts = tuple(c.strip() for c in (meta.get("concepts") or "").split(",") if c.strip())
+        bm25_terms = _tokenize_bm25(f"{cid.replace('-', ' ')} {when} {' '.join(concepts)}")
+        cards.append(
+            RuleCard(
+                card_id=cid,
+                when=when,
+                concepts=concepts,
+                tools=_parse_bracket_list(meta.get("tools", "")),
+                paths=_parse_bracket_list(meta.get("paths", "")),
+                code=_parse_bracket_list(meta.get("code", "")),
+                pinned=meta.get("pinned", "false").lower() == "true",
+                checked_by=tuple(c.strip() for c in (meta.get("checked_by") or "").split(",") if c.strip()),
+                body=body.strip(),
+                bm25_terms=bm25_terms,
+            )
+        )
+
+    n_docs = max(1, len(cards))
+    df: dict[str, int] = {}
+    for card in cards:
+        for term in set(card.bm25_terms):
+            df[term] = df.get(term, 0) + 1
+    _BM25_IDF_CACHE = {
+        term: math.log(1.0 + (n_docs - freq + 0.5) / (freq + 0.5))
+        for term, freq in df.items()
+    }
+    _CARDS_CACHE = cards
+    return cards
+
+
+class CardRetriever:
+    """Retrieves deduplicated domain rule cards via BM25 + 22-D concept cosine + action triggers."""
+
+    @classmethod
+    def inspect_transcript_window(cls, transcript_path: str) -> TranscriptWindowContext:
+        ctx = TranscriptWindowContext()
+        if not transcript_path:
+            return ctx
+        expanded = os.path.expanduser(transcript_path)
+        try:
+            if os.path.islink(expanded) or not os.path.isfile(expanded):
+                ctx.is_fresh_turn_0 = False
+                return ctx
+            size = os.path.getsize(expanded)
+            with open(expanded, "rb") as fh:
+                if size > MAX_TRANSCRIPT_WINDOW_BYTES:
+                    fh.seek(size - MAX_TRANSCRIPT_WINDOW_BYTES)
+                    fh.readline()
+                raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            ctx.is_fresh_turn_0 = False
+            return ctx
+
+        steps: list[dict[str, Any]] = []
+        last_checkpoint_idx = -1
+        for raw in raw_lines:
+            s = raw.strip()
+            if not s:
+                continue
+            try:
+                obj = json.loads(s)
+            except Exception:
+                continue
+            if isinstance(obj, dict):
+                steps.append(obj)
+                if obj.get("type") == "CHECKPOINT":
+                    last_checkpoint_idx = len(steps) - 1
+
+        active_steps = steps[last_checkpoint_idx + 1 :] if last_checkpoint_idx >= 0 else steps
+        cls._populate_window_context(active_steps, ctx)
+        return ctx
+
+    @classmethod
+    def _populate_window_context(
+        cls,
+        active_steps: list[dict[str, Any]],
+        ctx: TranscriptWindowContext,
+    ) -> None:
+        user_indices: list[int] = []
+        for idx, obj in enumerate(active_steps):
+            if obj.get("type") == "PLANNER_RESPONSE":
+                tok = int(obj.get("input_tokens") or 0) + int(obj.get("cache_read_tokens") or 0)
+                if tok > 0:
+                    ctx.latest_tokens = tok
+            if is_user_turn_boundary(obj):
+                user_indices.append(idx)
+
+        if not user_indices:
+            ctx.is_fresh_turn_0 = False
+            return
+
+        last_user_idx = user_indices[-1]
+        if len(user_indices) >= 2:
+            ctx.prev_user_input = str(active_steps[user_indices[-2]].get("content") or "")[:500]
+
+        sticky_start = user_indices[-STICKY_USER_TURNS] if len(user_indices) >= STICKY_USER_TURNS else 0
+        for step in active_steps[sticky_start:]:
+            stype = step.get("type")
+            content = str(step.get("content") or "")
+            if stype == "SYSTEM_MESSAGE":
+                ctx.active_card_ids.update(CARD_TAG_RE.findall(content))
+                ctx.active_skill_tags.update(PRELOADED_SKILL_TAG_RE.findall(content))
+                if "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in content:
+                    ctx.active_card_ids.add("core-kernel")
+            elif stype == "PLANNER_RESPONSE":
+                for tc in step.get("tool_calls") or []:
+                    if isinstance(tc, dict) and tc.get("name") in ("write_file", "edit_file", "read_file"):
+                        args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                        p = str(args.get("Path") or "").strip('"')
+                        if p and p not in ctx.recent_files:
+                            ctx.recent_files.append(p)
+            elif stype == "GENERIC" and ("Traceback" in content or step.get("status") == "ERROR"):
+                ctx.last_error = content[:360]
+
+        ctx.recent_files = ctx.recent_files[-6:]
+        for step in active_steps[last_user_idx + 1 :]:
+            stype = step.get("type")
+            content = str(step.get("content") or "")
+            if stype == "PLANNER_RESPONSE":
+                ctx.is_fresh_turn_0 = False
+                for tc in step.get("tool_calls") or []:
+                    if isinstance(tc, dict):
+                        ctx.current_turn_tool_calls.append(tc)
+            elif stype == "SYSTEM_MESSAGE" and (
+                "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in content or "[CARD:" in content
+            ):
+                ctx.is_fresh_turn_0 = False
+
+    @classmethod
+    def build_rich_query(cls, last_user_input: str, ctx: TranscriptWindowContext) -> str:
+        rich_query = last_user_input
+        if len(last_user_input.strip()) <= 48 and ctx.prev_user_input:
+            rich_query = f"{last_user_input}\n{ctx.prev_user_input}"
+        if ctx.recent_files:
+            rich_query = f"{rich_query}\nFiles: {' '.join(os.path.basename(p) for p in ctx.recent_files)}"
+        if ctx.last_error and len(last_user_input.strip()) <= 120:
+            rich_query = f"{rich_query}\n{ctx.last_error[:200]}"
+        return rich_query
+
+    @classmethod
+    def retrieve_for_turn_start(
+        cls,
+        last_user_input: str,
+        ctx: TranscriptWindowContext,
+        *,
+        formal_doc_opt_in: bool = False,
+    ) -> list[RuleCard]:
+        cards = load_all_cards()
+        if not cards or not last_user_input:
+            return []
+
+        rich_query = cls.build_rich_query(last_user_input, ctx)
+        scored = cls.score_cards(last_user_input, rich_query, formal_doc_opt_in=formal_doc_opt_in)
+        picked: list[RuleCard] = []
+
+        has_domain_hit = bool(scored)
+        is_substantive = has_domain_hit or bool(TECHNICAL_SUBSTANCE_RE.search(rich_query)) or len(last_user_input) >= 90
+        if is_substantive and "core-kernel" not in ctx.active_card_ids:
+            for c in cards:
+                if c.pinned:
+                    picked.append(c)
+
+        domain_added = 0
+        for _score, card in scored:
+            if card.card_id in ctx.active_card_ids:
+                continue
+            picked.append(card)
+            domain_added += 1
+            if domain_added >= MAX_RETRIEVED_DOMAIN_CARDS:
+                break
+        return picked
+
+    @classmethod
+    def score_cards(
+        cls,
+        primary_input: str,
+        rich_query: str,
+        *,
+        formal_doc_opt_in: bool = False,
+    ) -> list[tuple[float, RuleCard]]:
+        cards = load_all_cards()
+        idf = _BM25_IDF_CACHE or {}
+        sanitized_for_poll = INLINE_NEGATED_POLL_RE.sub(" ", primary_input)
+
+        q_concepts = cls._extract_concept_vector(primary_input, sanitized_for_poll)
+        ctx_concepts = cls._extract_concept_vector(rich_query, INLINE_NEGATED_POLL_RE.sub(" ", rich_query))
+        for k, v in ctx_concepts.items():
+            q_concepts[k] = max(q_concepts.get(k, 0.0), v * 0.55)
+
+        if "defensive_appsec" in q_concepts and "form" not in primary_input.lower():
+            if "\u0444\u043e\u0440\u043c\u0443 \u0437\u0430\u0434\u0430\u0447\u0438" in primary_input.lower():
+                q_concepts.pop("web_form_combobox", None)
+
+        q_terms = _tokenize_bm25(sanitized_for_poll)
+        avg_dl = max(1.0, sum(len(c.bm25_terms) for c in cards if not c.pinned) / max(1, len(cards) - 1))
+
+        results: list[tuple[float, RuleCard]] = []
+        for card in cards:
+            if card.pinned:
+                continue
+            if card.card_id == "human-chat-voice" and formal_doc_opt_in:
+                continue
+            if card.card_id == "causal-falsification" and q_concepts.get("recurring_bug", 0.0) >= 0.8:
+                continue
+            if card.card_id == "topological-clarity" and (
+                q_concepts.get("dashboard_ia", 0.0) >= 0.8 or q_concepts.get("bottleneck_challenge", 0.0) >= 0.8
+            ):
+                continue
+
+            bm25_raw = cls._bm25_score(q_terms, card.bm25_terms, idf, avg_dl)
+            bm25_norm = min(1.0, bm25_raw / 7.5)
+            concept_sim = cls._concept_cosine(q_concepts, card.concepts)
+            pair_boost = cls._cross_pair_boost(q_concepts, card.card_id)
+
+            primary_concept = card.concepts[0] if card.concepts else ""
+            direct_hit = 0.25 if (primary_concept and q_concepts.get(primary_concept, 0.0) >= 0.9) else 0.0
+            total = 0.28 * bm25_norm + 0.62 * concept_sim + pair_boost + direct_hit
+
+            if total >= RETRIEVAL_SCORE_THRESHOLD:
+                results.append((total, card))
+
+        results.sort(key=lambda item: (-item[0], item[1].card_id))
+        return results
+
+    @staticmethod
+    def _extract_concept_vector(raw_text: str, poll_clean_text: str) -> dict[str, float]:
+        vec: dict[str, float] = {}
+        for cname, pat in CONCEPT_PATTERNS.items():
+            target = poll_clean_text if cname in ("queue_cooldown", "rate_limit_ban", "scraping_crawl") else raw_text
+            matches = pat.findall(target)
+            if matches:
+                vec[cname] = min(1.35, 1.0 + 0.15 * (len(matches) - 1))
+        return vec
+
+    @staticmethod
+    def _concept_cosine(q_vec: dict[str, float], card_concepts: tuple[str, ...]) -> float:
+        if not q_vec or not card_concepts:
+            return 0.0
+        weights = [1.0 if idx == 0 else 0.65 for idx in range(len(card_concepts))]
+        dot = sum(q_vec.get(c, 0.0) * w for c, w in zip(card_concepts, weights))
+        if dot <= 0.0:
+            return 0.0
+        q_norm = math.sqrt(sum(v * v for v in q_vec.values()))
+        c_norm = math.sqrt(sum(w * w for w in weights))
+        return dot / max(1e-6, q_norm * c_norm)
+
+    @staticmethod
+    def _cross_pair_boost(q_vec: dict[str, float], card_id: str) -> float:
+        boost = 0.0
+        for ca, cb, target_id, val in CROSS_CONCEPT_INTERACTIONS:
+            if target_id == card_id and q_vec.get(ca, 0.0) > 0.0 and q_vec.get(cb, 0.0) > 0.0:
+                boost = max(boost, val)
+        return boost
+
+    @staticmethod
+    def _bm25_score(
+        q_terms: tuple[str, ...],
+        doc_terms: tuple[str, ...],
+        idf: dict[str, float],
+        avg_dl: float,
+    ) -> float:
+        if not q_terms or not doc_terms:
+            return 0.0
+        tf_map: dict[str, int] = {}
+        for t in doc_terms:
+            tf_map[t] = tf_map.get(t, 0) + 1
+        dl = len(doc_terms)
+        k1, b = 1.5, 0.75
+        score = 0.0
+        for qt in set(q_terms):
+            tf = tf_map.get(qt, 0)
+            if tf <= 0:
+                continue
+            term_idf = idf.get(qt, 0.5)
+            denom = tf + k1 * (1.0 - b + b * (dl / avg_dl))
+            score += term_idf * (tf * (k1 + 1.0)) / denom
+        return score
+
+    @classmethod
+    def match_action_triggered_cards(cls, ctx: TranscriptWindowContext) -> list[RuleCard]:
+        if not ctx.current_turn_tool_calls:
+            return []
+        cards = load_all_cards()
+        triggered: list[RuleCard] = []
+        seen_ids = set(ctx.active_card_ids)
+
+        for tc in ctx.current_turn_tool_calls[-8:]:
+            tname = str(tc.get("name") or "")
+            args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+            path_val = str(args.get("Path") or "").strip('"').lower()
+            blob = " ".join(str(v) for v in args.values()).lower()[:4000]
+
+            for card in cards:
+                if card.pinned or card.card_id in seen_ids or not card.tools:
+                    continue
+                if tname not in card.tools:
+                    continue
+                path_hit = bool(card.paths) and any(
+                    (path_val.endswith(p.lower()) if p.startswith(".") else p.lower() in path_val)
+                    for p in card.paths
+                )
+                code_hit = bool(card.code) and any(tok.lower() in blob for tok in card.code)
+                if path_hit or code_hit:
+                    triggered.append(card)
+                    seen_ids.add(card.card_id)
+        return triggered
+
+    @staticmethod
+    def format_card(card: RuleCard) -> str:
+        return f"[CARD:{card.card_id}] {card.body}"

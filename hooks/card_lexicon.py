@@ -1,0 +1,240 @@
+"""
+Multilingual (EN/RU/HE) semantic concept lexicon, stopword set, and cross-concept
+interaction weights for the zero-dependency hybrid card retriever.
+"""
+from __future__ import annotations
+
+import re
+
+GENERIC_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "that", "this", "from", "into", "when", "what", "where", "which",
+        "have", "has", "had", "will", "would", "could", "should", "can", "are", "was", "were", "been",
+        "all", "any", "some", "more", "most", "only", "just", "also", "than", "then", "now", "here",
+        "there", "search", "continue", "resume", "agent", "agents", "make", "made", "use", "using",
+        "need", "want", "like", "check", "please", "code", "file", "files", "project",
+        "\u044d\u0442\u043e", "\u043a\u0430\u043a", "\u0447\u0442\u043e", "\u0434\u043b\u044f",
+        "\u0432\u0441\u0435", "\u0432\u0441\u0451", "\u0438\u043b\u0438", "\u0442\u0430\u043c",
+        "\u0442\u0443\u0442", "\u0435\u0441\u043b\u0438", "\u043d\u0430\u0434\u043e",
+        "\u043f\u043e\u0438\u0441\u043a", "\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439",
+        "\u0430\u0433\u0435\u043d\u0442", "\u0430\u0433\u0435\u043d\u0442\u044b", "\u0444\u0430\u0439\u043b",
+        "\u043a\u043e\u0434", "\u0435\u0449\u0435", "\u0435\u0449\u0451", "\u0443\u0436\u0435",
+    }
+)
+
+INLINE_NEGATED_POLL_RE = re.compile(
+    r"`[^`\n]{1,80}`|\b(?:without|no|zero|avoid)\s+(?:[a-z_-]+\s+){0,2}(?:poll(?:ing)?|magic)\b|"
+    r"\b\u0431\u0435\u0437\s+(?:[\u0430-\u044f\u0451_-]+\s+){0,2}\u043f\u043e\u043b\u043b\u0438\u043d\u0433\w*\b",
+    re.IGNORECASE,
+)
+
+TECHNICAL_SUBSTANCE_RE = re.compile(
+    r"(?:"
+    r"\b(?:api|db|sql|http|tcp|udp|tls|ssl|jwt|oauth|x509|crl|css|html|dom|ui|ux|json|yaml|ast|"
+    r"async|await|thread|mutex|lock|lease|queue|worker|cache|redis|postgres|mongo|docker|nginx|"
+    r"ssh|vpn|proxy|socks5?|index|query|latency|throughput|memory|cpu|gpu|schema|migration|"
+    r"endpoint|service|daemon|cron|webhook|class|module|bug|error|crash|race|deadlock|"
+    r"refactor|architect|deploy|compile|build|benchmark|token|model|dataset|audit|vulnerability)\b|"
+    r"\.(?:py|js|ts|tsx|jsx|html|css|scss|go|rs|java|cpp|sql|sh|yml|yaml|json|toml|md)\b|"
+    r"\b(?:\u0441\u0435\u0440\u0432\u0435\u0440\w*|\u0431\u0430\u0437[\u0430\u0443\u0435\u044b]|"
+    r"\u0437\u0430\u043f\u0440\u043e\u0441\w*|\u0432\u043e\u0440\u043a\u0435\u0440\w*|\u043e\u0447\u0435\u0440\u0435\u0434\w*|"
+    r"\u043a[\u044d\u0435]\u0448\w*|\u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\w*|\u0431\u0430\u0433\w*|"
+    r"\u043e\u0448\u0438\u0431\u043a\w*|\u0434\u0430\u0448\u0431\u043e\u0440\u0434\w*|\u0432[\u0435\u0451]\u0440\u0441\u0442\u043a\w*|"
+    r"\u0441\u043a\u0440\u0430\u043f\w*|\u043f\u0440\u043e\u043a\u0441\u0438|\u0434\u0435\u043f\u043b\u043e\w*|"
+    r"\u043c\u0438\u0433\u0440\u0430\u0446\w*|\u0430\u0432\u0442\u043e\u0440\u0438\u0437\u0430\u0446\w*)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
+    "causal_bug": re.compile(
+        r"\b(?:bug|fix|broken|crash\w*|fail\w*|traceback|exception|stack\s*trace|hang\w*|freeze\w*|"
+        r"50[0234]|40[01349]|collision|conflict|desync|mismatch|corrupt\w*|"
+        r"\u0431\u0430\u0433\w*|\u043e\u0448\u0438\u0431\u043a\w*|\u043f\u043e\u0447\u0438\u043d\w*|"
+        r"\u0438\u0441\u043f\u0440\u0430\u0432\w*|\u0441\u043b\u043e\u043c\u0430\u043b\w*|\u0443\u043f\u0430\u043b\w*|"
+        r"\u043f\u0430\u0434\u0430\u0435\u0442|\u043d\u0435\s+\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442|\u0437\u0430\u0432\u0438\u0441\w*|"
+        r"\u05ea\u05e7\u05dc\u05d4|\u05e9\u05d2\u05d9\u05d0\u05d4|\u05dc\u05d0\s+\u05e2\u05d5\u05d1\u05d3)\b",
+        re.IGNORECASE,
+    ),
+    "recurring_bug": re.compile(
+        r"(?:\b(?:yet\s+again|still\s+(?:broken|failing|happening|crashing)|keeps?\s+(?:happening|failing|breaking|recurring)|"
+        r"same\s+(?:error|bug|issue|crash)\s+(?:again|still)|(?:2|3|4|two|three)\s+times\b[^\n]{0,50}\b(?:fix|bug|error|broken))|"
+        r"\u0441\u043a\u043e\u043b\u044c\u043a\u043e\s+(?:\u043c\u043e\u0436\u043d\u043e|\u0440\u0430\u0437)\b[^\n]{0,45}\u0447\u0438\u043d|"
+        r"\b(?:\u0434\u0432\u0430|\u0442\u0440\u0438|[234])\s+\u0440\u0430\u0437\u0430\b[^\n]{0,60}(?:\u043e\u0448\u0438\u0431\u043a|\u0447\u0438\u043d\u0438\u043b|\u0438\u0441\u043f\u0440\u0430\u0432)|"
+        r"\u0442\u0430\s+\u0436[\u0435\u0430]\s+(?:\u0441\u0430\u043c\u0430\u044f\s+)?\u043e\u0448\u0438\u0431\u043a\u0430|"
+        r"\b(?:\u043e\u043f\u044f\u0442\u044c|\u0441\u043d\u043e\u0432\u0430)\s+(?:\u0442\u0430\s+\u0436\u0435|\u0441\u043b\u043e\u043c\u0430\u043b|\u0443\u043f\u0430\u043b|\u0432\u044b\u043b\u0435\u0437)|"
+        r"\u05e9\u05d5\u05d1\s+\u05d0\u05d5\u05ea\u05d4\s+\u05e9\u05d2\u05d9\u05d0\u05d4)",
+        re.IGNORECASE,
+    ),
+    "architecture": re.compile(
+        r"\b(?:architect\w*|refactor\w*|migrat\w*|overhaul|pipeline|distributed|"
+        r"design\s+and\s+(?:build|implement|ship)|"
+        r"\u0441\u043f\u0440\u043e\u0435\u043a\u0442\u0438\u0440\w*|\u0440\u0435\u0444\u0430\u043a\u0442\u043e\u0440\w*|"
+        r"\u043f\u0435\u0440\u0435\u043f\u0438\u0448\w*|\u0441\u043c\u0438\u0433\u0440\u0438\u0440\w*)\b",
+        re.IGNORECASE,
+    ),
+    "concurrency_locks": re.compile(
+        r"\b(?:race\s+condition|deadlock|toctou|select_for_update|atomic|lease|cas\s+fenc\w*|idempoten\w*|"
+        r"\u0433\u043e\u043d\u043a\w+|\u0434\u0435\u0434\u043b\u043e\u043a\w*|\u0442\u0440\u0430\u043d\u0437\u0430\u043a\u0446\w*)\b",
+        re.IGNORECASE,
+    ),
+    "media_parity": re.compile(
+        r"\b(?:heic|heif|avif|upload\s+format\w*|extension\s+whitelist|mime\s+sniff\w*|sips|pillow-heif)\b",
+        re.IGNORECASE,
+    ),
+    "scraping_crawl": re.compile(
+        r"\b(?:scraper\w*|scraping|crawler\w*|crawling|spider|harvest\w*|collector\w*|fetcher\w*|"
+        r"monitor\w+\s+(?:posts|accounts|profiles|channels)|watcher|"
+        r"\u0441\u043a\u0440\u0430\u043f\w*|\u043f\u0430\u0440\u0441\u0435\u0440\w*|\u043e\u0431\u0445\u043e\u0434\w*)\b",
+        re.IGNORECASE,
+    ),
+    "rate_limit_ban": re.compile(
+        r"\b(?:ban|banned|banning|anti[- ]?ban|rate[- ]?limit\w*|throttl\w*|429|login[- ]?wall\w*|"
+        r"ip[- ]?block\w*|blocked\s+after|jitter|backoff|"
+        r"\u0431\u0430\u043d|\u0437\u0430\u0431\u0430\u043d\w*|\u0431\u0435\u0437\s+\u0431\u0430\u043d\w*|"
+        r"\u0440\u0435\u0439\u0442[- ]?\u043b\u0438\u043c\u0438\u0442\w*)\b",
+        re.IGNORECASE,
+    ),
+    "proxy_pool": re.compile(
+        r"\b(?:socks5?|proxy\s+pool|multi[- ]?exit|gluetun|mullvad|exit\s+ips?|vpn\s+configs?|worker\s+pool|"
+        r"\u043f\u0443\u043b\w*\s+(?:\u043f\u0440\u043e\u043a\u0441\u0438|socks|ip|\u0432\u044b\u0445\u043e\u0434\w*)|"
+        r"\u043a\u043e\u043d\u0444\u0438\u0433\w*\s+\u0432\u043f\u043d\w*)\b",
+        re.IGNORECASE,
+    ),
+    "queue_cooldown": re.compile(
+        r"(?:\b(?:scheduler|interval_hours|cooldown|re-?check\s+interval|sit(?:s|ting)?\s+(?:idle\s+|and\s+)?wait\w*|"
+        r"idle\s+for\s+\d*\s*hours|do(?:ing)?\s+nothing\s+for\s+\d+\s+hours|sleep(?:s|ing)?\s+for\s+\d+\s+hours)\b|"
+        r"\b(?:\u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b\w*|\u043a\u0443\u043b\u0434\u0430\u0443\w*|"
+        r"\u0440\u0430\u0441\u043f\u0438\u0441\u0430\u043d\u0438\w*|\u0441\u0438\u0434\u0438\u0442\s+\u0438\s+\u0436\u0434[\u0435\u0451]\u0442|"
+        r"\u0441\u043a\u043e\u043b\u044c\u043a\u043e\s+(?:\u043e\u043d\s+)?\u0436\u0434[\u0435\u0451]\u0442|"
+        r"\u043c\u0438\u043d\u0438\u043c\u0430\u043b\u044c\u043d\w+\s+\u043f\u0440\u043e\u043c\u0435\u0436\u0443\w*)\b)",
+        re.IGNORECASE,
+    ),
+    "bottleneck_challenge": re.compile(
+        r"(?:\bwhy\b[^\n?]{0,55}\b(?:(?:one|single|1)\s+(?:ip|exit|worker|proxy|thread)|sequential\w*|n\+1)|"
+        r"\bhow\s+many\b[^\n?]{0,55}\b(?:vpn|proxies|socks\d*|exits?|configs?|workers?)\b[^\n?]{0,30}\bhave\b|"
+        r"\b\u0432\s+\u0441\u043c\u044b\u0441\u043b\u0435\b[^\n.!?]{0,55}\b(?:\u043e\u0434\u043d\u043e\u043c|\u043e\u0434\u0438\u043d|\u043d\u0435\u043b\u044c\u0437\u044f)\b|"
+        r"\u0441\u043a\u043e\u043b\u044c\u043a\u043e[^\n?]{0,55}(?:\u043a\u043e\u043d\u0444\u0438\u0433|\u0432\u043f\u043d|vpn|\u043f\u0440\u043e\u043a\u0441\u0438|\u0432\u044b\u0445\u043e\u0434)|"
+        r"\b(?:\u043f\u043e\u0447\u0435\u043c\u0443|\u043d\u0430\u0445\u0443\u044f|\u0445\u0443\u043b\u0438)\b[^\n?]{0,55}\b(?:\u043d\u0430\s+\u043e\u0434\u043d\u043e\u043c|1\s*ip|\u043e\u0434\u0438\u043d\s+ip))",
+        re.IGNORECASE,
+    ),
+    "guard_lockout": re.compile(
+        r"(?:\b(?:circuit\s+breaker|kill[- ]?switch|lockout|auto[- ]?lock|quarantine|false\s+positives?|"
+        r"false\s+negatives?|updateguard|integrity\s+(?:guard|lock\w*|fail\w*|check|sweep)|"
+        r"(?:shut\s+down|disabled?|blocked?|locked?)\s+(?:every\s+|all\s+)?healthy)\b|"
+        r"\b(?:\u043b\u043e\u0436\u043d\w+\s+\u0441\u0440\u0430\u0431\u0430\u0442\w*|\u0444\u043e\u043b\u0441\s+\u043f\u043e\u0437\u0438\u0442\u0438\u0432\w*|"
+        r"\u0431\u0435\u0437\s+\u0443\u043f\u0443\u0449\u0435\u043d\w*|\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\w*|"
+        r"\u043d\u0435\s+\u0431\u043b\u043e\u043a\u0438\u0440\u0443\u0435\u0442|\u0440\u0430\u0437\u0431\u043b\u043e\u043a\u0438\u0440\w*|"
+        r"\u0438\u043d\u0442\u0435\u0433\u0440\u0438\u0442\u0438|\u043a\u0430\u0440\u0430\u043d\u0442\u0438\u043d\w*)\b)",
+        re.IGNORECASE,
+    ),
+    "cert_expiry_crl": re.compile(
+        r"\b(?:attestation|keybox|x\.?509|crl|ocsp|not_valid_after|not_after|revok\w*|suspended\s+cert\w*|"
+        r"expired\s+cert\w*|keep[- ]?data\s+upgrade|keeping\s+/data|"
+        r"\u0441\u0435\u0440\u0442\u0438\u0444\u0438\u043a\u0430\u0442\w*|\u043e\u0442\u043e\u0437\u0432\u0430\u043b\w*)\b",
+        re.IGNORECASE,
+    ),
+    "dashboard_ia": re.compile(
+        r"(?:\b(?:dashboard|admin\s+(?:panel|console|ui)|monitoring\s+(?:panel|ui|dashboard|page)|"
+        r"control\s+panel|status\s+page|kpi\s+cards?)\b|"
+        r"\bi\s+need\s+to\s+see\s*:|"
+        r"\b(?:\u0434\u0430\u0448\u0431\u043e\u0440\u0434\w*|\u0430\u0434\u043c\u0438\u043d\u043a\w*|"
+        r"\u043f\u0430\u043d\u0435\u043b\w*\s+(?:\u043c\u043e\u043d\u0438\u0442\u043e\u0440\u0438\u043d\u0433\w*|\u0443\u043f\u0440\u0430\u0432\u043b\u0435\u043d\w*)|"
+        r"\u043c\u043d\u0435\s+\u043d\u0430\u0434\u043e\s+\u0432\u0438\u0434\u0435\u0442\u044c\s*:?|"
+        r"\u05d3\u05e9\u05d1\u05d5\u05e8\u05d3)\b)",
+        re.IGNORECASE,
+    ),
+    "ui_viewport_hig": re.compile(
+        r"\b(?:redesign|css|tailwind|layout|modal|drawer|navbar|header|responsive|viewport|1440px|390px|"
+        r"retina|font-family|typography|button\s+alignment|stretched|squeezed|install\s+app\s+banner|"
+        r"mobile\s+banner|broken\s+proportions|"
+        r"\u0432[\u0435\u0451]\u0440\u0441\u0442\u043a\w*|\u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\w*|"
+        r"\u043c\u043e\u0434\u0430\u043b\u043a\w*|\u0448\u0440\u0438\u0444\u0442\w*|\u044d\u043a\u0440\u0430\u043d\w*|"
+        r"\u0440\u0430\u0441\u0442\u044f\u043d\u0443\w*|\u0443\u0436\u0430\u0442\w*|"
+        r"\u05e2\u05d9\u05e6\u05d5\u05d1|\u05de\u05e1\u05da)\b",
+        re.IGNORECASE,
+    ),
+    "web_form_combobox": re.compile(
+        r"\b(?:combobox|dropdown|dial[- ]?code|country\s+(?:code|picker|selector|field)|"
+        r"phone\s+(?:field|input|box)|split\s+phone|fill\s+out|job\s+application\w*|"
+        r"ats\s+form|greenhouse|ashby|lever|workday|"
+        r"\u0430\u043d\u043a\u0435\u0442\w*|\u0432\u0435\u0431-\u0444\u043e\u0440\u043c\w*|"
+        r"\u0437\u0430\u043f\u043e\u043b\u043d\w+\s+\u0444\u043e\u0440\u043c\w*|\u0432\u044b\u0431\u0440\u0430\u0442\u044c\s+\u0441\u0442\u0440\u0430\u043d\u0443|"
+        r"\u0442\u0435\u043b\u0435\u0444\u043e\u043d\s+\u0441\s+\u043a\u043e\u0434\u043e\u043c|\u043e\u0442\u043a\u043b\u0438\u043a\w*|\u0432\u0430\u043a\u0430\u043d\u0441\w*|"
+        r"\u05d8\u05d5\u05e4\u05e1|\u05e7\u05d9\u05d3\u05d5\u05de\u05ea)\b",
+        re.IGNORECASE,
+    ),
+    "browser_live_tabs": re.compile(
+        r"(?:\bhttps?://\S+|\blocalhost:\d{2,5}\b|\b127\.0\.0\.1:\d{2,5}\b|"
+        r"\b(?:open\s+in\s+(?:chrome|browser)|check\s+my\s+(?:mail|inbox|calendar)|on\s+linkedin)\b|"
+        r"\b(?:\u043e\u0442\u043a\u0440\u043e\u0439\s+\u0432\u043e?\s*(?:\u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435|chrome|\u0432\u043a\u043b\u0430\u0434\u043a\w*)|"
+        r"\u043f\u0440\u043e\u0432\u0435\u0440\u044c\s+\u043f\u043e\u0447\u0442\u0443)\b)",
+        re.IGNORECASE,
+    ),
+    "browser_challenge": re.compile(
+        r"(?:\b(?:don'?t\s+you\s+have|you\s+have)\s+(?:access\s+to\s+(?:the\s+)?(?:browser|chrome)|browser\s+access|chrome)\b|"
+        r"\bcan'?t\s+you\s+check\b[^\n?]{0,40}\b(?:browser|chrome)\b|"
+        r"\u0434\u043e\u0441\u0442\u0443\u043f\w*\s+\u043a\s+\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*\s+\u043d\u0435\u0442|"
+        r"\u043d\u0435\u0442\u0443?\s+\u0434\u043e\u0441\u0442\u0443\u043f\u0430\s+\u043a\u043e?\s+\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*)",
+        re.IGNORECASE,
+    ),
+    "human_chat_voice": re.compile(
+        r"(?:\b(?:draft|write|compose)\s+(?:a\s+|my\s+)?(?:quick\s+|short\s+|casual\s+)?(?:reply|response|message|dm|note)\b|"
+        r"\breply\s+to\s+(?:him|her|them|my\s+(?:colleague|teammate|manager|boss|client|recruiter))\b|"
+        r"\b(?:\u043d\u0430\u043f\u0438\u0448[\u0438\u0443]|\u043d\u0430\u043a\u0438\u0434\u0430\u0439|\u0441\u043e\u0441\u0442\u0430\u0432\u044c)"
+        r"\s+(?:[^\n.!?]{0,25}\s+)?(?:\u043e\u0442\u0432\u0435\u0442|\u0441\u043e\u043e\u0431\u0449\u0435\u043d\w*|\u0435\u043c\u0443|\u0435\u0439)\b|"
+        r"\b\u043e\u0442\u0432\u0435\u0442\u044c\s+(?:\u0435\u043c\u0443|\u0435\u0439|\u043a\u043e\u043b\u043b\u0435\u0433\w*|\u0440\u0435\u043a\u0440\u0443\u0442\u0435\u0440\w*)\b|"
+        r"\u05ea\u05db\u05ea\u05d5\u05d1\s+\u05dc\u05d5\s+\u05ea\u05e9\u05d5\u05d1\u05d4)",
+        re.IGNORECASE,
+    ),
+    "topology_clarity": re.compile(
+        r"(?:\b(?:makes?\s+no\s+sense|doesn'?t\s+make\s+sense|i\s+don'?t\s+(?:get|understand)\s+(?:it|this)|explain\s+clearly)\b|"
+        r"\byou\s+(?:just\s+)?said\b[\s\S]{1,120}?\b(?:and\s+now|but\s+now|how\s+can)\b|"
+        r"\b(?:\u043d\u0438\s*\u0445\u0443\u044f\s+\u043d\u0435\u0442?\s*\u043f\u043e\u043d\u044f\w*|"
+        r"\u043d\u0438\u0447\u0435\u0433\u043e\s+\u043d\u0435\u0442?\s*\u043f\u043e\u043d\u044f\w*|"
+        r"\u043f\u043e\u043d\u044f\u0442\u043d\u043e\s+\u043e\u0431\u044a\u044f\u0441\u043d\w*)\b|"
+        r"\u0442\u044b\s+(?:\u0436\u0435\s+)?\u0441\u043a\u0430\u0437\u0430\u043b\w*\b[\s\S]{1,120}?(?:\u043a\u0430\u043a\u0438\u0435\s+\u0442\u043e\u0433\u0434\u0430|\u0430\s+\u0442\u0435\u043f\u0435\u0440\u044c)|"
+        r"\u05dc\u05d0\s+\u05d4\u05d1\u05e0\u05ea\u05d9|\u05ea\u05e1\u05d1\u05d9\u05e8\s+\u05d1\u05e8\u05d5\u05e8)",
+        re.IGNORECASE,
+    ),
+    "prod_sink_signoff": re.compile(
+        r"(?:\bis\s+everything\s+(?:[a-z_-]+\s+){0,3}(?:working|ready|live|good|stable|wired)\b|"
+        r"\bcheck\s+how\s+everything\s+is\s+(?:progressing|going|running)\b|"
+        r"\b(?:can|may)\s+i\s+(?:hand\s+(?:this|it)\s+off|show\s+(?:my\s+)?(?:boss|manager|team|client))\b|"
+        r"\bgive\s+me\s+(?:an?\s+)?(?:username|id|record|sample)\s+to\s+(?:check|verify)\b[^\n.!?]{0,40}\b(?:prod\w*|db|api)\b|"
+        r"\b\u0432\u0441[\u0435\u0451]\s+(?:[\u0430-\u044f\u0451_-]+\s+){0,3}(?:\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442|\u0433\u043e\u0442\u043e\u0432\u043e|\u0441\u0442\u0430\u0431\u0438\u043b\u044c\u043d\u043e)\b[^\n]*\?|"
+        r"\b\u043f\u0440\u043e\u0432\u0435\u0440\u044c\s+\u043a\u0430\u043a\s+\u0432\u0441[\u0435\u0451]\s+(?:\u043f\u0440\u043e\u0434\u0432\u0438\u0433\u0430\u0435\u0442\u0441\u044f|\u0438\u0434[\u0435\u0451]\u0442)\b|"
+        r"\b\u043c\u043e\u0433\u0443\s+(?:\u043b\u0438\s+(?:\u044f\s+)?)?(?:\u043e\u0442\u0434\u0430\u0432\u0430\u0442\u044c|\u043f\u043e\u043a\u0430\u0437\u044b\u0432\u0430\u0442\u044c)\b|"
+        r"\b\u0434\u0430\u0439\s+(?:\u044e\u0437\u0435\u0440\u043d\u0435\u0439\u043c|\u043f\u0440\u0438\u043c\u0435\u0440|\u0437\u0430\u043f\u0438\u0441\u044c)\b[^\n.!?]{0,55}\b(?:\u043f\u0440\u043e\u0434\w*|\u0431\u0434|db|api)\b)",
+        re.IGNORECASE,
+    ),
+    "defensive_appsec": re.compile(
+        r"\b(?:cyber(?:security)?|appsec|cve|cwe|ghsa|owasp|vulnerabilit\w*|idor|sqli|ssrf|xss|"
+        r"security\s+(?:review|audit|model|dataset|benchmark|scanner|auditor)|"
+        r"\u043a\u0438\u0431\u0435\u0440\u0431\u0435\u0437\w*|\u0443\u044f\u0437\u0432\u0438\u043c\u043e\u0441\u0442\w*|"
+        r"\u0430\u0443\u0434\u0438\u0442\w*\s+\u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\w*)\b",
+        re.IGNORECASE,
+    ),
+    "chat_spinoff": re.compile(
+        r"(?:\b(?:create|start|open|spin\s+up|fork|spawn)\b[^\n.!?]{0,45}\b(?:new\s+|separate\s+)?(?:chat|conversation)\b|"
+        r"\bfork\s+(?:this|your|my|the)\s+(?:chat|conversation)\b|"
+        r"\b(?:\u0441\u043e\u0437\u0434\u0430\u0439|\u0437\u0430\u0432\u0435\u0434\u0438|\u0441\u0434\u0435\u043b\u0430\u0439)\b[^\n.!?]{0,50}\b(?:\u0447\u0430\u0442\w*|\u0434\u0438\u0430\u043b\u043e\u0433\w*|\u0444\u043e\u0440\u043a\b)|"
+        r"\b\u0444\u043e\u0440\u043a(?:\u043d\u0438)?\s+(?:\u0441\u0432\u043e[\u0435\u0439\u0451]\u0433?\u043e?\s+|\u044d\u0442\u043e\u0442\s+)?\u0447\u0430\u0442\w*)",
+        re.IGNORECASE,
+    ),
+}
+
+# Cross-encoder style pairwise concept interaction boosts: (concept_a, concept_b, target_card_id, boost)
+CROSS_CONCEPT_INTERACTIONS: tuple[tuple[str, str, str, float], ...] = (
+    ("scraping_crawl", "rate_limit_ban", "pool-scheduling-antiban", 0.55),
+    ("scraping_crawl", "proxy_pool", "pool-scheduling-antiban", 0.50),
+    ("rate_limit_ban", "queue_cooldown", "pool-scheduling-antiban", 0.50),
+    ("bottleneck_challenge", "proxy_pool", "bottleneck-immediate-wire", 0.55),
+    ("bottleneck_challenge", "proxy_pool", "pool-scheduling-antiban", 0.45),
+    ("guard_lockout", "cert_expiry_crl", "verifier-3state-hysteresis", 0.55),
+    ("guard_lockout", "causal_bug", "verifier-3state-hysteresis", 0.40),
+    ("dashboard_ia", "topology_clarity", "ui-dashboard-ia", 0.50),
+    ("dashboard_ia", "ui_viewport_hig", "ui-preserve-proportions-qa", 0.35),
+    ("web_form_combobox", "browser_live_tabs", "web-form-combobox-phone", 0.45),
+    ("recurring_bug", "causal_bug", "recurring-failure-ssot", 0.55),
+)

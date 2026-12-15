@@ -1,8 +1,8 @@
 {
   "name": "senior-standards",
   "displayName": "Senior Standards",
-  "version": "4.9.3",
-  "description": "Frontier Principal Architecture, Causal Falsification, OWASP Top 10+ Security & Apple UX cognitive engine: multi-hypothesis root-cause falsification, full Single-Source-of-Truth equivalence-class sweeps, compiler-grade AST/signature/vulnerability verification, and dual-viewport Retina self-QA.",
+  "version": "5.0.0",
+  "description": "Progressive rule-card retriever and deterministic AST/security/DOM verification hooks for Google Antigravity (~1.4k-token cached core, BM25 + semantic concept card routing with multi-turn deduplication, and zero-dependency Python stdlib checks).",
   "logo": "assets/logo.svg",
   "author": {
     "name": "isaev4lex",
@@ -11,8 +11,8 @@
   "homepage": "https://github.com/isaev4lex/antigravity-senior-standards",
   "repository": "https://github.com/isaev4lex/antigravity-senior-standards",
   "suggestedPrompts": [
-    "Falsify competing root-cause hypotheses against live ground truth and fix the full equivalence class on Pass 1",
-    "Design and ship this feature with full concurrency safety, OWASP Top 10 hardening, and negative resilience tests",
-    "Redesign this interface to Apple-grade adaptive UX across 1440px desktop and 390px mobile with zero geometry defects"
+    "Diagnose this bug by testing two competing root-cause hypotheses against live evidence and fixing all sibling callers",
+    "Implement this service with bounded timeouts, concurrency safety, parameterized queries, and scoped tests",
+    "Update this UI layout preserving existing typography and proportions, and verify desktop (1440px) and mobile (390px) viewports"
   ]
 }

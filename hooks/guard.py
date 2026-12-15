@@ -16,6 +16,7 @@ License: Apache-2.0
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from typing import Any
@@ -27,6 +28,7 @@ if HOOKS_DIR not in sys.path:
 from ai_footprint_policy import AiFootprintPolicy
 from ast_security_scanner import AstAndVulnerabilityScanner
 from browser_workflow_policy import BrowserAndWorkspacePolicy
+from card_retriever import CardRetriever
 from dialogue_policy import DialoguePolicy
 from file_policy import FileAuthoringPolicy
 from hallucination_guard import LongFileReadGuard
@@ -184,6 +186,50 @@ class GuardDispatcher:
             current = current.replace(target, replacement)
         return (original, current, touched)
 
+    STOP_GATE_TO_CARD: tuple[tuple[str, str], ...] = (
+        ("VISUAL QA GATE", "ui-preserve-proportions-qa"),
+        ("CRITICAL GUARD ADVERSARIAL AUDIT GATE", "verifier-3state-hysteresis"),
+        ("UI SEARCH EXHAUSTION GATE", "browser-live-verification"),
+        ("POST-SUBMIT CONFIRMATION GATE", "web-form-combobox-phone"),
+    )
+
+    @classmethod
+    def run_stop(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        result = TurnCompletionGate.evaluate_stop(payload)
+        if result.get("decision") == "continue":
+            cls.audit_stop_card_miss(payload, str(result.get("reason") or ""))
+        return result
+
+    @classmethod
+    def audit_stop_card_miss(cls, payload: dict[str, Any], reason: str) -> dict[str, Any] | None:
+        matched_card = ""
+        matched_gate = ""
+        for gate_tag, card_id in cls.STOP_GATE_TO_CARD:
+            if gate_tag in reason:
+                matched_gate = gate_tag
+                matched_card = card_id
+                break
+        if not matched_card:
+            return None
+        transcript_path = str(payload.get("transcriptPath") or "").strip()
+        ctx = CardRetriever.inspect_transcript_window(transcript_path)
+        if matched_card in ctx.active_card_ids:
+            return None
+        record = {
+            "missed_card": matched_card,
+            "gate": matched_gate,
+            "lastUserInput": str(payload.get("lastUserInput") or "")[:300],
+            "recent_files": ctx.recent_files,
+        }
+        miss_log = os.environ.get("SENIOR_STANDARDS_MISS_LOG", "").strip()
+        if miss_log and not os.path.islink(miss_log):
+            try:
+                with open(miss_log, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
+        return record
+
     @classmethod
     def dispatch(cls, mode: str) -> None:
         payload = HookPayloadReader.read_stdin()
@@ -195,7 +241,7 @@ class GuardDispatcher:
             elif mode == "post-invocation":
                 HookPayloadReader.emit({})
             elif mode == "stop":
-                HookPayloadReader.emit(TurnCompletionGate.evaluate_stop(payload))
+                HookPayloadReader.emit(cls.run_stop(payload))
             else:
                 HookPayloadReader.emit({"decision": "allow"})
         except Exception:

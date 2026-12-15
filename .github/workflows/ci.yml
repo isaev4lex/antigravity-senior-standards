@@ -52,6 +52,7 @@ jobs:
           test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/plugin.json"
           test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/hooks.json"
           test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/rules/AGENTS.md"
+          test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/cards/core-kernel.md"
           test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/scripts/guard.py"
           HOME="${FAKE_HOME}" ./uninstall.sh
           test ! -d "${FAKE_HOME}/.gemini/config/plugins/senior-standards"
@@ -72,6 +73,7 @@ jobs:
               (Join-Path $PluginDir "plugin.json"),
               (Join-Path $PluginDir "hooks.json"),
               (Join-Path $PluginDir "rules\AGENTS.md"),
+              (Join-Path $PluginDir "cards\core-kernel.md"),
               (Join-Path $PluginDir "scripts\guard.py")
             )) {
               if (-not (Test-Path $f)) { throw "Missing installed file: $f" }
