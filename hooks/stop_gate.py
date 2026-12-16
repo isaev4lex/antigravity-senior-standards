@@ -21,6 +21,7 @@ from infra_security_policy import InfraSecurityPolicy
 from models import has_completed_workflow_finish, is_background_worker_agent, is_user_turn_boundary
 from root_cause_policy import MANDATE_TAG, RootCausePolicy
 from slash_command_router import SlashCommandAutoRouter
+from task_watchdog_policy import BackgroundTaskWatchdogPolicy
 from visual_qa_verifier import VisualAndReplyVerifier
 
 MAX_TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024
@@ -106,22 +107,16 @@ class TurnCompletionGate:
     def evaluate_stop(cls, payload: dict[str, Any]) -> dict[str, Any]:
         if payload.get("terminationReason") != "NO_TOOL_CALL":
             return {"decision": "allow"}
-        if not payload.get("fullyIdle", True):
-            return {"decision": "allow"}
-
         transcript_path = str(payload.get("transcriptPath") or "").strip()
         if not transcript_path:
             return {"decision": "allow"}
-
         expanded = os.path.expanduser(transcript_path)
         if not cls._is_safe_regular_file(expanded):
             return {"decision": "allow"}
-
         turn_steps = cls._read_current_turn_steps(expanded)
-        if not turn_steps:
-            return {"decision": "allow"}
-
-        if has_completed_workflow_finish(turn_steps):
+        if not payload.get("fullyIdle", True):
+            return BackgroundTaskWatchdogPolicy.evaluate_while_busy(payload, turn_steps) or {"decision": "allow"}
+        if not turn_steps or has_completed_workflow_finish(turn_steps):
             return {"decision": "allow"}
 
         raw_user_input = str(payload.get("lastUserInput") or "")

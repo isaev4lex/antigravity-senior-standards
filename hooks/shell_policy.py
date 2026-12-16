@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from models import GateVerdict
+from task_watchdog_policy import BackgroundTaskWatchdogPolicy
 
 DATA_HEREDOC_RE = re.compile(
     r"\b(?:cat|tee|python3?|node|perl|ruby)\b[^\n;|&]*<<-?\s*(?:'([^']+)'|\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))[^\n]*\n.*?\n\s*(?:\1|\2|\3)(?:\n|$)",
@@ -322,6 +323,7 @@ class ShellCommandPolicy:
                 )
 
         return cls._evaluate_local_and_browser_guards(
+            command_line=command_line,
             sanitized=sanitized,
             shell_surface=shell_surface,
             user_lower=last_user_input.lower(),
@@ -334,6 +336,7 @@ class ShellCommandPolicy:
     def _evaluate_local_and_browser_guards(
         cls,
         *,
+        command_line: str,
         sanitized: str,
         shell_surface: str,
         user_lower: str,
@@ -406,14 +409,32 @@ class ShellCommandPolicy:
                 )
 
         if isinstance(args, dict):
-            return cls._apply_watchdog_timeout(args, shell_surface, user_lower)
+            return cls._apply_watchdog_and_ssh_overwrites(
+                command_line=command_line,
+                args=args,
+                shell_surface=shell_surface,
+                user_lower=user_lower,
+            )
 
         return GateVerdict(True)
 
     @staticmethod
-    def _apply_watchdog_timeout(
-        args: dict[str, Any], shell_surface: str, user_lower: str
+    def _apply_watchdog_and_ssh_overwrites(
+        *,
+        command_line: str,
+        args: dict[str, Any],
+        shell_surface: str,
+        user_lower: str,
     ) -> GateVerdict:
+        overwrites: dict[str, Any] = {}
+        rewritten_ssh = BackgroundTaskWatchdogPolicy.ensure_ssh_keepalive(
+            command_line,
+            shell_surface,
+            (HEREDOC_RE, INLINE_SCRIPT_ARG_RE, BENIGN_QUOTED_ARG_RE),
+        )
+        if rewritten_ssh:
+            overwrites["CommandLine"] = rewritten_ssh
+
         is_daemon = args.get("IsDaemon") is True or str(args.get("IsDaemon") or "").lower() == "true"
         raw_timeout = args.get("NotificationTimeoutSeconds")
         try:
@@ -425,21 +446,20 @@ class ShellCommandPolicy:
             if timeout_val > MAX_HANG_WATCHDOG_SECONDS or (
                 timeout_val <= 0 and HANG_PRONE_CMD_RE.search(shell_surface)
             ):
-                return GateVerdict(
-                    True,
-                    overwrite={"NotificationTimeoutSeconds": DEFAULT_HANG_WATCHDOG_SECONDS},
-                )
-        return GateVerdict(True)
+                overwrites["NotificationTimeoutSeconds"] = DEFAULT_HANG_WATCHDOG_SECONDS
+        return GateVerdict(True, overwrite=overwrites or None)
 
     @classmethod
     def evaluate_schedule(cls, args: dict[str, Any], last_user_input: str = "") -> GateVerdict:
-        del args
+        if BackgroundTaskWatchdogPolicy.is_valid_task_watchdog_schedule(args):
+            return GateVerdict(True)
         user_lower = last_user_input.lower()
         if not any(tok in user_lower for tok in SCHEDULE_OPT_IN_TOKENS):
             return GateVerdict(
                 False,
                 "ZOMBIE TASK GATE: Never create autonomous background timers or recurring crons via "
-                "'schedule' unless the user explicitly asked for a schedule/timer/reminder.",
+                "'schedule' unless the user explicitly asked for a schedule/timer/reminder (one-shot "
+                "DurationSeconds <= 120s watchdogs with TimerCondition='<taskId>' are allowed).",
             )
         return GateVerdict(True)
 

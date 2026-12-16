@@ -73,6 +73,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "root_cause_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "slash_command_router.py"),
             os.path.join(PLUGIN_DIR, "hooks", "stop_gate.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "task_watchdog_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "visual_qa_verifier.py"),
             os.path.join(PLUGIN_DIR, "hooks", "guard.py"),
             os.path.join(PLUGIN_DIR, "scripts", "guard.py"),
@@ -907,6 +908,131 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                     os.environ.pop("SENIOR_STANDARDS_MISS_LOG", None)
                 else:
                     os.environ["SENIOR_STANDARDS_MISS_LOG"] = old_env
+
+    def test_ssh_keepalive_autoinjection_and_background_task_watchdog_gate(self) -> None:
+        raw_chain = (
+            'python3 -m flake8 && \\\n'
+            'rsync -az -e "ssh -i $HOME/.ssh/vps -o ConnectTimeout=15" app/ deploy@198.51.100.20:/srv/app/ && \\\n'
+            'ssh -i "$HOME/.ssh/vps" -o ConnectTimeout=15 deploy@198.51.100.20 "sh /tmp/run_tests.sh"'
+        )
+        pre_out = GuardDispatcher.run_pre_tool(
+            {
+                "toolCall": {"name": "run_command", "args": {"CommandLine": raw_chain}},
+                "lastUserInput": "Run staging tests",
+            }
+        )
+        self.assertEqual(pre_out["decision"], "allow")
+        rewritten = pre_out["overwrite"]["CommandLine"]
+        self.assertEqual(rewritten.count("ServerAliveInterval=15"), 2)
+        self.assertEqual(pre_out["overwrite"]["NotificationTimeoutSeconds"], 90)
+
+        # Benign commit message or existing ServerAliveInterval is never touched
+        commit_out = GuardDispatcher.run_pre_tool(
+            {
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "git commit -m 'ssh timeout fix'"}},
+                "lastUserInput": "Commit",
+            }
+        )
+        self.assertNotIn("overwrite", commit_out)
+
+        # Bounded one-shot schedule watchdog with TimerCondition is allowed without user 'timer' keyword
+        self.assertTrue(
+            ShellCommandPolicy.evaluate_schedule(
+                {"DurationSeconds": 90, "TimerCondition": "conv-1/task-1955", "Prompt": "Watchdog check"},
+                "Prepare release",
+            ).allowed
+        )
+        self.assertFalse(
+            ShellCommandPolicy.evaluate_schedule(
+                {"DurationSeconds": 90, "TimerCondition": "never", "Prompt": "Unconditioned timer"},
+                "Prepare release",
+            ).allowed
+        )
+
+        # Stop-hook BACKGROUND TASK WATCHDOG GATE reproduces exact post-90s-wakeup dead-zone
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = os.path.join(tmp, "bg_watchdog.jsonl")
+            base_steps = [
+                {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Run full release gate"},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Starting test gate.",
+                    "tool_calls": [{"name": "run_command", "args": {"CommandLine": '"ssh srv test"'}}],
+                },
+                {
+                    "type": "GENERIC",
+                    "content": "Tool is running as a background task with task id: conv-1/task-1955\n",
+                },
+                {"type": "PLANNER_RESPONSE", "content": "Waiting for task-1955."},
+            ]
+            with open(tpath, "w", encoding="utf-8") as fh:
+                for s in base_steps:
+                    fh.write(json.dumps(s) + "\n")
+
+            # Initial backgrounding: built-in 90s NotificationTimeoutSeconds is still armed -> allow
+            r_init = TurnCompletionGate.evaluate_stop(
+                {"terminationReason": "NO_TOOL_CALL", "fullyIdle": False, "transcriptPath": tpath}
+            )
+            self.assertEqual(r_init["decision"], "allow")
+
+            # 90s wakeup fires -> agent checks status (RUNNING) and tries to sleep without schedule -> BLOCKED!
+            with open(tpath, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "SYSTEM_MESSAGE",
+                            "content": "[Message] timestamp=2026-12-16T09:01:03Z sender=conv-1/task-1955 priority=HIGH content=Background command is still running after 90s: ssh srv test",
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Checking task-1955.",
+                            "tool_calls": [{"name": "manage_task", "args": {"Action": '"status"', "TaskId": '"conv-1/task-1955"'}}],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "GENERIC", "content": "Task: conv-1/task-1955\nStatus: RUNNING\n"}) + "\n")
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Still running, waiting."}) + "\n")
+
+            r_unmonitored = TurnCompletionGate.evaluate_stop(
+                {"terminationReason": "NO_TOOL_CALL", "fullyIdle": False, "transcriptPath": tpath}
+            )
+            self.assertEqual(r_unmonitored["decision"], "continue")
+            self.assertIn("BACKGROUND TASK WATCHDOG GATE", r_unmonitored["reason"])
+
+            # Once schedule(DurationSeconds=90, TimerCondition='conv-1/task-1955') is armed -> allow!
+            with open(tpath, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Arming 90s watchdog.",
+                            "tool_calls": [
+                                {
+                                    "name": "schedule",
+                                    "args": {
+                                        "DurationSeconds": 90,
+                                        "TimerCondition": '"conv-1/task-1955"',
+                                        "Prompt": '"Watchdog check on task-1955"',
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "GENERIC", "status": "DONE", "content": "Scheduled."}) + "\n")
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Watchdog armed, waiting."}) + "\n")
+
+            r_armed = TurnCompletionGate.evaluate_stop(
+                {"terminationReason": "NO_TOOL_CALL", "fullyIdle": False, "transcriptPath": tpath}
+            )
+            self.assertEqual(r_armed["decision"], "allow")
 
 
 if __name__ == "__main__":
