@@ -57,6 +57,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "models.py"),
             os.path.join(PLUGIN_DIR, "hooks", "ai_footprint_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "dialogue_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "evidence_coverage_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "signature_verifier.py"),
             os.path.join(PLUGIN_DIR, "hooks", "hallucination_guard.py"),
             os.path.join(PLUGIN_DIR, "hooks", "shell_policy.py"),
@@ -785,8 +786,8 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         from root_cause_policy import RootCausePolicy
 
         cards = load_all_cards()
-        self.assertEqual(len(cards), 16)
-        self.assertEqual(len({c.card_id for c in cards}), 16)
+        self.assertEqual(len(cards), 17)
+        self.assertEqual(len({c.card_id for c in cards}), 17)
 
         semantic_pairs = (
             ("Our collector gets blocked after fifty requests by login walls", "pool-scheduling-antiban"),
@@ -1033,6 +1034,47 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                 {"terminationReason": "NO_TOOL_CALL", "fullyIdle": False, "transcriptPath": tpath}
             )
             self.assertEqual(r_armed["decision"], "allow")
+
+    def test_evidence_coverage_gate_and_card_injection_is_not_a_task_wakeup(self) -> None:
+        from evidence_coverage_policy import EvidenceCoveragePolicy
+
+        def nav(route: str) -> dict[str, object]:
+            arg = json.dumps(json.dumps({"tabId": 1, "url": f"https://app.example.com{route}"}))
+            return {"name": "call_mcp_tool", "args": {"ToolName": '"chrome_navigate"', "Arguments": arg}}
+
+        hover = {"name": "call_mcp_tool", "args": {"ToolName": '"chrome_move_cursor"', "Arguments": json.dumps('{"tabId":1}')}}
+        edits = [{"name": "edit_file", "args": {"Path": f'"/srv/app/templates/page_{i}.html"'}} for i in range(12)]
+        claim = "\u0412\u0441\u0451 \u043f\u0440\u043e\u0432\u0435\u0440\u0435\u043d\u043e \u0432\u0436\u0438\u0432\u0443\u044e \u043d\u0430 1440px \u0438 390px."
+        steps = [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Speed up the site"},
+            {"type": "PLANNER_RESPONSE", "content": "Editing.", "tool_calls": edits},
+            {"type": "PLANNER_RESPONSE", "content": "Checking.", "tool_calls": [nav("/u/alice/"), hover]},
+            {"type": "PLANNER_RESPONSE", "content": claim},
+        ]
+        issue = EvidenceCoveragePolicy.verify(steps)
+        self.assertIn("EVIDENCE COVERAGE GATE", issue or "")
+
+        disclosed_text = claim + " \u041d\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u0435\u043d\u043e: /search/, /blinks/."
+        self.assertIsNone(EvidenceCoveragePolicy.verify(steps[:-1] + [{"type": "PLANNER_RESPONSE", "content": disclosed_text}]))
+
+        sweep: list[dict[str, object]] = []
+        for route in ("/u/alice/", "/p/abc12345def/", "/search/?q=x", "/blinks/"):
+            sweep.extend([nav(route), hover])
+        covered = steps[:2] + [{"type": "PLANNER_RESPONSE", "content": "Sweep.", "tool_calls": sweep}] + steps[-1:]
+        self.assertIsNone(EvidenceCoveragePolicy.verify(covered))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = os.path.join(tmp, "card_wakeup.jsonl")
+            with open(tpath, "w", encoding="utf-8") as fh:
+                for item in (
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Fix layout"},
+                    {"type": "PLANNER_RESPONSE", "content": "Editing styles.", "tool_calls": [{"name": "edit_file"}]},
+                    {"type": "GENERIC", "content": "Applied."},
+                    {"type": "SYSTEM_MESSAGE", "content": "Injected by a PreInvocation hook:\n[CARD:ui-preserve-proportions-qa] body"},
+                    {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "read_file"}]},
+                ):
+                    fh.write(json.dumps(item) + "\n")
+            self.assertTrue(DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath}).allowed)
 
 
 if __name__ == "__main__":

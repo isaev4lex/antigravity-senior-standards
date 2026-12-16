@@ -16,6 +16,7 @@ from browser_workflow_policy import (
 from campaign_policy import CampaignExecutionPolicy
 from codebase_scale_policy import CodebaseScalePolicy
 from dialogue_policy import DialoguePolicy
+from evidence_coverage_policy import EvidenceCoveragePolicy
 from hallucination_guard import CitationLinkVerifier
 from infra_security_policy import InfraSecurityPolicy
 from models import has_completed_workflow_finish, is_background_worker_agent, is_user_turn_boundary
@@ -212,6 +213,9 @@ class TurnCompletionGate:
             dual_issue = VisualAndReplyVerifier.verify_dual_viewport_qa(turn_steps, state.last_ui_edit_idx)
             if dual_issue:
                 return cls._continue_preserving_reply(dual_issue, turn_steps)
+        coverage_issue = None if (skip_verification or is_worker) else EvidenceCoveragePolicy.verify(turn_steps)
+        if coverage_issue:
+            return cls._continue_preserving_reply(coverage_issue, turn_steps)
 
         allow_persistent_daemon = any(p in last_user_input for p in cls.KEEP_DAEMON_OPT_IN_PHRASES)
         if not allow_persistent_daemon and state.last_daemon_start_idx is not None:

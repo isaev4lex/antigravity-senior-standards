@@ -215,6 +215,14 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"\u0430\u0443\u0434\u0438\u0442\w*\s+\u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\w*)\b",
         re.IGNORECASE,
     ),
+    "release_readiness": re.compile(
+        r"(?:\b(?:release[- ]ready|ready\s+for\s+(?:release|launch|production)|prepare\s+(?:\w+\s+){0,3}for\s+(?:release|launch)|"
+        r"pre[- ]?release|go[- ]live|launch\s+checklist|production\s+sign[- ]?off)\b|"
+        r"\u0440\u0435\u043b\u0438\u0437\w*|\u0433\u043e\u0442\u043e\u0432\w*\s+\u043a\s+(?:\u0437\u0430\u043f\u0443\u0441\u043a\u0443|\u043f\u0440\u043e\u0434\u0443)|"
+        r"\u0441\u043a\u043e\u043b\u044c\u043a\u043e\s+(?:\u0440\u0430\u0437\s+)?\u0442\u044b\s+(?:\u0435\u0449[\u0435\u0451]\s+)?\u0441\u043a\u0430\u0436\u0435\u0448\u044c|"
+        r"\u05e9\u05d7\u05e8\u05d5\u05e8)",
+        re.IGNORECASE,
+    ),
     "chat_spinoff": re.compile(
         r"(?:\b(?:create|start|open|spin\s+up|fork|spawn)\b[^\n.!?]{0,45}\b(?:new\s+|separate\s+)?(?:chat|conversation)\b|"
         r"\bfork\s+(?:this|your|my|the)\s+(?:chat|conversation)\b|"

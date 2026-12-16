@@ -618,8 +618,7 @@ class DialoguePolicy:
         return parsed[last_user_idx + 1 :] if last_user_idx >= 0 else parsed
 
     NON_TASK_SYSTEM_NOTICES = (
-        "[CHROME_SIDE_PANEL_CONTEXT]",
-        "[SENIOR_STANDARDS_",
+        "[CHROME_SIDE_PANEL_CONTEXT]", "[SENIOR_STANDARDS_", "[CARD:", "injected by a PreInvocation hook", "AUTO-SLASH [",
         "Stop hook blocked termination:",
         "Pre-tool hook",
         "Plan mode is off:",

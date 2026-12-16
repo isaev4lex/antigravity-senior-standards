@@ -68,6 +68,9 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
     PromptCase("en_direct", "You just said the endpoint returned 200 and now say port 443 is blocked - explain clearly", "topological-clarity"),
     PromptCase("en_direct", "Is everything working live in prod? Can I show my manager?", "end-to-end-sink-signoff"),
     PromptCase("en_direct", "Run an OWASP security audit for IDOR, SSRF, and SQLi vulnerabilities", "defensive-appsec-shield"),
+    PromptCase("en_direct", "Finish everything and prepare the web app for release this week", "release-readiness-audit"),
+    PromptCase("multilingual", "\u0417\u0430\u043a\u043e\u043d\u0447\u0438 \u0438 \u043f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u044c \u0441\u0430\u0439\u0442 \u043a \u0440\u0435\u043b\u0438\u0437\u0443", "release-readiness-audit"),
+    PromptCase("semantic", "\u0421\u043a\u043e\u043b\u044c\u043a\u043e \u0440\u0430\u0437 \u0442\u044b \u0441\u043a\u0430\u0436\u0435\u0448\u044c \u0447\u0442\u043e \u0432\u0441\u0451 \u0433\u043e\u0442\u043e\u0432\u043e, \u0430 \u044d\u043b\u0435\u043c\u0435\u043d\u0442\u044b \u043f\u0435\u0440\u0435\u043a\u0440\u044b\u0432\u0430\u044e\u0442\u0441\u044f?", "release-readiness-audit"),
     # 2. Semantic / zero-card-title-word-overlap cases (19)
     PromptCase("semantic", "Our collector gets blocked after fifty requests by login walls", "pool-scheduling-antiban"),
     PromptCase("semantic", "Workers finish 120 items in 2 hours and end up doing nothing for 10 hours", "pool-scheduling-antiban"),

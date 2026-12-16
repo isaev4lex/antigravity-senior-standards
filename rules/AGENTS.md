@@ -31,3 +31,4 @@ Specialized rules are stored as small cards (auto-injected when relevant or read
 - `end-to-end-sink-signoff`: Verifying automated traffic reaches the final downstream production sink.
 - `defensive-appsec-shield`: Defensive remediation terminology for AppSec/CVE analysis and datasets.
 - `conversation-spinoff`: Task-matched model selection & full context handoff when creating/forking chats.
+- `release-readiness-audit`: Route x role x viewport coverage ledger, per-route interaction/occlusion/timing checks & OWASP before any "ready" claim.
