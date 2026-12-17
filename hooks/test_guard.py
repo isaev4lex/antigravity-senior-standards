@@ -1247,6 +1247,20 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         ]
         self.assertIsNone(EvidenceCoveragePolicy.verify(be_steps))
 
+        from slash_command_router import SlashCommandAutoRouter
+        from turn_diff_tracker import is_project_ui_file
+
+        self.assertFalse(is_project_ui_file("/Users/dev/Downloads/service-api-documentation.html"))
+        self.assertFalse(is_project_ui_file("/srv/ops/service/docs/api-reference.html"))
+        self.assertTrue(is_project_ui_file("/srv/app/templates/docs.html"))
+        self.assertTrue(is_project_ui_file("/srv/app/modal.html"))
+        self.assertEqual(
+            SlashCommandAutoRouter.build_auto_slash_directives(
+                "Update one line", {}, latest_context_tokens=200000, active_skill_tags={"/compact"}
+            ),
+            [],
+        )
+
     def test_v6_ai_footprint_ast_aliases_and_binary_stream_pipes(self) -> None:
         from ai_footprint_policy import AiFootprintPolicy
 

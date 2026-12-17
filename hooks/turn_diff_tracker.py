@@ -23,6 +23,14 @@ UI_SCRIPT_EXTENSIONS = frozenset({".js", ".mjs", ".ts"})
 UI_DIR_SEGMENTS = frozenset(
     {"sidepanel", "popup", "content", "components", "pages", "views", "frontend", "ui", "templates", "static"}
 )
+APP_UI_DIR_SEGMENTS = frozenset(
+    {"sidepanel", "popup", "content", "components", "pages", "views", "frontend", "ui", "templates"}
+)
+STATIC_DOC_DIR_SEGMENTS = frozenset({"docs", "doc", "documentation", "downloads"})
+STATIC_DOC_HTML_RE = re.compile(
+    r"(?:^|[-_.])(?:docs?|documentation|api[-_]?docs?|changelog|readme|release[-_]?notes?)(?:[-_.]|$)",
+    re.IGNORECASE,
+)
 COMMENT_ONLY_CHECK_EXTS = frozenset({".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".css", ".scss"})
 C_COMMENT_OR_STR_RE = re.compile(
     r"""(?P<str>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"""
@@ -206,9 +214,13 @@ def is_project_ui_file(path: str) -> bool:
     base = os.path.basename(norm)
     if base.startswith("test_") or ".test." in base or ".spec." in base:
         return False
-    _, ext = os.path.splitext(norm)
+    stem, ext = os.path.splitext(base)
+    segments = set(norm.split("/"))
+    if ext in (".html", ".htm") and not (segments & APP_UI_DIR_SEGMENTS):
+        if (segments & STATIC_DOC_DIR_SEGMENTS) or STATIC_DOC_HTML_RE.search(stem):
+            return False
     return ext in VISUAL_UI_EXTENSIONS or (
-        ext in UI_SCRIPT_EXTENSIONS and bool(set(norm.split("/")) & UI_DIR_SEGMENTS)
+        ext in UI_SCRIPT_EXTENSIONS and bool(segments & UI_DIR_SEGMENTS)
     )
 
 

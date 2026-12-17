@@ -260,12 +260,15 @@ class SlashCommandAutoRouter:
         cls._route_orchestration_modes(user_input, explicit_cmds, is_career_search, payload, directives)
         cls._route_dynamic_installed_skills(user_input, explicit_cmds, payload, directives, active_skill_tags)
 
-        if latest_context_tokens >= COMPACT_ADVISORY_TOKEN_THRESHOLD and "compact" not in explicit_cmds:
+        if latest_context_tokens >= COMPACT_ADVISORY_TOKEN_THRESHOLD and not (
+            "compact" in explicit_cmds or "/compact" in (active_skill_tags or set())
+        ):
             directives.append(
-                "AUTO-SLASH [/compact CONTEXT DISCIPLINE]: Context usage exceeds 165K tokens. AUTOMATICALLY keep "
-                "the primary window lean by offloading multi-file reads, searches, and sub-verifications to isolated "
-                "'self' or 'research' subagents (Model='inherit') and let built-in auto-compaction run silently - "
-                "NEVER tell, suggest, or remind the user to run '/compact' or any other '/slash' command!"
+                "AUTO-SLASH [/compact CONTEXT DISCIPLINE]: Context usage exceeds 165K tokens. Keep the active "
+                "window lean via targeted line ranges on large files, concise command output, and zero redundant "
+                "re-reads (do NOT spawn long-running subagents for 1-3 file edits, which leaves the parent prompt "
+                "cache idle until eviction) while built-in auto-compaction runs silently - NEVER ask the user to "
+                "run '/compact' or any '/slash' command!"
             )
 
         return directives
