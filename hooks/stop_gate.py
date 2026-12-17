@@ -19,7 +19,7 @@ from dialogue_policy import DialoguePolicy
 from evidence_coverage_policy import EvidenceCoveragePolicy
 from hallucination_guard import CitationLinkVerifier
 from infra_security_policy import InfraSecurityPolicy
-from models import has_completed_workflow_finish, is_background_worker_agent, is_user_turn_boundary
+from models import has_completed_workflow_finish, is_background_worker_agent, is_user_turn_boundary, rehydrate_truncated_steps
 from root_cause_policy import MANDATE_TAG, RootCausePolicy
 from slash_command_router import SlashCommandAutoRouter
 from task_watchdog_policy import BackgroundTaskWatchdogPolicy
@@ -603,7 +603,8 @@ class TurnCompletionGate:
             if is_user_turn_boundary(obj):
                 last_user_pos = len(parsed_steps) - 1
 
-        return parsed_steps[last_user_pos + 1 :] if last_user_pos >= 0 else parsed_steps
+        turn = parsed_steps[last_user_pos + 1 :] if last_user_pos >= 0 else parsed_steps
+        return rehydrate_truncated_steps(turn, path)
 
     @staticmethod
     def _unwrap_args(raw_args: dict[str, Any]) -> dict[str, Any]:

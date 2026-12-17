@@ -7,4 +7,4 @@ code: []
 pinned: false
 checked_by: dialogue_policy
 ---
-IMMEDIATE EXECUTION & BOTTLENECK ELIMINATION MANDATE: The user is challenging an unutilized pool or single-resource (`W = 1`) bottleneck. Inspect available multi-exit SOCKS5/proxy pools, VPN configs, worker concurrency, and sibling-service patterns on the host, then WIRE AND VERIFY the multi-worker/multi-exit upgrade live IN THIS TURN. Never stop at `"Yes, 32 exits exist - should I wire it?"` and never leave `"if we wire pool X"` teasers unimplemented.
+IMMEDIATE EXECUTION & BOTTLENECK ELIMINATION MANDATE: The user is challenging an unused pool or single-resource (`W = 1`) bottleneck. Inspect the available multi-exit proxy/VPN pools, worker concurrency, and sibling-service patterns on the host. If the upgrade is reversible and confined to a service you own, wire and verify it live in this turn (no "should I wire it?" and no unimplemented "if we wire pool X" teasers). If it touches shared production hosts or another team's systems, present the concrete plan (worker count, pacing, egress check, rollback) and ask once.

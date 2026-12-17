@@ -728,9 +728,16 @@ class TestPortalSearchAndLiveProgressPolicies(unittest.TestCase):
             ):
                 tf.write(json.dumps(item) + "\n")
         try:
-            verdict = DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath})
-            self.assertFalse(verdict.allowed)
-            self.assertIn("DIALOGUE GATE", verdict.reason)
+            # Silent continuation after a task wakeup is allowed: blocking it cost a full re-invocation per hit
+            self.assertTrue(DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath}).allowed)
+            with open(tpath, "w", encoding="utf-8") as fh:
+                for item in (
+                    {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "read_file"}]},
+                ):
+                    fh.write(json.dumps(item) + "\n")
+            first_silent = DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath})
+            self.assertFalse(first_silent.allowed)
+            self.assertIn("DIALOGUE GATE", first_silent.reason)
             with open(tpath, "w", encoding="utf-8") as fh:
                 for item in (
                     {"type": "PLANNER_RESPONSE", "content": "Plan ready.", "tool_calls": [{"name": "exit_plan_mode"}]},
@@ -1075,6 +1082,32 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                 ):
                     fh.write(json.dumps(item) + "\n")
             self.assertTrue(DialoguePolicy.evaluate_pre_tool({"transcriptPath": tpath}).allowed)
+
+    def test_bare_continue_resumes_latest_task_and_truncated_fields_are_rehydrated(self) -> None:
+        from campaign_policy import CampaignExecutionPolicy
+        from models import rehydrate_truncated_steps
+
+        campaign = "Apply to every matching job non-stop on all portals until rate limited, 100 applications today"
+        cont = "\u041f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439"
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = os.path.join(tmp, "transcript.jsonl")
+
+            def write(prompts: list[str]) -> None:
+                with open(tpath, "w", encoding="utf-8") as fh:
+                    for p in prompts:
+                        fh.write(json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": p}) + "\n")
+
+            write([campaign, cont])
+            self.assertTrue(CampaignExecutionPolicy.is_active_exhaustive_session(cont, tpath))
+            write([campaign, "Audit our rule files and fix every contradiction you find in them", cont])
+            self.assertFalse(CampaignExecutionPolicy.is_active_exhaustive_session(cont, tpath))
+
+            full_reply = "Verified /u/a only. " + "x" * 3000 + " Not verified: /search/."
+            with open(os.path.join(tmp, "transcript_full.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 7, "type": "PLANNER_RESPONSE", "content": full_reply}) + "\n")
+            compact = [{"step_index": 7, "type": "PLANNER_RESPONSE", "content": full_reply[:2600], "truncated_fields": ["content"]}]
+            restored = rehydrate_truncated_steps(compact, tpath)
+            self.assertTrue(restored[0]["content"].endswith("Not verified: /search/."))
 
 
 if __name__ == "__main__":

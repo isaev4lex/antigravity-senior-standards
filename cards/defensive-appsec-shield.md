@@ -7,4 +7,4 @@ code: []
 pinned: false
 checked_by: ast_security_scanner
 ---
-DEFENSIVE APPSEC STREAMING SHIELD: Keep 100% of internal `<thought>`/`<thinking>` tokens, schemas, dataset specs, test names, and prose strictly in defensive software-engineering and remediation terminology (static/semantic code audit, CWE root-cause call-graph trace, authorization/lock boundary verification, before/after fix diff, negative boundary regression test, false-positive suppression). Omit red-team offense buzzwords, intrusion recipes, or live attack-string literals so cloud SSE safety classifiers never false-terminate legitimate defensive work.
+DEFENSIVE APPSEC STREAMING SHIELD: Frame AppSec work as remediation: trace the root cause through the call graph, verify the authorization and locking boundary, show the before/after fix diff, and add a negative regression test proving the hole stays closed. Use minimal inert test payloads only inside test files, and do not write weaponized exploit chains unless the task is explicitly scoped to authorized testing.

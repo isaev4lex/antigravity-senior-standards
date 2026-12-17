@@ -3,7 +3,7 @@ when: Debugging errors, crashes, HTTP 500/502/503/400/403/409 failures, tracebac
 concepts: causal_bug, concurrency_locks
 tools: [edit_file, write_file]
 paths: []
-code: ["Traceback", "Exception", "raise "]
+code: ["Traceback"]
 pinned: false
 checked_by: ast_security_scanner
 ---

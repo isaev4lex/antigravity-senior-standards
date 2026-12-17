@@ -290,7 +290,7 @@ class ShellCommandPolicy:
         from conversation_handoff_policy import ConversationHandoffPolicy
         from infra_security_policy import InfraSecurityPolicy
 
-        infra_verdict = InfraSecurityPolicy.evaluate_shell_command(command_line, last_user_input)
+        infra_verdict = InfraSecurityPolicy.evaluate_shell_command(DATA_HEREDOC_RE.sub("\n", command_line), last_user_input)
         if not infra_verdict.allowed:
             return infra_verdict
 

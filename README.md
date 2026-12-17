@@ -14,34 +14,34 @@ Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating 
 
 ```mermaid
 flowchart TD
-  L1["Every turn (System prompt)\nrules/AGENTS.md: ~1.4k-token cached core + 1-line card index"] --> L2
+  L1["Every turn (System prompt)\nrules/AGENTS.md: ~1.5k-token cached core + 1-line card index"] --> L2
   L2["Before reasoning (PreInvocation, invocationNum == 0)\nBM25 + 22-D concept & cross-pair retriever over cards/*.md\nEnriched with recent files & last error; deduplicated across sticky turns"] --> L3
   L3["Tool execution & mid-turn (PreToolUse + invocationNum >= 1)\nDeterministic code checks (0 tokens until broken)\n+ action-triggered cards matched on {tool, path, code}"] --> L4
   L4["Before finishing (Stop hook)\nAST call-signature, OWASP, async/transaction & DOM geometry checks\nRule text surfaced only on failure + optional miss audit log"]
 ```
 
-1. **Compact Cached Prefix (`rules/AGENTS.md` - `5,351` bytes / `~1,390` tokens):** Holds only invariants that apply to every turn (verify before guessing, full equivalence-class fixes, Act-vs-Confirm autonomy boundary, modular English-only code hygiene, OWASP baseline) plus a 1-line index of all domain cards (`cards/<id>.md`) so the model can also read any card directly on demand.
+1. **Compact Cached Prefix (`rules/AGENTS.md` - `5,837` bytes / `~1,516` tokens):** Holds only invariants that apply to every turn (verify before guessing, full equivalence-class fixes, Act-vs-Confirm autonomy boundary, modular English-only code hygiene, OWASP baseline) plus a 1-line index of all domain cards (`cards/<id>.md`) so the model can also read any card directly on demand.
 2. **Context-Aware Retriever (`PreInvocation`):** Builds a query from `lastUserInput`, `prev_user_input` (for short follow-ups like `"fix it"`), `recent_files`, and `last_error`. Scores domain cards in `< 2ms` using subword-aware `BM25` + a 22-dimensional multilingual (`EN/RU/HE`) concept vector + pairwise cross-concept interaction boosts (matching `"collector blocked after fifty requests"` to `pool-scheduling-antiban` with zero shared keywords). Tracks `[CARD:<id>]` and preloaded `SKILL.md` tags across the post-compaction window (`STICKY_USER_TURNS = 8`) so active cards are never stacked twice, while re-hydrating cleanly after context compaction (`CHECKPOINT`).
 3. **Zero-Token Code Checks & Mid-Turn Action Triggers (`PreToolUse` + `invocationNum >= 1`):** Rules checkable in code (blocking sync I/O inside `async def`, network/sleep inside `transaction.atomic()`, missing HTTP `timeout=`, `shell=True`/`eval`/SQLi/XSS, narrow upload whitelists omitting `.heic`, duplicate unchanged file reads, unrequested lockfile dumps) cost **0 prompt tokens** until broken. When an allowed tool enters a new domain mid-turn (e.g. `edit_file` on `.css` or `attestation.py`, or `chrome_select_option`), the matching card is injected once before the next model step.
-4. **Stop Verification & Miss Auditing (`Stop`):** Verifies Python call signatures, unresolved symbols/imports, `file:///` links, dual-viewport (`1440px` + `390px`) Retina UI QA on touched frontend files, and adversarial `principal-auditor` review on critical auth/cert/auto-lock guards. Setting `SENIOR_STANDARDS_MISS_LOG=/path/to/misses.jsonl` logs any `Stop` violation whose domain card was absent from that turn so new prompts can be added directly to the benchmark.
+4. **Stop Verification, Claim-vs-Evidence & Miss Auditing (`Stop`):** Reads the turn with truncated fields restored from `transcript_full.jsonl`. `EVIDENCE COVERAGE GATE` blocks replies claiming "verified live" or "release-ready" when browser evidence covers fewer routes and interactions than the edited UI surface, unless the reply lists what is not verified. `BACKGROUND TASK WATCHDOG GATE` requires a task-bound timer once a one-shot task timeout has fired. Verifies Python call signatures, unresolved symbols/imports, `file:///` links, dual-viewport (`1440px` + `390px`) Retina UI QA on touched frontend files, and adversarial `principal-auditor` review on critical auth/cert/auto-lock guards. Setting `SENIOR_STANDARDS_MISS_LOG=/path/to/misses.jsonl` logs any `Stop` violation whose domain card was absent from that turn so new prompts can be added directly to the benchmark.
 
 ---
 
 ## Measured Benchmark (`python3 scripts/benchmark.py`)
 
-Reproduce locally with `python3 scripts/benchmark.py --check` (`84` labeled prompts: `70` positive across EN/RU/HE, zero-keyword-overlap semantic phrasing, and context-dependent short follow-ups + `14` brittle-keyword traps such as `"continue"`, `"resume"`, `"search"`, `"all"`, `"agent"`, translations, and cold-email questions):
+Reproduce locally with `python3 scripts/benchmark.py --check` (`87` labeled prompts: `73` positive across EN/RU/HE, zero-keyword-overlap semantic phrasing, and context-dependent short follow-ups + `14` brittle-keyword traps such as `"continue"`, `"resume"`, `"search"`, `"all"`, `"agent"`, translations, and cold-email questions):
 
 | Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v5.0.0` (4-Layer Progressive Cards) | Delta |
 | :--- | :---: | :---: | :---: |
-| Always-on `rules/AGENTS.md` | `23,730 B` (`~6,164` tok) | `5,351 B` (`~1,390` tok) | **-77.4%** |
-| End-of-chat rule tokens (`20-turn` Trivial Q&A) | `~15,240` tok | `~1,390` tok | **-90.9%** |
-| End-of-chat rule tokens (`20-turn` Backend Bugfix) | `~24,167` tok | `~3,785` tok | **-84.3%** |
-| End-of-chat rule tokens (`20-turn` Frontend UI Refactor) | `~28,668` tok | `~4,166` tok | **-85.5%** |
-| End-of-chat rule tokens (`20-turn` Scraper & Cert Guard) | `~28,668` tok | `~3,693` tok | **-87.1%** |
-| Cumulative billed rule tokens across 20 turns (4-workflow avg) | `~315,509` tok | `~51,759` tok | **-83.6%** |
-| Retrieval `Recall@1` / `Recall@5` (`70` positive prompts) | Keyword regex | **`97.1%` / `100.0%`** | `100.0%` semantic `@5` |
+| Always-on `rules/AGENTS.md` | `23,730 B` (`~6,164` tok) | `5,837 B` (`~1,516` tok) | **-75.4%** |
+| End-of-chat rule tokens (`20-turn` Trivial Q&A) | `~15,240` tok | `~1,516` tok | **-90.1%** |
+| End-of-chat rule tokens (`20-turn` Backend Bugfix) | `~24,167` tok | `~3,511` tok | **-85.5%** |
+| End-of-chat rule tokens (`20-turn` Frontend UI Refactor) | `~28,668` tok | `~4,461` tok | **-84.4%** |
+| End-of-chat rule tokens (`20-turn` Scraper & Cert Guard) | `~28,668` tok | `~3,540` tok | **-87.7%** |
+| Cumulative billed rule tokens across 20 turns (4-workflow avg) | `~315,509` tok | `~52,346` tok | **-83.4%** |
+| Retrieval `Recall@1` / `Recall@5` (`73` positive prompts) | Keyword regex | **`95.9%` / `100.0%`** | `100.0%` semantic `@5` |
 | Brittle-keyword trap clean rate (`14` negative traps) | Misfired on `continue` | **`100.0%`** (`14/14` clean) | `0` false triggers |
-| Retriever latency (`p50` / `p95`, cold Python stdlib) | - | **`0.13 ms` / `1.35 ms`** | `< 0.03%` of 5s hook budget |
+| Retriever latency (`p50` / `p95`, cold Python stdlib) | - | **`0.13 ms` / `1.32 ms`** | `< 0.03%` of 5s hook budget |
 
 *(Token counts use `bytes / 3.85` across identical 20-turn `transcript.jsonl` simulations in `scripts/benchmark.py`.)*
 
@@ -79,12 +79,12 @@ irm https://raw.githubusercontent.com/isaev4lex/antigravity-senior-standards/mai
 
 | Path | Role |
 | :--- | :--- |
-| `rules/AGENTS.md` | `~1.4k`-token cached core rules + 1-line domain card index. |
-| `cards/*.md` | `16` modular cards (`core-kernel` + `15` domain cards) with `when`, `concepts`, and `{tools, paths, code}` triggers. |
+| `rules/AGENTS.md` | `~1.5k`-token cached core rules + 1-line domain card index. |
+| `cards/*.md` | `17` modular cards (`core-kernel` + `16` domain cards) with `when`, `concepts`, and `{tools, paths, code}` triggers. |
 | `hooks/*.py` | `CardRetriever`, `RootCausePolicy`, `AstAndVulnerabilityScanner`, `PythonCallSignatureVerifier`, `TurnCompletionGate`, and action policies. |
 | `skills/*/SKILL.md` | On-demand runbooks: `production-engineering`, `product-ui-ux-qa` (`audit_dom_geometry.js`), `security-review`, `project-guru`. |
 | `agents/principal-auditor.md` | Adversarial line-by-line architecture, concurrency, and security review subagent. |
-| `scripts/benchmark.py` | `84`-prompt retrieval, brittle-trap, latency, and 20-turn session token benchmark (`--check`). |
+| `scripts/benchmark.py` | `87`-prompt retrieval, brittle-trap, latency, and 20-turn session token benchmark (`--check`). |
 
 Run all unit tests, AST/security self-audits, release packaging checks, benchmark assertions, and official schema validation:
 

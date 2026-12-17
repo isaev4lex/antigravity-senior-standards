@@ -2,7 +2,7 @@ id: pool-scheduling-antiban
 when: Designing or tuning scrapers, crawlers, background polling queues, schedulers, cooldown intervals, rate-limit / anti-ban rotation, or multi-exit proxy/VPN worker pools
 concepts: scraping_crawl, rate_limit_ban, proxy_pool, queue_cooldown
 tools: [write_file, edit_file]
-paths: ["scraper", "crawler", "scheduler", "exits", "proxy", "worker", "poller"]
+paths: ["scraper", "crawler", "scheduler", "exits", "proxy", "poller"]
 code: ["socks5", "last_checked_at", "interval_hours", "cooldown", "429"]
 pinned: false
 checked_by: dialogue_policy

@@ -99,14 +99,6 @@ class DialoguePolicy:
                 "RESPONSE alongside your tool calls (never emit a text-only preamble without tools).",
             )
 
-        if cls._woke_from_background_task_silently(turn_steps):
-            return GateVerdict(
-                False,
-                "DIALOGUE GATE: A background task just completed or hit its progress watchdog. Never "
-                "continue silently after a task wakeup - write 1-2 plain sentences reporting live task "
-                "progress or outcome alongside your next tool call.",
-            )
-
         return GateVerdict(True)
 
     SCRIPT_FAMILIES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -616,33 +608,3 @@ class DialoguePolicy:
                 last_user_idx = len(parsed) - 1
 
         return parsed[last_user_idx + 1 :] if last_user_idx >= 0 else parsed
-
-    NON_TASK_SYSTEM_NOTICES = (
-        "[CHROME_SIDE_PANEL_CONTEXT]", "[SENIOR_STANDARDS_", "[CARD:", "injected by a PreInvocation hook", "AUTO-SLASH [",
-        "Stop hook blocked termination:",
-        "Pre-tool hook",
-        "Plan mode is off:",
-        "Plan mode is on:",
-        "[Notice] All your subagents and background tasks have been stopped",
-        "BROWSER_HOST_FACTS",
-    )
-
-    @classmethod
-    def _woke_from_background_task_silently(cls, turn_steps: list[dict[str, Any]]) -> bool:
-        last_wakeup_idx = -1
-        saw_prior_planner = False
-        for idx, step in enumerate(turn_steps):
-            stype = step.get("type")
-            if stype == "PLANNER_RESPONSE" and step.get("tool_calls"):
-                saw_prior_planner = True
-            elif stype == "SYSTEM_MESSAGE" and saw_prior_planner:
-                content = str(step.get("content") or "")
-                if not any(marker in content for marker in cls.NON_TASK_SYSTEM_NOTICES):
-                    last_wakeup_idx = idx
-        if last_wakeup_idx < 0:
-            return False
-        post_wakeup_planners = [
-            s for s in turn_steps[last_wakeup_idx + 1 :]
-            if s.get("type") == "PLANNER_RESPONSE" and s.get("tool_calls")
-        ]
-        return len(post_wakeup_planners) == 1 and not str(post_wakeup_planners[0].get("content") or "").strip()

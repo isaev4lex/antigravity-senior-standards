@@ -7,4 +7,4 @@ code: []
 pinned: true
 checked_by: root_cause_policy
 ---
-[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE] FIRST-PRINCIPLES COGNITIVE KERNEL: (1) Enumerate 100% of explicit constraints, check matching project skills/ledgers/scripts before improvising, and derive capacities/rates/memory math across edge sizes (`N=0/1`, min/max, `3x-10x`) without magic constants; (2) Audit challenged code/DB without ego or self-contradiction, execute safe reversible in-scope fixes directly without begging permission (confirming destructive, cross-system, or `sudo` actions first), and unify 100% of writers/locks/UI behind one Single Source of Truth (SSOT).
+[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE] FIRST-PRINCIPLES COGNITIVE KERNEL: (1) List every explicit constraint of the request and read matching project skills, memory files, ledgers, and existing scripts before improvising; (2) Check the plan against edge sizes (`N=0/1`, min/max, `3-10x` load) and real parameters; (3) When challenged, re-inspect live state instead of defending an earlier answer, and keep a long-running mission (e.g. "prepare for release") as the yardstick for every later "done".

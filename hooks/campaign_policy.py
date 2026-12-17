@@ -197,17 +197,16 @@ class CampaignExecutionPolicy:
         except OSError:
             return (False, False, False)
 
-        found_exh = False
-        found_con = False
-        found_mem = False
-        for prompt in user_prompts:
-            if cls.is_exhaustive_execution_prompt(prompt):
-                found_exh = True
-            if cls.is_multi_constraint_prompt(prompt):
-                found_con = True
-            if cls.is_memory_grounded_prompt(prompt):
-                found_mem = True
-        return (found_exh, found_con, found_mem)
+        # A bare "continue" resumes the LATEST substantive task only, never an older campaign earlier in the chat.
+        for prompt in reversed(user_prompts):
+            if SESSION_RESUME_PROMPT_RE.search(prompt) or len(prompt) <= 20:
+                continue
+            return (
+                cls.is_exhaustive_execution_prompt(prompt),
+                cls.is_multi_constraint_prompt(prompt),
+                cls.is_memory_grounded_prompt(prompt),
+            )
+        return (False, False, False)
 
     @classmethod
     def build_pre_invocation_directives(

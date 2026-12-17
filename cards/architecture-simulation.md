@@ -1,10 +1,10 @@
 id: architecture-simulation
-when: Designing, implementing, refactoring, or migrating backend services, distributed queues, schemas, media pipelines, or full features
+when: Designing or changing concurrency and locking, DB transactions, file or media ingestion, queues, or schema migrations
 concepts: architecture, concurrency_locks, media_parity
 tools: [write_file, edit_file]
-paths: [".py", ".ts", ".go", ".rs"]
-code: ["transaction.atomic", "select_for_update", "ALLOWED_"]
+paths: []
+code: ["transaction.atomic", "select_for_update"]
 pinned: false
 checked_by: ast_security_scanner,file_policy
 ---
-PRINCIPAL ARCHITECTURE & ADVERSARIAL SIMULATION PROTOCOL: Stress-test before editing across 5 boundaries: (1) Empty/Unicode/RTL & full host format parity (`.heic`/`.avif`/UTF-8 sniffing - zero narrow extension guess-lists); (2) 2-actor concurrency under atomic DB/CAS leases (zero UI focus/scroll hijacking; closing a view never destroys user state); (3) Bounded external I/O timeouts never held inside open DB transactions; (4) Strict OWASP object ownership; (5) Modular OOP (`<= 140L`/fn, `<= 650L`/file).
+PRINCIPAL ARCHITECTURE & ADVERSARIAL SIMULATION PROTOCOL: Before editing, stress-test two boundaries: (1) Input and format parity: empty, Unicode, and RTL input, and every format the host platform produces (`.heic`, `.avif`, UTF-8 sniffing) instead of narrow extension guess-lists; (2) Two actors at once: simulate concurrent writers under atomic DB/CAS leases, and make sure UI updates never hijack focus or scroll and closing a view never destroys user state.

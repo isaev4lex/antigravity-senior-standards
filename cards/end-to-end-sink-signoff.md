@@ -1,5 +1,5 @@
 id: end-to-end-sink-signoff
-when: User asks if everything is working, ready for production/hand-off to a stakeholder, or requests a live sample ID/record to verify in prod
+when: Data pipelines, workers, or integrations: user asks whether automated delivery into a downstream production sink works, or requests a live sample ID/record to verify in prod
 concepts: prod_sink_signoff
 tools: []
 paths: []
