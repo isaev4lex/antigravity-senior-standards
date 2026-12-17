@@ -1,9 +1,10 @@
 """
 Deterministic Anti-Hallucination Engine:
-1. LongFileReadGuard (PreToolUse): Blocks editing >800-line / >46KB files if EOF was never read.
+1. LongFileReadGuard (PreToolUse): Blocks blind edits on >800-line / >46KB files while tracking
+   actual read_file EOF headers and post-read line deltas added by the agent's own edit_file calls.
 2. CodeHallucinationScanner (Stop): Catches undefined Python identifiers (NameError), hallucinated
    relative/sibling module imports, hallucinated imported symbols, and dead JS/TS relative imports.
-3. CitationLinkVerifier (Stop): Catches hallucinated file:/// paths in assistant responses.
+3. CitationLinkVerifier (Stop): Catches hallucinated file:/// paths and hidden deliverable archives.
 """
 from __future__ import annotations
 
@@ -12,17 +13,18 @@ import builtins
 import json
 import os
 import re
+import sys
 import urllib.parse
 from typing import Any
 
-from models import GateVerdict
+from models import GateVerdict, rehydrate_truncated_steps, unwrap_transcript_args
 from signature_verifier import PythonCallSignatureVerifier
 
 READ_FILE_LINE_CAP = 800
 READ_FILE_BYTE_CAP = 46080
 EOF_STRICT_MAX_LINES = 1600
 EOF_STRICT_MAX_BYTES = 92160
-MAX_TRANSCRIPT_SCAN_BYTES = 2 * 1024 * 1024
+MAX_TRANSCRIPT_SCAN_BYTES = 4 * 1024 * 1024
 
 BUILTIN_NAMES = frozenset(dir(builtins)) | frozenset(
     {
@@ -36,10 +38,18 @@ BUILTIN_NAMES = frozenset(dir(builtins)) | frozenset(
         "__path__",
         "__cached__",
         "__builtins__",
+        "aiter",
+        "anext",
+        "ExceptionGroup",
+        "BaseExceptionGroup",
     }
+)
+STDLIB_MODULES = frozenset(getattr(sys, "stdlib_module_names", ())) | frozenset(
+    {"typing", "collections", "logging", "types", "os", "sys", "re", "json", "time", "datetime", "pathlib", "asyncio"}
 )
 
 JS_EXTENSIONS = frozenset({".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"})
+JS_COMMENT_STRIP_RE = re.compile(r"/\*[\s\S]*?\*/|(?<!:)//[^\n]*")
 JS_REL_IMPORT_RE = re.compile(
     r"^\s*(?:import|export)\b[^\n;]*?\bfrom\s+['\"](\.\.?/[^'\"?#]+)['\"]|"
     r"^\s*import\s+['\"](\.\.?/[^'\"?#]+)['\"]",
@@ -58,11 +68,18 @@ OPAQUE_DELIVERABLE_EXTENSIONS = frozenset(
     }
 )
 PACKAGE_BUILD_CMD_RE = re.compile(
-    r"\b(?:zip|tar|7z|7za|gzip|bzip2|xz|zstd|hdiutil|pkgbuild|dpkg-deb|rpmbuild|makensis|make_archive|ZipFile)\b"
+    r"(?:\bzip\s+(?!-[A-Za-z]*[Tl]\b)|"
+    r"\btar\s+(?:-[A-Za-z]*c|--create)\b|"
+    r"\b(?:7z|7za)\s+a\b|"
+    r"\b(?:hdiutil\s+create|pkgbuild|dpkg-deb\s+(?:--build|-b)|rpmbuild|makensis|make_archive)\b|"
+    r"ZipFile\s*\([^)]*,\s*['\"][wa]['\"])"
 )
 ARCHIVE_NAME_TOKEN_RE = re.compile(
     r"(?:^|[/\\=\s'\"`])([A-Za-z0-9._-]+\.(?:zip|tar(?:\.gz|\.bz2|\.xz|\.zst)?|tgz|7z|rar|dmg|pkg|deb|rpm|exe|msi|apk|ipa))\b",
     re.IGNORECASE,
+)
+READ_RESULT_EOF_RE = re.compile(
+    r"(?:Showing lines \d+-(\d+) of \1\b|Partial read \(lines \d+-(\d+) of \2\)\.\s*Showing bytes \d+-(\d+) of \3\b)"
 )
 
 
@@ -129,35 +146,86 @@ class LongFileReadGuard:
         is_giant_monolith: bool,
     ) -> bool:
         steps = _load_transcript_tail(transcript_path)
-        saw_any_read = False
+        ever_saw_any_read = False
+        ever_eof_before_cp = False
         saw_live_read = False
         eof_covered = False
-        for step in steps:
+        read_records: list[tuple[dict[str, Any], str, int]] = []
+        cum_edit_delta = 0
+
+        for idx, step in enumerate(steps):
             if step.get("type") == "CHECKPOINT":
+                ever_eof_before_cp = ever_eof_before_cp or eof_covered
                 saw_live_read = False
                 eof_covered = False
+                read_records.clear()
+                cum_edit_delta = 0
                 continue
-            if step.get("status") == "ERROR":
+            if step.get("status") == "ERROR" or step.get("type") != "PLANNER_RESPONSE":
                 continue
-            for tc in step.get("tool_calls") or ():
+
+            tcs = step.get("tool_calls") or ()
+            generic_results: list[dict[str, Any]] = []
+            probe = idx + 1
+            while probe < len(steps) and steps[probe].get("type") == "GENERIC":
+                generic_results.append(steps[probe])
+                probe += 1
+
+            for pos, tc in enumerate(tcs):
                 if not isinstance(tc, dict):
                     continue
+                res_step = generic_results[pos] if pos < len(generic_results) else {}
+                if str(res_step.get("status") or "").upper() == "ERROR":
+                    continue
                 name = str(tc.get("name") or "")
-                args = _unwrap_args(tc.get("args"))
+                args = unwrap_transcript_args(tc.get("args"))
                 p = str(args.get("Path") or "").strip()
                 if not p or os.path.abspath(os.path.expanduser(p)) != norm_path:
                     continue
-                if name == "write_file" and not args.get("Append"):
+                if name == "write_file" and not bool(args.get("Append")):
                     saw_live_read = True
                     eof_covered = True
+                elif name == "edit_file":
+                    cum_edit_delta += cls._estimate_edit_line_delta(args)
                 elif name == "read_file":
-                    saw_any_read = True
+                    ever_saw_any_read = True
                     saw_live_read = True
-                    if cls._call_reaches_eof(args, lines, total_lines):
+                    res_text = str(res_step.get("content") or "")
+                    if READ_RESULT_EOF_RE.search(res_text) and "truncated at the" not in res_text:
                         eof_covered = True
-        if not saw_any_read:
+                    else:
+                        read_records.append((args, res_text, cum_edit_delta))
+
+        if not eof_covered and read_records:
+            for r_args, _r_text, delta_at_read in read_records:
+                net_since_read = max(0, cum_edit_delta - delta_at_read)
+                est_total_at_read = max(1, total_lines - net_since_read)
+                if cls._call_reaches_eof(r_args, lines, est_total_at_read):
+                    eof_covered = True
+                    break
+
+        if not ever_saw_any_read:
             return True
-        return saw_live_read if is_giant_monolith else eof_covered
+        if is_giant_monolith:
+            return saw_live_read
+        if eof_covered:
+            return True
+        return ever_eof_before_cp and saw_live_read
+
+    @staticmethod
+    def _estimate_edit_line_delta(args: dict[str, Any]) -> int:
+        edits = args.get("Edits")
+        if isinstance(edits, list) and edits:
+            delta = 0
+            for item in edits:
+                if isinstance(item, dict):
+                    t = str(item.get("Target") or "")
+                    r = str(item.get("Replacement") or "")
+                    delta += r.count("\n") - t.count("\n")
+            return delta
+        t = str(args.get("Target") or "")
+        r = str(args.get("Replacement") or "")
+        return r.count("\n") - t.count("\n")
 
     @staticmethod
     def _call_reaches_eof(args: dict[str, Any], lines: list[bytes], total_lines: int) -> bool:
@@ -167,9 +235,9 @@ class LongFileReadGuard:
         byte_offset = max(0, int(args.get("ByteOffset") or 0))
         if end < total_lines:
             return False
-        if total_lines - start + 1 > READ_FILE_LINE_CAP:
+        if byte_offset == 0 and (total_lines - start + 1) > READ_FILE_LINE_CAP:
             return False
-        slice_bytes = sum(len(line) for line in lines[start - 1 : total_lines])
+        slice_bytes = sum(len(line) for line in lines[start - 1 : min(len(lines), total_lines)])
         return (slice_bytes - byte_offset) <= READ_FILE_BYTE_CAP
 
 
@@ -193,7 +261,8 @@ class CodeHallucinationScanner:
     def audit_js_imports(cls, file_path: str, source: str) -> str | None:
         base = os.path.basename(file_path)
         cur_dir = os.path.dirname(file_path)
-        for match in JS_REL_IMPORT_RE.finditer(source):
+        stripped = JS_COMMENT_STRIP_RE.sub("", source)
+        for match in JS_REL_IMPORT_RE.finditer(stripped):
             spec = match.group(1) or match.group(2) or ""
             if spec and not cls._js_target_exists(cur_dir, spec):
                 return (
@@ -207,7 +276,7 @@ class CodeHallucinationScanner:
         raw = os.path.normpath(os.path.join(cur_dir, spec))
         candidates = [raw]
         root, ext = os.path.splitext(raw)
-        if ext in (".js", ".mjs", ".cjs"):
+        if ext in (".js", ".jsx", ".mjs", ".cjs"):
             candidates.extend([root + ".ts", root + ".tsx", root + ".mts", root + ".cts"])
         for suffix in JS_RESOLVE_EXTS:
             candidates.append(raw + suffix)
@@ -220,7 +289,7 @@ class CodeHallucinationScanner:
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom):
                 continue
-            target_file = cls._resolve_local_py_module(cur_dir, node.module, node.level)
+            target_file = cls._resolve_local_py_module(cur_dir, node.module, node.level, file_path)
             if target_file == "__MISSING__":
                 label = ("." * node.level) + (node.module or "")
                 return (
@@ -234,9 +303,7 @@ class CodeHallucinationScanner:
                 continue
             pkg_dir = os.path.dirname(target_file) if os.path.basename(target_file) == "__init__.py" else None
             for alias in node.names:
-                if alias.name == "*":
-                    continue
-                if alias.name in exported:
+                if alias.name == "*" or alias.name in exported:
                     continue
                 if pkg_dir and (
                     os.path.isfile(os.path.join(pkg_dir, f"{alias.name}.py"))
@@ -251,7 +318,9 @@ class CodeHallucinationScanner:
         return None
 
     @staticmethod
-    def _resolve_local_py_module(cur_dir: str, module: str | None, level: int) -> str | None:
+    def _resolve_local_py_module(
+        cur_dir: str, module: str | None, level: int, caller_file: str = ""
+    ) -> str | None:
         if level >= 1:
             anchor = cur_dir
             for _ in range(level - 1):
@@ -265,9 +334,13 @@ class CodeHallucinationScanner:
                 return init_py
             return "__MISSING__"
 
-        if module and "." not in module:
+        if module and "." not in module and module not in STDLIB_MODULES:
+            if os.path.isfile(os.path.join(cur_dir, "__init__.py")):
+                return None
             sibling = os.path.join(cur_dir, f"{module}.py")
-            if os.path.isfile(sibling):
+            if os.path.isfile(sibling) and (
+                not caller_file or os.path.abspath(sibling) != os.path.abspath(caller_file)
+            ):
                 return sibling
         return None
 
@@ -313,12 +386,12 @@ class CitationLinkVerifier:
                 if not isinstance(tc, dict):
                     continue
                 tname = str(tc.get("name") or "")
-                targs = _unwrap_args(tc.get("args"))
+                targs = unwrap_transcript_args(tc.get("args"))
                 if tname == "run_command":
                     cmd = str(targs.get("CommandLine") or "")
                     if re.search(r"\b(?:rm|unlink|git\s+rm|mv)\b", cmd):
                         saw_delete_cmd = True
-                    if PACKAGE_BUILD_CMD_RE.search(cmd):
+                    if not re.match(r"^\s*ssh\b", cmd) and PACKAGE_BUILD_CMD_RE.search(cmd):
                         for m_pkg in ARCHIVE_NAME_TOKEN_RE.finditer(cmd):
                             built_packages.add(m_pkg.group(1))
                 elif tname == "write_file":
@@ -402,16 +475,21 @@ def _collect_scope_bindings(stmts: list[ast.stmt]) -> set[str]:
 
 
 def _bind_from_node(node: ast.AST, bound: set[str]) -> None:
+    if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Param)):
+        bound.add(node.id)
+        return
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         bound.add(node.name)
-        for tp in getattr(node, "type_params", ()):
-            if hasattr(tp, "name"):
-                bound.add(tp.name)
         return
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         for alias in node.names:
             if alias.name != "*":
                 bound.add((alias.asname or alias.name).split(".")[0])
+        return
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.NamedExpr) and isinstance(sub.target, ast.Name):
+                bound.add(sub.target.id)
         return
     for child in ast.iter_child_nodes(node):
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -464,14 +542,16 @@ def _check_expr_or_stmt(base: str, node: ast.AST, visible: set[str], in_class: b
             err = _check_expr_or_stmt(base, dec, visible, in_class)
             if err:
                 return err
+        cls_tparams = {tp.name for tp in getattr(node, "type_params", ()) if hasattr(tp, "name")}
+        base_vis = visible | cls_tparams
         for b in node.bases:
-            err = _check_expr_or_stmt(base, b, visible, in_class)
+            err = _check_expr_or_stmt(base, b, base_vis, in_class)
             if err:
                 return err
-        cls_visible = visible | _collect_scope_bindings(node.body)
+        cls_visible = base_vis | _collect_scope_bindings(node.body)
         for item in node.body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                err = _check_function(base, item, visible)
+                err = _check_function(base, item, base_vis)
             else:
                 err = _check_expr_or_stmt(base, item, cls_visible, True)
             if err:
@@ -531,11 +611,13 @@ def _check_function(base: str, fn: ast.FunctionDef | ast.AsyncFunctionDef, outer
         err = _check_expr_or_stmt(base, dec, outer_visible, False)
         if err:
             return err
+    fn_tparams = {tp.name for tp in getattr(fn, "type_params", ()) if hasattr(tp, "name")}
+    sig_vis = outer_visible | fn_tparams
     for d in list(fn.args.defaults) + [x for x in fn.args.kw_defaults if x]:
-        err = _check_expr_or_stmt(base, d, outer_visible, False)
+        err = _check_expr_or_stmt(base, d, sig_vis, False)
         if err:
             return err
-    fn_visible = outer_visible | _collect_func_scope(fn)
+    fn_visible = sig_vis | _collect_func_scope(fn)
     return _check_block_loads(base, list(fn.body), fn_visible, False)
 
 
@@ -560,19 +642,4 @@ def _load_transcript_tail(path: str) -> list[dict[str, Any]]:
                 out.append(obj)
         except Exception:
             continue
-    return out
-
-
-def _unwrap_args(raw_args: Any) -> dict[str, Any]:
-    if not isinstance(raw_args, dict):
-        return {}
-    out: dict[str, Any] = {}
-    for k, v in raw_args.items():
-        if isinstance(v, str) and len(v) >= 2 and v[0] == '"' and v[-1] == '"':
-            try:
-                out[k] = json.loads(v)
-                continue
-            except (json.JSONDecodeError, TypeError, ValueError):
-                pass
-        out[k] = v
-    return out
+    return rehydrate_truncated_steps(out, path, needed_fields=("tool_calls",))

@@ -10,113 +10,46 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from models import GateVerdict, is_user_turn_boundary
-
-CHROME_DIRECT_PREFIX = "mcp_chrome-bridge_local_chrome_"
-
-AUTH_REDIRECT_URL_RE = re.compile(
-    r"(?:/(?:login|signin|sign-in|auth|oauth2?|sso|saml|authorize|callback)\b|"
-    r"accounts\.google\.com|login\.microsoftonline\.com|auth0\.com|okta\.com)",
-    re.IGNORECASE,
+from browser_patterns import (
+    AUTH_REDIRECT_URL_RE,
+    BROWSER_DELEGATION_OPTOUT_RE,
+    BUTTON_DIAL_PICKER_RE,
+    CHROME_DIRECT_PREFIX,
+    COMBOBOX_TREE_LINE_RE,
+    COUNTRY_LABEL_RE,
+    DIAL_CODE_HINT_RE,
+    FENCED_CODE_STRIP_RE,
+    FIND_ROLE_JSON_RE,
+    HUMAN_ONLY_BROWSER_EXEMPT_RE,
+    LAZY_BROWSER_DELEGATION_RE,
+    LEADING_PLUS_DIAL_RE,
+    LOCAL_DEV_HOST_RE,
+    NON_SUBMIT_ROLE_LINE_RE,
+    ON_PAGE_SEARCH_CONTROL_RE,
+    OPTION_TREE_LINE_RE,
+    PHONE_LABEL_RE,
+    PHONE_TEXTBOX_LINE_RE,
+    PURE_LETTERS_NAME_RE,
+    SEARCH_COMBOBOX_LABEL_RE,
+    SNAPSHOT_TAB_ID_RE,
+    UI_ABSENCE_CLAIM_RE,
+    WEBMAIL_EVAL_EXEMPT_HOST_RE,
 )
-
-COMBOBOX_TREE_LINE_RE = re.compile(
-    r'(?:^|[\n"]|\\n)[ \t]*combobox[ \t]+\\?"([^"\\\n]*)\\?"[ \t]+\[(ref_\d+)\]((?:[^\n\\]|\\(?![nrt]))*)',
-    re.IGNORECASE,
-)
-OPTION_TREE_LINE_RE = re.compile(
-    r'(?:^|[\n"]|\\n)[ \t]*option[ \t]+\\?"([^"\\\n]*)\\?"[ \t]+\[(ref_\d+)\]',
-    re.IGNORECASE,
-)
-BUTTON_DIAL_PICKER_RE = re.compile(
-    r'(?:^|[\n"]|\\n)[ \t]*button[ \t]+\\?"([^"\\\n]*(?:\+\d{1,4}\b|\bcountry\b|\bdial\s*code\b|\bcalling\s*code\b)[^"\\\n]*)\\?"[ \t]+\[(ref_\d+)\]',
-    re.IGNORECASE,
-)
-PHONE_TEXTBOX_LINE_RE = re.compile(
-    r'(?:^|[\n"]|\\n)[ \t]*textbox[ \t]+\\?"([^"\\\n]*(?:\bphone\b|\bmobile\b|\btelephone\b|\btel\b|\u0442\u0435\u043b\u0435\u0444\u043e\u043d|\u05d8\u05dc\u05e4\u05d5\u05df|\u05e0\u05d9\u05d9\u05d3)[^"\\\n]*)\\?"[ \t]+\[(ref_\d+)\]',
-    re.IGNORECASE,
-)
-FIND_ROLE_JSON_RE = re.compile(
-    r'\\?"ref\\?"\s*:\s*\\?"(ref_\d+)\\?"[\s\S]{0,160}?\\?"role\\?"\s*:\s*\\?"(combobox|textbox|option)\\?"'
-    r'(?:[\s\S]{0,160}?\\?"label\\?"\s*:\s*\\?"([^"\\\n]*)\\?")?',
-    re.IGNORECASE,
-)
-SNAPSHOT_TAB_ID_RE = re.compile(r'\\?"tabId\\?"\s*:\s*(\d+)')
-DIAL_CODE_HINT_RE = re.compile(r"(?:\+\d{1,4}\b|\bdial\s*code\b|\bcountry\s*code\b|\bcalling\s*code\b)", re.IGNORECASE)
-COUNTRY_LABEL_RE = re.compile(
-    r"\b(?:country|dial\s*code|country\s*code|calling\s*code|\u0441\u0442\u0440\u0430\u043d\w*|\u043a\u043e\u0434\s+\u0441\u0442\u0440\u0430\u043d\w*|\u05de\u05d3\u05d9\u05e0\u05d4)\b",
-    re.IGNORECASE,
-)
-PHONE_LABEL_RE = re.compile(
-    r"\b(?:phone|mobile|telephone|tel|\u0442\u0435\u043b\u0435\u0444\u043e\u043d\w*|\u05d8\u05dc\u05e4\u05d5\u05df|\u05e0\u05d9\u05d9\u05d3)\b",
-    re.IGNORECASE,
-)
-PURE_LETTERS_NAME_RE = re.compile(r"^[A-Za-z\u0400-\u04FF\u0590-\u05FF\s.'-]{2,}$")
-LEADING_PLUS_DIAL_RE = re.compile(r"^\s*\+\s*\d")
-
-ON_PAGE_SEARCH_CONTROL_RE = re.compile(
-    r"(?:"
-    r"\bsearchbox\b[^\n\\]{0,120}\[ref_\d+\]|"
-    r"\b(?:button|textbox|combobox|input)\s+\\?\"[^\"\n\\]{0,80}"
-    r"(?:\u05d7\u05e4\u05e9|\u05d7\u05d9\u05e4\u05d5\u05e9|search|buscar|rechercher|suche|cerca|\u043f\u043e\u0438\u0441\u043a|\u043d\u0430\u0439\u0442\u0438|filter|\u05e1\u05d9\u05e0\u05d5\u05df)"
-    r"[^\"\n\\]{0,80}\\?\"\s+\[ref_\d+\]|"
-    r"(?:^|\n|\\n)\s*(?:\u05d7\u05e4\u05e9\u05d5?\s+\u05e9\u05d9\u05e8\u05d5\u05ea|\u05d7\u05d9\u05e4\u05d5\u05e9\s+\u05d1\u05d0\u05ea\u05e8|"
-    r"search\s+(?:services|site|portal|settings|docs)|\u043f\u043e\u0438\u0441\u043a\s+\u043f\u043e\s+(?:\u0441\u0430\u0439\u0442\u0443|\u043f\u043e\u0440\u0442\u0430\u043b\u0443|\u043a\u0430\u0431\u0438\u043d\u0435\u0442\u0443))"
-    r")",
-    re.IGNORECASE,
-)
-
-UI_ABSENCE_NOUNS = (
-    r"(?:\u043f\u043e\u043b\u044f|\u0440\u0430\u0437\u0434\u0435\u043b\u0430|\u043f\u0443\u043d\u043a\u0442\u0430|"
-    r"\u043a\u043d\u043e\u043f\u043a\u0438|\u0444\u043e\u0440\u043c\u044b|\u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438|"
-    r"\u043e\u043f\u0446\u0438\u0438|\u0432\u043e\u0437\u043c\u043e\u0436\u043d\u043e\u0441\u0442\u0438|\u043c\u0435\u0441\u0442\u0430|"
-    r"\u0444\u0443\u043d\u043a\u0446\u0438\u043e\u043d\u0430\u043b\u0430)"
-)
-
-UI_ABSENCE_CLAIM_RE = re.compile(
-    rf"(?:"
-    rf"\b(?:\u0442\u0430\u043a\u043e\u0433\u043e|\u044d\u0442\u043e\u0433\u043e|\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u043e\u0433\u043e)\s+{UI_ABSENCE_NOUNS}\s+(?:\u0442\u0443\u0442\s+|\u0437\u0434\u0435\u0441\u044c\s+|\u0442\u0430\u043c\s+|\u0432\u043e\u043e\u0431\u0449\u0435\s+)?\u043d\u0435\u0442\u0443?\b|"
-    rf"\b{UI_ABSENCE_NOUNS}\s+[^\n.,;:!?]{{0,40}}?\b(?:\u0432\u043e\u043e\u0431\u0449\u0435\s+|\u0442\u0443\u0442\s+|\u0437\u0434\u0435\u0441\u044c\s+|\u0442\u0430\u043c\s+)?\u043d\u0435\u0442\u0443?\b|"
-    rf"\b\u043d\u0435\u0442\u0443?\s+(?:\u0442\u0430\u043a\u043e\u0433\u043e\s+|\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u043e\u0433\u043e\s+|\u0435\u0434\u0438\u043d\u043e\u0433\u043e\s+|\u0442\u0443\u0442\s+|\u0437\u0434\u0435\u0441\u044c\s+)?{UI_ABSENCE_NOUNS}\b|"
-    r"\b\u043d\u0435\s+(?:\u0445\u0440\u0430\u043d\u0438\u0442|\u043f\u0440\u0435\u0434\u0443\u0441\u043c\u043e\u0442\u0440\u0435\u043d[\u0430\u043e\u044b]?)\b|"
-    r"\b(?:\u043f\u043e\u043c\u0435\u043d\u044f\u0442\u044c|\u0438\u0437\u043c\u0435\u043d\u0438\u0442\u044c|\u043e\u0431\u043d\u043e\u0432\u0438\u0442\u044c|\u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c)\s+(?:[^\n.,;:!?]{0,30}\s+)?\u043d\u0435\u043b\u044c\u0437\u044f\b|"
-    r"\b\u043d\u0435\u043b\u044c\u0437\u044f\s+(?:\u043f\u043e\u043c\u0435\u043d\u044f\u0442\u044c|\u0438\u0437\u043c\u0435\u043d\u0438\u0442\u044c|\u043e\u0431\u043d\u043e\u0432\u0438\u0442\u044c|\u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c)\b|"
-    r"\b(?:\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u043b|\u043f\u0440\u043e\u0441\u043c\u043e\u0442\u0440\u0435\u043b|\u043e\u0431\u043b\u0430\u0437\u0438\u043b)\s+\u0432\u0435\u0441\u044c\s+(?:\u043a\u0430\u0431\u0438\u043d\u0435\u0442|\u0441\u0430\u0439\u0442|\u043f\u043e\u0440\u0442\u0430\u043b)\b|"
-    r"\b(?:there\s+is\s+no\s+(?:way|field|section|option|setting|button|form|tab|menu)|"
-    r"no\s+(?:field|section|option|setting|button|form|place|way)\s+(?:to|for|in)\b|"
-    r"does\s+not\s+(?:store|have|offer|provide|support|expose)\b|"
-    r"(?:checked|searched|inspected)\s+the\s+(?:entire|whole)\s+(?:dashboard|portal|site|account|page)\b|"
-    r"cannot\s+(?:change|update|edit)\b)|"
-    r"(?:\u05d0\u05d9\u05df\s+(?:\u05d0\u05e4\u05e9\u05e8\u05d5\u05ea|\u05e9\u05d3\u05d4|\u05d4\u05d2\u05d3\u05e8\u05d4|\u05db\u05e4\u05ea\u05d5\u05e8)|\u05dc\u05d0\s+\u05e0\u05d9\u05ea\u05df\s+\u05dc\u05e9\u05e0\u05d5\u05ea)"
-    r")",
-    re.IGNORECASE,
-)
+from models import GateVerdict, is_user_turn_boundary, rehydrate_truncated_steps, unwrap_transcript_args
 
 MAX_SERIAL_SINGLE_TAB_DISTINCT_PATHS = 4
 MAX_CONSECUTIVE_SINGLE_TAB_EVALS = 7
 MAX_TRANSCRIPT_SCAN_BYTES = 393216
-FENCED_CODE_STRIP_RE = re.compile(r"```[\s\S]*?```")
-BROWSER_DELEGATION_OPTOUT_RE = re.compile(
-    r"\b(?:don'?t\s+open\s+(?:the\s+)?browser|without\s+browser|explain\s+only|plan\s+only|"
-    r"\u043d\u0435\s+\u043e\u0442\u043a\u0440\u044b\u0432\u0430\u0439\s+\u0431\u0440\u0430\u0443\u0437\u0435\u0440|\u0431\u0435\u0437\s+\u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0430|\u0441\u0430\u043c\s+\u043e\u0442\u043a\u0440\u043e\u044e|\u0442\u043e\u043b\u044c\u043a\u043e\s+(?:\u043e\u0431\u044a\u044f\u0441\u043d\w*|\u043f\u043b\u0430\u043d))\b",
-    re.IGNORECASE,
-)
-HUMAN_ONLY_BROWSER_EXEMPT_RE = re.compile(
-    r"(?:\b(?:captcha|recaptcha|hcaptcha|turnstile|2fa|mfa|otp|totp|passkey|biometric\w*|password|passwd|secret|api[-_ ]?key|access[-_ ]?token|write[-_ ]?token|fine[-_ ]?grained|pat\b|pbpaste|xclip|wl-paste|payment|billing|credit\s+card|checkout|invoice)\b|"
-    r"(?:\u043a\u0430\u043f\u0447\w*|\u043f\u0430\u0440\u043e\u043b\w*|\u0434\u0432\u0443\u0445\u0444\u0430\u043a\u0442\u043e\u0440\w*|\u0431\u0438\u043e\u043c\u0435\u0442\u0440\w*|\u0442\u043e\u043a\u0435\u043d\w*|\u0441\u0435\u043a\u0440\u0435\u0442\w*|api[- ]?\u043a\u043b\u044e\u0447\w*|\u043e\u043f\u043b\u0430\u0442\w*|\u0431\u0438\u043b\u043b\u0438\u043d\u0433\w*|\u0431\u0430\u043d\u043a\u043e\u0432\u0441\u043a\w+\s+\u043a\u0430\u0440\u0442\w*))",
-    re.IGNORECASE,
-)
-LAZY_BROWSER_DELEGATION_RE = re.compile(
-    r"(?:\b(?:\u043e\u0442\u043a\u0440\u043e\u0439(?:\u0442\u0435)?|\u0437\u0430\u0439\u0434\u0438(?:\u0442\u0435)?|\u043f\u0435\u0440\u0435\u0439\u0434\u0438(?:\u0442\u0435)?)\s+[^\n]{0,120}?\b\u0432\s+(?:chrome|\u0445\u0440\u043e\u043c\w*|\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*)\b[^\n]{0,140}?(?:\u0438\s+(?:\u043f\u043e\u043f\u0440\u043e\u0431\u0443\u0439|\u043f\u0440\u043e\u0432\u0435\u0440\u044c|\u043d\u0430\u0436\u043c\u0438|\u043f\u043e\u0434\u043a\u043b\u044e\u0447|\u043f\u0440\u0438\u043c\u0438|\u0432\u044b\u0431\u0435\u0440\u0438)|\u0447\u0442\u043e\u0431\u044b\s+(?:\u043f\u0440\u0438\u043d\u044f\u0442\u044c|\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c|\u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c|\u0443\u0432\u0438\u0434\u0435\u0442\u044c))|"
-    r"\b(?:\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c|\u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c|\u043e\u0442\u043a\u0440\u044b\u0442\u044c)\b[^\n]{0,80}?(?:\(\s*\u043d\u0430\s+\u0442\u0432\u043e[\u0435\u0451]\u043c\s+\u0441\u043a\u0440\u0438\u043d\w*\s*\)|\u0432\s+(?:chrome|\u0445\u0440\u043e\u043c\w*|\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*))[\s\S]{0,260}?\b\u043d\u0430\u0436\u043c\u0438(?:\u0442\u0435)?\b[\s\S]{0,240}?\b(?:\u043d\u0430\u043f\u0438\u0448\u0438|\u0441\u043a\u0430\u0436\u0438|\u0441\u043a\u0438\u043d\u044c\s+\u0441\u043a\u0440\u0438\u043d)|"
-    r"(?:\u043f\u043e\u0434\u0441\u043a\u0430\u0436\u0438|\u0441\u043a\u0430\u0436\u0438|\u043d\u0430\u043f\u0438\u0448\u0438|\u0443\u0442\u043e\u0447\u043d\u0438)(?:\u0442\u0435)?[^\n.!?]{0,65}?(?:\u043a\u0430\u043a|\u0447\u0442\u043e)\s+(?:\u0438\u043c\u0435\u043d\u043d\u043e\s+)?(?:\u043e\u0442\u0432\u0435\u0442\u0438\u043b\w*|\u043f\u043e\u043a\u0430\u0437\u0430\u043b\w*|\u0432\u044b\u0434\u0430\u043b\w*|\u043d\u0430\u043f\u0438\u0441\u0430\u043b\w*|\u0432\u0435\u0440\u043d\u0443\u043b\w*)\s+[^\n.!?]{1,70}?\b\u0432\s+(?:\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*|chrome|\u0445\u0440\u043e\u043c\w*)\b|"
-    r"(?:\u043a\u0430\u043a|\u0447\u0442\u043e)\s+(?:\u0438\u043c\u0435\u043d\u043d\u043e\s+)?(?:\u043e\u0442\u0432\u0435\u0442\u0438\u043b\w*|\u043f\u043e\u043a\u0430\u0437\u0430\u043b\w*|\u0432\u044b\u0434\u0430\u043b\w*|\u043d\u0430\u043f\u0438\u0441\u0430\u043b\w*|\u0432\u0435\u0440\u043d\u0443\u043b\w*)\s+[^\n?]{1,70}?\b\u0432\s+(?:\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*|chrome|\u0445\u0440\u043e\u043c\w*)\b[^\n]*\?|"
-    r"\b\u043a\u043e\u0433\u0434\u0430\s+\u0442\u044b\s+(?:\u043d\u0430\u0436\u0430\u043b\w*|\u043e\u0442\u043a\u0440\u044b\u043b\w*|\u043f\u043e\u0434\u043a\u043b\u044e\u0447\w*|\u0432\u044b\u0431\u0440\u0430\u043b\w*|\u043f\u043e\u043f\u0440\u043e\u0431\u043e\u0432\u0430\u043b\w*)[^\n?]{0,95}?\b\u0432\s+(?:\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*|chrome|\u0445\u0440\u043e\u043c\w*)\b[^\n?]{0,130}?\?|"
-    r"\b(?:open|visit|go\s+to)\s+(?:https?://\S+|the\s+[\w.-]+\s+(?:page|console|dashboard|portal))[^\n]{0,100}?\bin\s+(?:your\s+|the\s+)?(?:chrome|browser)\b[^\n]{0,140}?\b(?:and\s+(?:try|check|click|connect|accept|verify|select)|to\s+(?:accept|verify|check|connect|see\s+if))\b|"
-    r"\b(?:what|how)\s+did\s+[^\n?]{1,65}?\b(?:say|show|return|display|respond)\s+in\s+(?:your\s+|the\s+)?(?:browser|chrome)\b|"
-    r"\bwhen\s+you\s+(?:clicked|opened|connected|selected|tried)[^\n?]{0,95}?\bin\s+(?:your\s+|the\s+)?(?:browser|chrome)\b[^\n?]{0,130}?\?)",
-    re.IGNORECASE,
-)
+
+__all__ = [
+    "BrowserAndWorkspacePolicy",
+    "BrowserWorkflowPolicy",
+    "COMBOBOX_TREE_LINE_RE",
+    "FormControlState",
+    "ON_PAGE_SEARCH_CONTROL_RE",
+    "OPTION_TREE_LINE_RE",
+    "UI_ABSENCE_CLAIM_RE",
+]
 
 
 @dataclass
@@ -170,25 +103,14 @@ class BrowserWorkflowPolicy:
     @staticmethod
     def _decode_mcp_args(raw: Any) -> dict[str, Any]:
         if isinstance(raw, dict):
-            out: dict[str, Any] = {}
-            for k, v in raw.items():
-                if isinstance(v, str) and len(v) >= 2 and v[0] == '"' and v[-1] == '"':
-                    try:
-                        out[k] = json.loads(v)
-                        continue
-                    except (json.JSONDecodeError, TypeError, ValueError):
-                        pass
-                out[k] = v
-            return out
-        if isinstance(raw, str):
-            stripped = raw.strip()
-            if stripped:
-                try:
-                    parsed = json.loads(stripped)
-                    if isinstance(parsed, dict):
-                        return parsed
-                except (json.JSONDecodeError, TypeError, ValueError):
-                    pass
+            return unwrap_transcript_args(raw)
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = json.loads(raw.strip())
+                if isinstance(parsed, dict):
+                    return unwrap_transcript_args(parsed)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                pass
         return {}
 
     @staticmethod
@@ -263,7 +185,7 @@ class BrowserWorkflowPolicy:
                     continue
                 extracted = cls.extract_chrome_call(
                     str(tc.get("name") or ""),
-                    tc.get("args") if isinstance(tc.get("args"), dict) else {},
+                    unwrap_transcript_args(tc.get("args")),
                 )
                 if extracted is None:
                     pending_inspect_tids.append(-1)
@@ -305,7 +227,7 @@ class BrowserWorkflowPolicy:
                 state.last_typed_combobox_by_tab[tid] = ref
             else:
                 state.last_typed_combobox_by_tab.pop(tid, None)
-        elif c_tool in ("chrome_read_page", "chrome_get_page_text"):
+        elif c_tool in ("chrome_read_page", "chrome_get_page_text", "chrome_find", "chrome_wait_for"):
             if tid > 0:
                 state.unverified_submitted_tabs.discard(tid)
         elif c_tool in ("chrome_navigate", "chrome_open_tab", "chrome_close_tab"):
@@ -318,6 +240,9 @@ class BrowserWorkflowPolicy:
     def _ingest_snapshot_controls(cls, content: str, tid: int, state: FormControlState) -> None:
         for match in COMBOBOX_TREE_LINE_RE.finditer(content):
             label, ref, suffix = match.group(1) or "", match.group(2), match.group(3) or ""
+            if SEARCH_COMBOBOX_LABEL_RE.search(label):
+                state.option_refs.add((tid, ref))
+                continue
             state.combobox_refs.add((tid, ref))
             if "(expanded)" in suffix.lower():
                 state.opened_combobox_refs.add((tid, ref))
@@ -329,6 +254,8 @@ class BrowserWorkflowPolicy:
 
         for match in OPTION_TREE_LINE_RE.finditer(content):
             state.option_refs.add((tid, match.group(2)))
+        for match in NON_SUBMIT_ROLE_LINE_RE.finditer(content):
+            state.option_refs.add((tid, match.group(1)))
 
         for _match in BUTTON_DIAL_PICKER_RE.finditer(content):
             state.tabs_with_country_picker.add(tid)
@@ -338,7 +265,7 @@ class BrowserWorkflowPolicy:
 
         for match in FIND_ROLE_JSON_RE.finditer(content):
             ref, role, label = match.group(1), (match.group(2) or "").lower(), match.group(3) or ""
-            if role == "combobox":
+            if role == "combobox" and not SEARCH_COMBOBOX_LABEL_RE.search(label):
                 state.combobox_refs.add((tid, ref))
                 if COUNTRY_LABEL_RE.search(label) or DIAL_CODE_HINT_RE.search(label):
                     state.tabs_with_country_picker.add(tid)
@@ -428,6 +355,7 @@ class BrowserWorkflowPolicy:
         distinct_tabs: set[int] = set()
         used_parallel_wave = False
         nav_history_by_tab: dict[int, list[str]] = {}
+        latest_host_by_tab: dict[int, str] = {}
         consecutive_single_evals = 0
         target_tab = mcp_args.get("tabId")
 
@@ -451,9 +379,17 @@ class BrowserWorkflowPolicy:
                         used_parallel_wave = True
                 if c_tool in ("chrome_navigate", "chrome_open_tab"):
                     c_url = str(c_args.get("url") or "")
+                    key_tid = cls._clean_tid(tid)
+                    host = urlsplit(c_url).netloc.lower()
+                    if host:
+                        latest_host_by_tab[key_tid] = host
                     norm_url = cls._normalize_nav_url(c_url)
-                    if norm_url and norm_url != "reload" and not AUTH_REDIRECT_URL_RE.search(c_url):
-                        key_tid = cls._clean_tid(tid)
+                    if (
+                        norm_url
+                        and norm_url != "reload"
+                        and not AUTH_REDIRECT_URL_RE.search(c_url)
+                        and not LOCAL_DEV_HOST_RE.match(host)
+                    ):
                         nav_history_by_tab.setdefault(key_tid, []).append(norm_url)
 
             if (
@@ -461,6 +397,7 @@ class BrowserWorkflowPolicy:
                 and chrome_calls[0][0] == "chrome_eval"
                 and isinstance(target_tab, int)
                 and chrome_calls[0][1].get("tabId") == target_tab
+                and not cls._is_exempt_eval_expression(str(chrome_calls[0][1].get("expression") or ""))
             ):
                 consecutive_single_evals += 1
             else:
@@ -468,8 +405,14 @@ class BrowserWorkflowPolicy:
 
         if mcp_tool == "chrome_navigate" and not used_parallel_wave and len(distinct_tabs) <= 2:
             cur_url = str(mcp_args.get("url") or "")
+            cur_host = urlsplit(cur_url).netloc.lower()
             norm_cur = cls._normalize_nav_url(cur_url)
-            if norm_cur and norm_cur != "reload" and not AUTH_REDIRECT_URL_RE.search(cur_url):
+            if (
+                norm_cur
+                and norm_cur != "reload"
+                and not AUTH_REDIRECT_URL_RE.search(cur_url)
+                and not LOCAL_DEV_HOST_RE.match(cur_host)
+            ):
                 key_tid = cls._clean_tid(target_tab)
                 prior_urls = [
                     u for idx_t, urls in nav_history_by_tab.items()
@@ -492,7 +435,14 @@ class BrowserWorkflowPolicy:
                         "tabs via chrome_close_tab.",
                     )
 
-        if mcp_tool == "chrome_eval" and consecutive_single_evals >= MAX_CONSECUTIVE_SINGLE_TAB_EVALS:
+        tab_host = latest_host_by_tab.get(cls._clean_tid(target_tab), "") or latest_host_by_tab.get(-1, "")
+        cur_expr = str(mcp_args.get("expression") or "")
+        if (
+            mcp_tool == "chrome_eval"
+            and consecutive_single_evals >= MAX_CONSECUTIVE_SINGLE_TAB_EVALS
+            and not WEBMAIL_EVAL_EXEMPT_HOST_RE.search(tab_host.split(":")[0])
+            and not cls._is_exempt_eval_expression(cur_expr)
+        ):
             return GateVerdict(
                 False,
                 f"SINGLE-TAB EVAL GRIND GATE: {consecutive_single_evals + 1} consecutive single-tab chrome_eval turns "
@@ -503,18 +453,18 @@ class BrowserWorkflowPolicy:
 
         return GateVerdict(True)
 
+    @staticmethod
+    def _is_exempt_eval_expression(expr: str) -> bool:
+        return any(tok in expr for tok in ("DomGeometryAuditor", "content-iframe", "elementFromPoint"))
+
     @classmethod
     def _extract_step_chrome_calls(cls, step: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         out: list[tuple[str, dict[str, Any]]] = []
         for tc in step.get("tool_calls") or []:
-            if not isinstance(tc, dict):
-                continue
-            extracted = cls.extract_chrome_call(
-                str(tc.get("name") or ""),
-                tc.get("args") if isinstance(tc.get("args"), dict) else {},
-            )
-            if extracted is not None:
-                out.append(extracted)
+            if isinstance(tc, dict):
+                extracted = cls.extract_chrome_call(str(tc.get("name") or ""), unwrap_transcript_args(tc.get("args")))
+                if extracted is not None:
+                    out.append(extracted)
         return out
 
     @staticmethod
@@ -530,14 +480,13 @@ class BrowserWorkflowPolicy:
             return []
         parsed: list[dict[str, Any]] = []
         for line in lines:
-            if not line.strip():
-                continue
-            try:
-                obj = json.loads(line)
-                if isinstance(obj, dict):
-                    parsed.append(obj)
-            except json.JSONDecodeError:
-                continue
+            if line.strip():
+                try:
+                    obj = json.loads(line)
+                    if isinstance(obj, dict):
+                        parsed.append(obj)
+                except json.JSONDecodeError:
+                    continue
         return parsed
 
     @classmethod
@@ -547,7 +496,8 @@ class BrowserWorkflowPolicy:
         for idx, step in enumerate(steps):
             if is_user_turn_boundary(step):
                 last_user = idx
-        return steps[last_user + 1 :] if last_user >= 0 else steps
+        turn = steps[last_user + 1 :] if last_user >= 0 else steps
+        return rehydrate_truncated_steps(turn, transcript_path, needed_fields=frozenset({"tool_calls"}))
 
     @staticmethod
     def is_chrome_bridge_available() -> bool:

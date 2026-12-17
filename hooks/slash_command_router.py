@@ -213,10 +213,10 @@ KNOWN_SLASH_CMDS = (
     r"security-review|product-ui-ux-qa|production-engineering|project-guru|rename|fork|plugin|plugins|btw|context|diff|agents|skills)"
 )
 MANUAL_SLASH_SUGGESTION_RE = re.compile(
-    rf"(?:\b(?:you\s+(?:can|could|may)|feel\s+free\s+to|try|consider|i\s+recommend|if\s+you\s+(?:want|prefer|wish)[,\s]+(?:you\s+can\s+)?)\s*(?:also\s+)?(?:run(?:ning)?|us(?:e|ing)|invok(?:e|ing)|typ(?:e|ing)|execut(?:e|ing))?\s*`?/{KNOWN_SLASH_CMDS}\b|"
-    rf"\b(?:run|use|type|invoke)\s+`?/{KNOWN_SLASH_CMDS}\b`?\s+(?:to|if|before|when)\b|"
+    rf"(?:\b(?:you\s+(?:can|could|may)|feel\s+free\s+to|try|consider|i\s+recommend|if\s+you\s+(?:want|prefer|wish)[,\s]+(?:you\s+can\s+)?)\s*(?:also\s+)?(?:run(?:ning)?|us(?:e|ing)|invok(?:e|ing)|typ(?:e|ing)|execut(?:e|ing))?\s*`?/{KNOWN_SLASH_CMDS}(?![/.\w-])|"
+    rf"\b(?:run|use|type|invoke)\s+`?/{KNOWN_SLASH_CMDS}(?![/.\w-])`?\s+(?:to|if|before|when)\b|"
     rf"(?:\u043f\u0440\u0438\s+\u0436\u0435\u043b\u0430\u043d\u0438\u0438\s+)?\b(?:\u043c\u043e\u0436(?:\u043d\u043e|\u0435\u0448\u044c|\u0435\u0442\u0435)|\u0440\u0435\u043a\u043e\u043c\u0435\u043d\u0434\u0443\w*|\u0441\u043e\u0432\u0435\u0442\u0443\w*|\u0441\u0442\u043e\u0438\u0442|\u043f\u043e\u043f\u0440\u043e\u0431\u0443\u0439(?:\u0442\u0435)?|\u0432\u044b\u043f\u043e\u043b\u043d\u0438(?:\u0442\u0435)?|\u0437\u0430\u043f\u0443\u0441\u0442\u0438(?:\u0442\u0435)?|\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0439(?:\u0442\u0435)?|\u0432\u0432\u0435\u0434\u0438(?:\u0442\u0435)?)\s+"
-    rf"(?:(?:\u0432\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u044c|\u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u044c|\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c|\u0432\u0432\u0435\u0441\u0442\u0438|\u043d\u0430\u0431\u0440\u0430\u0442\u044c|\u0432\u044b\u0437\u0432\u0430\u0442\u044c)\s+)?`?/{KNOWN_SLASH_CMDS}\b)",
+    rf"(?:(?:\u0432\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u044c|\u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u044c|\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c|\u0432\u0432\u0435\u0441\u0442\u0438|\u043d\u0430\u0431\u0440\u0430\u0442\u044c|\u0432\u044b\u0437\u0432\u0430\u0442\u044c)\s+)?`?/{KNOWN_SLASH_CMDS}(?![/.\w-]))",
     re.IGNORECASE,
 )
 

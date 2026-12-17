@@ -5,8 +5,18 @@ import os
 import re
 from typing import Any
 
-from dialogue_policy import FENCED_BLOCK_RE, SHELL_FENCE_LANGS
-from models import GateVerdict
+from dialogue_policy import FENCED_BLOCK_RE
+from models import GateVerdict, unwrap_transcript_args
+
+ACTUAL_SHELL_FENCE_LANGS = frozenset({"bash", "sh", "zsh", "shell", "console", "powershell", "ps1", "cmd", "bat"})
+NEGATIVE_DIRECTIVE_LINE_RE = re.compile(
+    r"\b(?:never|forbidden|do\s+not|don't|avoid|bad|wrong|vulnerable|remove|replace)\b|"
+    r"(?:\u043d\u0438\u043a\u043e\u0433\u0434\u0430|\u0437\u0430\u043f\u0440\u0435\u0449\u0435\u043d\w*|\u043d\u0435\s+\u0438\u0441\u043f\u043e\u043b\u044c\u0437\w*|\u0443\u0431\u0440\u0430\u0442\u044c|\u0443\u0434\u0430\u043b\u0438\w*)",
+    re.IGNORECASE,
+)
+SED_HARDEN_ROOT_LOGIN_RE = re.compile(
+    r"s([/|#@])[^/|#@\n]*PermitRootLogin\\?\s*[*+?]?yes[^/|#@\n]*\1[^\n]*PermitRootLogin\s+(?:no|prohibit-password)\b"
+)
 
 INLINE_RUN_CMD_RE = re.compile(
     r"(?:\b(?:run|execute|paste)\b|\u0437\u0430\u043f\u0443\u0441\u0442[\u0438\u0442\u0435\u0439]*|"
@@ -15,18 +25,30 @@ INLINE_RUN_CMD_RE = re.compile(
     re.IGNORECASE,
 )
 
+BLOCKING_GUARD_CONTEXT_NOUNS = (
+    r"(?:\u0443\u0441\u0442\u0440\u043e\u0439\u0441\u0442\u0432\w*|\u0442\u0435\u043b\u0435\u0444\u043e\u043d\w*|"
+    r"\u0431\u043e\u0440\u0434\w*|\u0441\u0435\u0440\u0442\u0438\u0444\u0438\u043a\u0430\u0442\w*|"
+    r"\u0438\u043d\u0442\u0435\u0433\u0440\u0438\u0442\u0438|\u043a\u0430\u0440\u0430\u043d\u0442\u0438\u043d\w*|"
+    r"integrity|attestation|keybox|guard|crl|x\.?509)"
+)
+BLOCKING_GUARD_VERBS_RU = (
+    r"(?:\u043d\u0435\s+\u0431\u043b\u043e\u043a\u0438\u0440\u0443\w*|"
+    r"\u043d\u0435\s+\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d\w*|"
+    r"\u0440\u0430\u0437\u0431\u043b\u043e\u043a\u0438\u0440\w*|\u043f\u0435\u0440\u0435\u0431\u043b\u043e\u043a\u0438\u0440\w*)"
+)
 BLOCKING_GUARD_SAFETY_RE = re.compile(
-    r"(?:"
-    r"\b(?:circuit\s+breaker|kill[- ]?switch|lockout|auto[- ]?lock|quarantine|"
-    r"false\s+positives?|false\s+negatives?|attestation|updateguard|keybox|"
+    rf"(?:"
+    r"\b(?:circuit\s+breaker|kill[- ]?switch|auto[- ]?lock|"
+    r"false\s+positives?\s+(?:lock\w*|block\w*|quarantine|disable\w*)|"
+    r"attestation|updateguard|keybox|"
     r"x\.?509|not_valid_after|not_after|ocsp|"
     r"crl\b[^\n.!?]{0,40}\b(?:revok\w*|block\w*|lock\w*|expir\w*)|integrity\s+(?:fail\w*|lock\w*|guard|check|sweep))\b|"
     r"\b(?:\u043b\u043e\u0436\u043d\w+\s+(?:\u0441\u0440\u0430\u0431\u0430\u0442\u044b\w*|\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\w*)|"
     r"\u0444\u043e\u043b\u0441\s+\u043f\u043e\u0437\u0438\u0442\u0438\u0432\w*|"
-    r"\u0431\u0435\u0437\s+\u043b\u043e\u0436\u043d\w+|\u0431\u0435\u0437\s+\u0443\u043f\u0443\u0449\u0435\u043d\w*|"
-    r"\u043f\u0435\u0440\u0435\u0431\u043b\u043e\u043a\u0438\u0440\w*|\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\w*\s+(?:\u0432\u0441\u0435|\u0443\u0441\u0442\u0440\u043e\u0439\u0441\u0442\u0432\w*|\u0442\u0435\u043b\u0435\u0444\u043e\u043d\w*)|"
-    r"\u043d\u0435\s+\u0431\u043b\u043e\u043a\u0438\u0440\u0443\u0435\u0442|\u043d\u0435\s+\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d\w*|"
-    r"\u0440\u0430\u0437\u0431\u043b\u043e\u043a\u0438\u0440\w*|\u0438\u043d\u0442\u0435\u0433\u0440\u0438\u0442\u0438|\u043a\u0430\u0440\u0430\u043d\u0442\u0438\u043d\w*)\b"
+    r"\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\w*\s+(?:\u0443\u0441\u0442\u0440\u043e\u0439\u0441\u0442\u0432\w*|\u0442\u0435\u043b\u0435\u0444\u043e\u043d\w*|\u0431\u043e\u0440\u0434\w*)|"
+    r"\u0438\u043d\u0442\u0435\u0433\u0440\u0438\u0442\u0438)\b|"
+    rf"\b{BLOCKING_GUARD_CONTEXT_NOUNS}\b[\s\S]{{0,80}}\b{BLOCKING_GUARD_VERBS_RU}\b|"
+    rf"\b{BLOCKING_GUARD_VERBS_RU}\b[\s\S]{{0,80}}\b{BLOCKING_GUARD_CONTEXT_NOUNS}\b"
     r")",
     re.IGNORECASE,
 )
@@ -44,6 +66,11 @@ GUARD_AUDIT_OPT_OUT_PHRASES = (
     "\u0441\u0430\u043c \u043f\u0440\u043e\u0432\u0435\u0440\u044e",
     "\u0431\u0435\u0437 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438",
     "\u0442\u043e\u043b\u044c\u043a\u043e \u043a\u043e\u0434",
+    "\u043d\u0435 \u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439",
+    "skip audit",
+    "no audit",
+    "code only",
+    "without subagent",
 )
 
 INFRA_PRIVILEGE_DOWNGRADE_RE = re.compile(
@@ -97,6 +124,7 @@ class InfraSecurityPolicy:
         if not command_line:
             return GateVerdict(True)
         surface = COMMIT_MSG_ARG_RE.sub(" __COMMIT_MSG__ ", command_line)
+        surface = SED_HARDEN_ROOT_LOGIN_RE.sub(" __SED_HARDEN__ ", surface)
         if INFRA_PRIVILEGE_DOWNGRADE_RE.search(surface) or DIRECT_SUDOERS_OVERWRITE_RE.search(surface):
             return GateVerdict(False, cls.GATE_REASON)
         return GateVerdict(True)
@@ -118,7 +146,11 @@ class InfraSecurityPolicy:
             return GateVerdict(False, cls.GATE_REASON)
         _, ext = os.path.splitext(norm_slash)
         if ext in INFRA_CONFIG_EXTENSIONS or base in INFRA_CONFIG_BASENAMES:
-            if INFRA_PRIVILEGE_DOWNGRADE_RE.search(content):
+            active_lines = "\n".join(
+                ln for ln in content.splitlines() if not ln.lstrip().startswith("#")
+            )
+            active_lines = SED_HARDEN_ROOT_LOGIN_RE.sub(" __SED_HARDEN__ ", active_lines)
+            if INFRA_PRIVILEGE_DOWNGRADE_RE.search(active_lines):
                 return GateVerdict(False, cls.GATE_REASON)
         return GateVerdict(True)
 
@@ -138,13 +170,22 @@ class InfraSecurityPolicy:
             for match in FENCED_BLOCK_RE.finditer(last_text):
                 lang = (match.group(1) or "").strip().lower()
                 body = match.group(2) or ""
-                if lang in SHELL_FENCE_LANGS:
-                    if INFRA_PRIVILEGE_DOWNGRADE_RE.search(body) or DIRECT_SUDOERS_OVERWRITE_RE.search(body):
+                if lang in ACTUAL_SHELL_FENCE_LANGS:
+                    runnable = "\n".join(
+                        ln
+                        for ln in body.splitlines()
+                        if not ln.lstrip().startswith("#") and not NEGATIVE_DIRECTIVE_LINE_RE.search(ln)
+                    )
+                    runnable = SED_HARDEN_ROOT_LOGIN_RE.sub(" __SED_HARDEN__ ", runnable)
+                    if INFRA_PRIVILEGE_DOWNGRADE_RE.search(runnable) or DIRECT_SUDOERS_OVERWRITE_RE.search(runnable):
                         return cls.GATE_REASON
 
             prose = FENCED_BLOCK_RE.sub(" ", last_text)
             for match in INLINE_RUN_CMD_RE.finditer(prose):
-                snippet = match.group(1) or ""
+                full_ctx = prose[max(0, match.start() - 32) : match.end()]
+                if NEGATIVE_DIRECTIVE_LINE_RE.search(full_ctx):
+                    continue
+                snippet = SED_HARDEN_ROOT_LOGIN_RE.sub(" __SED_HARDEN__ ", match.group(1) or "")
                 if INFRA_PRIVILEGE_DOWNGRADE_RE.search(snippet) or DIRECT_SUDOERS_OVERWRITE_RE.search(snippet):
                     return cls.GATE_REASON
 
@@ -191,12 +232,21 @@ class InfraSecurityPolicy:
                 if not isinstance(tc, dict):
                     continue
                 tname = str(tc.get("name") or "")
-                targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                targs = unwrap_transcript_args(tc.get("args"))
                 if tname in ("write_file", "edit_file") and first_edit_idx < 0:
                     first_edit_idx = idx
                 elif tname == "invoke_subagent" and first_edit_idx >= 0 and idx >= first_edit_idx:
-                    sub_type = str(targs.get("TypeName") or "").strip('"').lower()
-                    if sub_type in ("principal-auditor", "research", "self"):
+                    sub_types = [str(targs.get("TypeName") or "").strip('"').lower()]
+                    batch_subs = targs.get("Subagents")
+                    if isinstance(batch_subs, list):
+                        for item in batch_subs:
+                            if isinstance(item, dict):
+                                sub_types.append(str(item.get("TypeName") or "").strip('"').lower())
+                    if any(st in ("principal-auditor", "research", "self") for st in sub_types):
+                        audited_after_edit = True
+                elif tname == "run_workflow" and first_edit_idx >= 0 and idx >= first_edit_idx:
+                    script_src = str(targs.get("Script") or "")
+                    if "agent(" in script_src or targs.get("ScriptPath"):
                         audited_after_edit = True
 
         if first_edit_idx < 0 or audited_after_edit:

@@ -115,16 +115,20 @@ class DialoguePolicy:
         cleaned = FENCED_BLOCK_RE.sub(" ", text or "")
         cleaned = INLINE_CODE_RE.sub(" ", cleaned)
         cleaned = re.sub(r"https?://\S+|/[\w./-]+", " ", cleaned)
+        head = cleaned.split("\n\n", 1)[0][:600] if cleaned.strip() else ""
+        sample = head if len(head.strip()) >= 8 else cleaned[:800]
+        latin_count = len(re.findall(r"[A-Za-z]", sample))
         best_name = ""
         best_pat: re.Pattern[str] | None = None
         best_count = 0
         for script_name, pat in cls.SCRIPT_FAMILIES:
-            count = len(pat.findall(cleaned))
+            count = len(pat.findall(sample))
             if count > best_count:
                 best_count = count
                 best_name = script_name
                 best_pat = pat
-        if best_count >= 2 and best_pat is not None:
+        min_needed = max(2, int(latin_count * 0.25)) if latin_count > 16 else 2
+        if best_count >= min_needed and best_pat is not None:
             return (best_name, best_pat)
         return None
 
@@ -336,10 +340,11 @@ class DialoguePolicy:
         re.IGNORECASE,
     )
     CONCRETE_MECHANISM_OR_ORIGIN_RE = re.compile(
-        r"\b(?:curl|wget|httpie|sql|psql|mongosh|ssh|cli|ui|"
-        r"\u0445\u043e\u0441\u0442\w*|host|\u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\w*|container|"
+        r"\b(?:curl|wget|httpie|sql|psql|mongosh|ssh|cli|ui|api|docker|"
+        r"\u0445\u043e\u0441\u0442\w*|host|\u0441\u0435\u0440\u0432\u0435\u0440\w*|server|"
+        r"\u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\w*|container|"
         r"\u0431\u0440\u0430\u0443\u0437\u0435\u0440\w*|browser|\u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\w*|terminal|"
-        r"\u0441\u043a\u0440\u0438\u043f\u0442\w*|script)\b",
+        r"\u0441\u043a\u0440\u0438\u043f\u0442\w*|script|\u043b\u043e\u043a\u0430\u043b\u044c\u043d\w*|local)\b",
         re.IGNORECASE,
     )
     CLAIM_SUCCESS_RE = re.compile(

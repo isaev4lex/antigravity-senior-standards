@@ -14,6 +14,7 @@ from typing import Any
 from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE
 from card_retriever import CONCEPT_PATTERNS, INLINE_NEGATED_POLL_RE, CardRetriever, load_all_cards
 from codebase_scale_policy import CodebaseScalePolicy
+from models import is_background_worker_agent
 from slash_command_router import PURE_TRANSLATE_OR_EXPLAIN_RE, SlashCommandAutoRouter
 
 MANDATE_TAG = "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]"
@@ -99,6 +100,9 @@ class RootCausePolicy:
     def evaluate_pre_invocation(cls, payload: dict[str, Any]) -> dict[str, Any]:
         inv_num = payload.get("invocationNum")
         transcript_path = str(payload.get("transcriptPath") or "").strip()
+        last_user = str(payload.get("lastUserInput") or "").strip()
+        if is_background_worker_agent(last_user, transcript_path):
+            return {}
         ctx = CardRetriever.inspect_transcript_window(transcript_path)
 
         if isinstance(inv_num, int) and inv_num > 0:
@@ -107,7 +111,6 @@ class RootCausePolicy:
                 return {}
             return cls._wrap_injected_blocks([CardRetriever.format_card(c) for c in action_cards])
 
-        last_user = str(payload.get("lastUserInput") or "").strip()
         if not last_user:
             return {}
         if PURE_TRANSLATE_OR_EXPLAIN_RE.search(last_user) or PAUSE_OR_READONLY_PROMPT_RE.search(last_user):

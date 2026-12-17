@@ -14,6 +14,8 @@ MAX_MOBILE_PNG_WIDTH = 960
 GEOMETRY_DEFECT_KV_RE = re.compile(
     r'"([a-zA-Z0-9_]*Count|pageHorizontalOverflowPx)"\s*:\s*(\d+)'
 )
+GEOMETRY_IS_MOBILE_RE = re.compile(r'"isMobile"\s*:\s*(true|false)', re.IGNORECASE)
+GEOMETRY_VP_WIDTH_RE = re.compile(r'"viewport"\s*:\s*\{[^}]{0,120}?"width"\s*:\s*(\d+)')
 MAX_STALLED_PREAMBLE_CHARS = 520
 ASYNC_RUNNING_MARKER_RE = re.compile(
     r"(?:running\s+as\s+a\s+background\s+task|running\s+in\s+the\s+background|"
@@ -181,9 +183,16 @@ class VisualAndReplyVerifier:
         if cls._has_pending_background_task(turn_steps):
             return None
 
+        had_prior_tools = any(
+            bool(s.get("tool_calls"))
+            for s in turn_steps[:-1]
+            if s.get("type") == "PLANNER_RESPONSE"
+        )
         segments = [seg.strip(" -:\u2013") for seg in re.split(r"(?<=[.!])\s+|\n+", plain) if seg.strip()]
-        candidates = [segments[0]] if segments else []
-        if len(segments) >= 2:
+        if not segments:
+            return None
+        candidates = [segments[-1]] if (had_prior_tools and len(segments) >= 2) else [segments[0]]
+        if not had_prior_tools and len(segments) >= 2:
             candidates.append(segments[-1])
 
         matched_segment = ""
@@ -237,7 +246,7 @@ class VisualAndReplyVerifier:
         used_chrome_after_edit = False
         captured_png_paths: list[str] = []
         read_png_paths: list[str] = []
-        latest_defects: dict[str, int] = {}
+        defects_by_bucket: dict[str, dict[str, int]] = {}
 
         for idx, step in enumerate(turn_steps):
             stype = step.get("type")
@@ -246,7 +255,15 @@ class VisualAndReplyVerifier:
                 if "<untrusted_webpage_content>" in content:
                     matches = list(GEOMETRY_DEFECT_KV_RE.finditer(content))
                     if matches:
-                        latest_defects = {m.group(1): int(m.group(2)) for m in matches}
+                        mob_m = GEOMETRY_IS_MOBILE_RE.search(content)
+                        vp_m = GEOMETRY_VP_WIDTH_RE.search(content)
+                        if mob_m:
+                            bucket = "mobile" if mob_m.group(1).lower() == "true" else "desktop"
+                        elif vp_m:
+                            bucket = "mobile" if int(vp_m.group(1)) <= 640 else "desktop"
+                        else:
+                            bucket = "latest"
+                        defects_by_bucket[bucket] = {m.group(1): int(m.group(2)) for m in matches}
                 continue
 
             if stype != "PLANNER_RESPONSE" or idx <= last_ui_edit_idx:
@@ -300,7 +317,7 @@ class VisualAndReplyVerifier:
                     "via Emulation.clearDeviceMetricsOverride."
                 )
 
-        if used_chrome_after_edit and not latest_defects:
+        if used_chrome_after_edit and not defects_by_bucket:
             return (
                 "SENIOR-STANDARDS DOM GEOMETRY GATE: You inspected Chrome after UI edits without evaluating "
                 "audit_dom_geometry.js via chrome_eval! Run product-ui-ux-qa/scripts/audit_dom_geometry.js at BOTH "
@@ -308,9 +325,14 @@ class VisualAndReplyVerifier:
                 "leaks on laptop, right-shoved form button voids, loaded fonts, and all 19 metrics === 0)."
             )
 
-        nonzero = {k: v for k, v in latest_defects.items() if v > 0}
-        if nonzero:
-            summary = ", ".join(f"{k}={v}" for k, v in sorted(nonzero.items()))
+        nonzero_items: list[str] = []
+        for bucket, metrics in sorted(defects_by_bucket.items()):
+            for k, v in sorted(metrics.items()):
+                if v > 0:
+                    prefix = "" if bucket == "latest" else f"{bucket}."
+                    nonzero_items.append(f"{prefix}{k}={v}")
+        if nonzero_items:
+            summary = ", ".join(nonzero_items)
             return (
                 f"SENIOR-STANDARDS DOM GEOMETRY GATE: Latest browser geometry audit still reports unresolved UI "
                 f"defects ({summary}). Fix the CSS/DOM defects and re-run audit_dom_geometry.js + read_file "

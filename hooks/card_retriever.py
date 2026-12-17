@@ -18,11 +18,11 @@ from card_lexicon import (
     INLINE_NEGATED_POLL_RE,
     TECHNICAL_SUBSTANCE_RE,
 )
-from models import is_user_turn_boundary
+from models import is_user_turn_boundary, rehydrate_truncated_steps, unwrap_transcript_args
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CARDS_DIR = os.path.join(PLUGIN_ROOT, "cards")
-MAX_TRANSCRIPT_WINDOW_BYTES = 196608
+MAX_TRANSCRIPT_WINDOW_BYTES = 1048576
 STICKY_USER_TURNS = 8
 MAX_RETRIEVED_DOMAIN_CARDS = 4
 RETRIEVAL_SCORE_THRESHOLD = 0.28
@@ -185,7 +185,7 @@ class CardRetriever:
                     last_checkpoint_idx = len(steps) - 1
 
         active_steps = steps[last_checkpoint_idx + 1 :] if last_checkpoint_idx >= 0 else steps
-        cls._populate_window_context(active_steps, ctx)
+        cls._populate_window_context(active_steps, ctx, expanded)
         return ctx
 
     @classmethod
@@ -193,6 +193,7 @@ class CardRetriever:
         cls,
         active_steps: list[dict[str, Any]],
         ctx: TranscriptWindowContext,
+        transcript_path: str = "",
     ) -> None:
         user_indices: list[int] = []
         for idx, obj in enumerate(active_steps):
@@ -223,7 +224,7 @@ class CardRetriever:
             elif stype == "PLANNER_RESPONSE":
                 for tc in step.get("tool_calls") or []:
                     if isinstance(tc, dict) and tc.get("name") in ("write_file", "edit_file", "read_file"):
-                        args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                        args = unwrap_transcript_args(tc.get("args"))
                         p = str(args.get("Path") or "").strip('"')
                         if p and p not in ctx.recent_files:
                             ctx.recent_files.append(p)
@@ -231,7 +232,12 @@ class CardRetriever:
                 ctx.last_error = content[:360]
 
         ctx.recent_files = ctx.recent_files[-6:]
-        for step in active_steps[last_user_idx + 1 :]:
+        turn_slice = active_steps[last_user_idx + 1 :]
+        if transcript_path:
+            turn_slice = rehydrate_truncated_steps(
+                turn_slice, transcript_path, needed_fields=frozenset({"tool_calls"})
+            )
+        for step in turn_slice:
             stype = step.get("type")
             content = str(step.get("content") or "")
             if stype == "PLANNER_RESPONSE":
@@ -404,7 +410,7 @@ class CardRetriever:
 
         for tc in ctx.current_turn_tool_calls[-8:]:
             tname = str(tc.get("name") or "")
-            args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+            args = unwrap_transcript_args(tc.get("args"))
             path_val = str(args.get("Path") or "").strip('"').lower()
             blob = " ".join(str(v) for v in args.values()).lower()[:4000]
 

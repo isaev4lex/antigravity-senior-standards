@@ -14,17 +14,19 @@ if [[ "${OS_NAME}" != "Darwin" && "${OS_NAME}" != "Linux" ]]; then
 fi
 
 PYTHON_BIN=""
-for cand in \
-  "$(command -v python3 2>/dev/null || true)" \
-  "/opt/homebrew/bin/python3" \
-  "/usr/local/bin/python3" \
-  "/usr/bin/python3"; do
-  if [[ -n "${cand}" && -x "${cand}" ]]; then
-    if "${cand}" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)" 2>/dev/null; then
-      PYTHON_BIN="${cand}"
-      break
+for min_minor in 12 9; do
+  for cand in \
+    "/opt/homebrew/bin/python3" \
+    "/usr/local/bin/python3" \
+    "$(command -v python3 2>/dev/null || true)" \
+    "/usr/bin/python3"; do
+    if [[ -n "${cand}" && -x "${cand}" ]]; then
+      if "${cand}" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, ${min_minor}) else 1)" 2>/dev/null; then
+        PYTHON_BIN="${cand}"
+        break 2
+      fi
     fi
-  fi
+  done
 done
 
 if [[ -z "${PYTHON_BIN}" ]]; then

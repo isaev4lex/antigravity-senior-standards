@@ -7,7 +7,13 @@ import re
 from typing import Any
 
 from campaign_policy import CampaignExecutionPolicy
-from models import GateVerdict, is_user_turn_boundary
+from models import (
+    GateVerdict,
+    is_background_worker_agent,
+    is_user_turn_boundary,
+    resolve_tool_path,
+    unwrap_transcript_args,
+)
 
 LOCKFILE_BASENAMES = frozenset(
     {
@@ -26,6 +32,7 @@ BLOAT_SUFFIXES = (".min.js", ".min.css", ".bundle.js", ".js.map", ".css.map")
 MUTABLE_IMAGE_EXTENSIONS = frozenset(
     {".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".avif", ".bmp"}
 )
+STREAMING_LOG_EXTENSIONS = frozenset({".log", ".jsonl", ".out", ".err"})
 
 FANOUT_OPT_IN_TOKENS = (
     "swarm",
@@ -73,6 +80,8 @@ FULL_AUDIT_OPT_IN_TOKENS = (
     "entire file",
     "whole file",
     "every file",
+    "in full",
+    "1..eof",
     "read completely",
     "whole project",
     "entire project",
@@ -103,9 +112,11 @@ class TokenEfficiencyPolicy:
         if not raw_path:
             return GateVerdict(True)
 
-        norm_path = os.path.abspath(os.path.expanduser(raw_path))
+        cwd = str(payload.get("cwd") or "")
+        norm_path = resolve_tool_path(raw_path, cwd)
         lower_base = os.path.basename(norm_path).lower()
-        user_input = str(payload.get("lastUserInput") or "").lower()
+        raw_user_input = str(payload.get("lastUserInput") or "")
+        user_input = raw_user_input.lower()
 
         if lower_base in LOCKFILE_BASENAMES and "lock" not in user_input:
             return GateVerdict(
@@ -122,14 +133,16 @@ class TokenEfficiencyPolicy:
                 "signal-to-noise. Read the original unminified source files instead.",
             )
 
-        if os.path.splitext(lower_base)[1] in MUTABLE_IMAGE_EXTENSIONS:
+        ext = os.path.splitext(lower_base)[1]
+        norm_slash = norm_path.replace("\\", "/")
+        if ext in MUTABLE_IMAGE_EXTENSIONS or ext in STREAMING_LOG_EXTENSIONS or "/.system_generated/" in norm_slash:
             return GateVerdict(True)
 
         transcript_path = str(payload.get("transcriptPath") or "").strip()
         current_step_idx = payload.get("stepIdx")
         if transcript_path and isinstance(current_step_idx, int):
             target_key = cls._make_read_key(norm_path, args)
-            active_reads = cls._collect_active_turn_reads(transcript_path, current_step_idx)
+            active_reads = cls._collect_active_turn_reads(transcript_path, current_step_idx, cwd=cwd)
             if target_key in active_reads:
                 return GateVerdict(
                     False,
@@ -138,12 +151,16 @@ class TokenEfficiencyPolicy:
                     "loaded source instead of duplicating it in attention.",
                 )
 
-            if not cls._is_narrow_slice(args) and not any(t in user_input for t in FULL_AUDIT_OPT_IN_TOKENS):
+            if (
+                not cls._is_narrow_slice(args)
+                and not any(t in user_input for t in FULL_AUDIT_OPT_IN_TOKENS)
+                and not is_background_worker_agent(raw_user_input, transcript_path)
+            ):
                 wide_count = sum(
                     1 for r_path, r_start, r_end, _ in active_reads
                     if r_path == norm_path and not cls._is_narrow_bounds(r_start, r_end)
                 )
-                if wide_count >= MAX_WIDE_CHUNKS_PER_FILE and "/.system_generated/" not in norm_path:
+                if wide_count >= MAX_WIDE_CHUNKS_PER_FILE:
                     return GateVerdict(
                         False,
                         f"CONTEXT SPEED GUARD: You already loaded {wide_count} full 800-line chunks of "
@@ -178,6 +195,25 @@ class TokenEfficiencyPolicy:
                 )
 
         user_mentions_model = any(tok in user_input for tok in MODEL_OVERRIDE_OPT_IN_TOKENS)
+        if not user_mentions_model and isinstance(subagents, list):
+            changed = False
+            fixed_subs: list[Any] = []
+            for item in subagents:
+                if isinstance(item, dict):
+                    st = str(item.get("TypeName") or "").strip().lower()
+                    sm = str(item.get("Model") or "").strip().lower()
+                    if st == "browser" and sm in ("", "inherit"):
+                        fixed_subs.append({**item, "Model": "flash"})
+                        changed = True
+                        continue
+                    if st and st != "browser" and sm not in ("", "inherit"):
+                        fixed_subs.append({**item, "Model": "inherit"})
+                        changed = True
+                        continue
+                fixed_subs.append(item)
+            if changed:
+                return GateVerdict(True, overwrite={"Subagents": fixed_subs})
+
         top_type = str(args.get("TypeName") or "").strip().lower()
         top_model = str(args.get("Model") or "").strip().lower()
         if top_type == "browser" and top_model in ("", "inherit"):
@@ -244,7 +280,7 @@ class TokenEfficiencyPolicy:
 
     @classmethod
     def _collect_active_turn_reads(
-        cls, transcript_path: str, current_step_idx: int
+        cls, transcript_path: str, current_step_idx: int, cwd: str = ""
     ) -> set[tuple[str, str, str, str]]:
         expanded = os.path.expanduser(transcript_path)
         if not os.path.isfile(expanded) or os.path.islink(expanded):
@@ -255,12 +291,18 @@ class TokenEfficiencyPolicy:
         pending_step_reads: list[tuple[str, str, str, str] | None] = []
 
         for step in steps:
-            if step.get("type") == "CHECKPOINT":
+            stype = step.get("type")
+            if stype == "CHECKPOINT":
                 active_reads.clear()
                 pending_step_reads.clear()
                 continue
+            if stype == "SYSTEM_MESSAGE":
+                sys_c = str(step.get("content") or "")
+                if "finished" in sys_c or "sender=" in sys_c:
+                    active_reads.clear()
+                continue
 
-            if step.get("type") == "GENERIC":
+            if stype == "GENERIC":
                 if pending_step_reads:
                     finished = pending_step_reads.pop(0)
                     if step.get("status") != "ERROR" and finished is not None:
@@ -271,7 +313,7 @@ class TokenEfficiencyPolicy:
             for tc in step.get("tool_calls") or ():
                 if not isinstance(tc, dict):
                     continue
-                cls._update_read_cache_for_call(tc, active_reads, pending_step_reads)
+                cls._update_read_cache_for_call(tc, active_reads, pending_step_reads, cwd=cwd)
 
         return active_reads
 
@@ -281,15 +323,15 @@ class TokenEfficiencyPolicy:
         tc: dict[str, Any],
         active_reads: set[tuple[str, str, str, str]],
         pending_step_reads: list[tuple[str, str, str, str] | None],
+        cwd: str = "",
     ) -> None:
         name = str(tc.get("name") or "")
-        raw_args = tc.get("args")
-        args = cls._unwrap(raw_args) if isinstance(raw_args, dict) else {}
+        args = unwrap_transcript_args(tc.get("args"))
 
         if name in ("write_file", "edit_file"):
             p = str(args.get("Path") or "").strip()
             if p:
-                edited_norm = os.path.abspath(os.path.expanduser(p))
+                edited_norm = resolve_tool_path(p, cwd)
                 stale = [item for item in active_reads if item[0] == edited_norm]
                 for item in stale:
                     active_reads.discard(item)
@@ -298,7 +340,7 @@ class TokenEfficiencyPolicy:
             pending_step_reads.append(None)
             return
 
-        if name == "run_command":
+        if name in ("run_command", "invoke_subagent", "run_workflow", "send_message"):
             active_reads.clear()
             pending_step_reads.append(None)
             return
@@ -306,7 +348,7 @@ class TokenEfficiencyPolicy:
         if name == "read_file":
             p = str(args.get("Path") or "").strip()
             if p:
-                norm = os.path.abspath(os.path.expanduser(p))
+                norm = resolve_tool_path(p, cwd)
                 pending_step_reads.append(cls._make_read_key(norm, args))
                 return
 

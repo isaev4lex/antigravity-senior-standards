@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from campaign_policy import META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE, SESSION_RESUME_PROMPT_RE
-from models import is_user_turn_boundary
+from models import is_user_turn_boundary, unwrap_transcript_args
 
 LINES_PER_SHARD_AGENT = 4000
 FILES_PER_SHARD_AGENT = 22
@@ -317,7 +317,7 @@ class CodebaseScalePolicy:
             if not isinstance(tc, dict):
                 continue
             tname = str(tc.get("name") or "")
-            targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+            targs = unwrap_transcript_args(tc.get("args"))
             action = str(targs.get("Action") or "").strip().strip('"')
             if tname == "manage_subagents" and action == "kill_all":
                 pending_subagents.clear()
@@ -393,6 +393,7 @@ class CodebaseScalePolicy:
     @staticmethod
     def _scan_prior_no_large_files_mandate(transcript_path: str) -> bool:
         expanded = os.path.expanduser(transcript_path)
+        prompts: list[str] = []
         try:
             if os.path.islink(expanded) or not os.path.isfile(expanded):
                 return False
@@ -409,9 +410,13 @@ class CodebaseScalePolicy:
                     except Exception:
                         continue
                     if isinstance(obj, dict) and is_user_turn_boundary(obj):
-                        txt = str(obj.get("content") or "")
-                        if txt and EXPLICIT_NO_LARGE_FILES_MANDATE_RE.search(txt):
-                            return True
+                        txt = str(obj.get("content") or "").strip()
+                        if txt:
+                            prompts.append(txt)
         except OSError:
             return False
+        for prompt in reversed(prompts):
+            if SESSION_RESUME_PROMPT_RE.search(prompt) or len(prompt) <= 20:
+                continue
+            return bool(EXPLICIT_NO_LARGE_FILES_MANDATE_RE.search(prompt))
         return False

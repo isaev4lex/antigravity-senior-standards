@@ -31,9 +31,9 @@
       const orphanedButtonRows = [];
       const failedFonts = [];
       const surfaceRadii = {};
-      const nativeSelects = Array.from(document.querySelectorAll("select")).map((el) =>
-        DomGeometryAuditor._describe(el)
-      );
+      const nativeSelects = Array.from(document.querySelectorAll("select"))
+        .filter((el) => el instanceof HTMLElement && DomGeometryAuditor._isVisible(el) && !el.dataset.nativeSelectAllowed)
+        .map((el) => DomGeometryAuditor._describe(el));
 
       const pageHorizontalOverflowPx = Math.max(
         0,
@@ -53,8 +53,9 @@
         const tag = el.tagName.toLowerCase();
 
         const overflowXClips =
-          (style.overflowX === "hidden" || style.overflowX === "clip" || style.textOverflow === "ellipsis") &&
-          el.scrollWidth > el.clientWidth + 1;
+          (style.overflowX === "hidden" || style.overflowX === "clip") &&
+          style.textOverflow !== "ellipsis" &&
+          el.scrollWidth > el.clientWidth + 2;
         if (overflowXClips && !el.dataset.ellipsisAllowed) {
           clipped.push({
             element: DomGeometryAuditor._describe(el),
@@ -64,7 +65,7 @@
           });
         }
 
-        if (rect.right > vw + 1 || rect.left < -1) {
+        if ((rect.right > vw + 1 || rect.left < -1) && !DomGeometryAuditor._hasHorizontalScrollAncestor(el)) {
           offViewport.push({
             element: DomGeometryAuditor._describe(el),
             left: Math.round(rect.left * 10) / 10,
@@ -73,7 +74,18 @@
           });
         }
 
+        const isInlineLink = tag === "a" && style.display === "inline";
+        const wrappingLabel =
+          tag === "input" && (el.getAttribute("type") === "checkbox" || el.getAttribute("type") === "radio")
+            ? el.closest("label")
+            : null;
+        const labelRect = wrappingLabel ? wrappingLabel.getBoundingClientRect() : null;
+        const coveredByLabel = Boolean(
+          labelRect && labelRect.width >= minTargetPx && labelRect.height >= minTargetPx
+        );
         const isInteractive =
+          !isInlineLink &&
+          !coveredByLabel &&
           el.matches("button, a[href], input:not([type='hidden']), [role='button'], [role='tab'], [role='option'], [role='switch']") &&
           !el.disabled;
         if (isInteractive && (rect.width < minTargetPx || rect.height < minTargetPx)) {
@@ -392,7 +404,7 @@
 
     static _auditTabsAndSegments(unhighlightedOut, wrappedOut) {
       const groups = document.querySelectorAll(
-        "[role='tablist'], .tabs, .seg, .segmented, .filter-tabs, .segmented-control, .page-nav, nav"
+        "[role='tablist'], .tabs, .seg, .segmented, .filter-tabs, .segmented-control, .page-nav"
       );
       for (const grp of groups) {
         if (!(grp instanceof HTMLElement) || !DomGeometryAuditor._isVisible(grp)) continue;
@@ -405,13 +417,18 @@
           wrappedOut.push({ group: DomGeometryAuditor._describe(grp), itemCount: items.length });
         }
         const rgbs = items.map((el) => DomGeometryAuditor._parseRgb(getComputedStyle(el).backgroundColor));
+        const textRgbs = items.map((el) => DomGeometryAuditor._parseRgb(getComputedStyle(el).color));
+        const weights = items.map((el) => getComputedStyle(el).fontWeight || "400");
         const shadows = items.map((el) => getComputedStyle(el).boxShadow || "none");
         const borders = items.map((el) => getComputedStyle(el).borderBottomColor + getComputedStyle(el).borderColor);
         let maxBgDelta = 0;
+        let maxTextDelta = 0;
         for (let i = 1; i < rgbs.length; i++) {
           maxBgDelta = Math.max(maxBgDelta, DomGeometryAuditor._rgbDelta(rgbs[0], rgbs[i]));
+          maxTextDelta = Math.max(maxTextDelta, DomGeometryAuditor._rgbDelta(textRgbs[0], textRgbs[i]));
         }
-        if (maxBgDelta < 22 && new Set(shadows).size <= 1 && new Set(borders).size <= 1) {
+        const hasTextContrast = maxTextDelta >= 35 && new Set(weights).size > 1;
+        if (maxBgDelta < 22 && !hasTextContrast && new Set(shadows).size <= 1 && new Set(borders).size <= 1) {
           unhighlightedOut.push({
             group: DomGeometryAuditor._describe(grp),
             itemCount: items.length,
@@ -446,21 +463,56 @@
     }
 
     static _parseRgb(str) {
-      const m = (str || "").match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,/\s]+([\d.]+))?/);
-      if (!m) return [0, 0, 0, 0];
-      const a = m[4] !== undefined ? Number(m[4]) : 1;
-      return [Number(m[1]) * a, Number(m[2]) * a, Number(m[3]) * a, a * 255];
+      if (!str || str === "transparent") return [0, 0, 0, 0];
+      const m = str.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,/\s]+([\d.]+))?/);
+      if (m) {
+        const a = m[4] !== undefined ? Number(m[4]) : 1;
+        return [Number(m[1]) * a, Number(m[2]) * a, Number(m[3]) * a, a * 255];
+      }
+      try {
+        if (!DomGeometryAuditor._colorCtx) {
+          const c = document.createElement("canvas");
+          c.width = 1;
+          c.height = 1;
+          DomGeometryAuditor._colorCtx = c.getContext("2d", { willReadFrequently: true });
+        }
+        const ctx = DomGeometryAuditor._colorCtx;
+        if (ctx) {
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.fillStyle = str;
+          ctx.fillRect(0, 0, 1, 1);
+          const d = ctx.getImageData(0, 0, 1, 1).data;
+          const a = d[3] / 255;
+          return [d[0] * a, d[1] * a, d[2] * a, d[3]];
+        }
+      } catch (_e) {}
+      return [0, 0, 0, 0];
     }
 
     static _rgbDelta(a, b) {
       return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) + Math.abs(a[3] - b[3]) * 0.5;
     }
 
+    static _hasHorizontalScrollAncestor(el) {
+      let cur = el.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const ox = getComputedStyle(cur).overflowX;
+        if ((ox === "auto" || ox === "scroll") && cur.scrollWidth > cur.clientWidth + 1) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
     static _isVisible(el) {
-      const s = getComputedStyle(el);
-      if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) return false;
       const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
+      if (r.width <= 0 || r.height <= 0) return false;
+      let cur = el;
+      while (cur && cur instanceof HTMLElement) {
+        const s = getComputedStyle(cur);
+        if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) return false;
+        cur = cur.parentElement;
+      }
+      return true;
     }
 
     static _describe(el) {

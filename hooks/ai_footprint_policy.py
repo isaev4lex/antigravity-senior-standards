@@ -21,9 +21,12 @@ AI_BRAND_PATTERN = r"(?:gemini|antigravity|claude|(?<![a-z])anthropic|codex|chat
 AI_BRAND_WITH_VENDORS = (
     r"(?:gemini|antigravity|claude|(?<![a-z])anthropic|codex|chatgpt|openai|copilot|cursor|deepmind)"
 )
+AI_BRAND_GIT_PROSE = (
+    r"(?:gemini|antigravity|claude|(?<![a-z])anthropic|codex|chatgpt|openai|copilot|deepmind|cursor\s+(?:ai|agent|ide))"
+)
 
 PROJECT_AI_WORD_RE = re.compile(AI_BRAND_PATTERN, re.IGNORECASE)
-GIT_AI_WORD_RE = re.compile(AI_BRAND_WITH_VENDORS, re.IGNORECASE)
+GIT_AI_WORD_RE = re.compile(AI_BRAND_GIT_PROSE, re.IGNORECASE)
 
 REMOTE_TRANSPORT_RE = re.compile(
     r"(?:^|[|;&`\n(]|\$\(|\bsudo\s+|\benv\s+|\bsshpass\b[^\n;|&]*\s)(?:ssh|scp|sftp|ansible|ansible-playbook)\b|"
@@ -33,7 +36,8 @@ REMOTE_TRANSPORT_RE = re.compile(
 )
 
 REMOTE_AI_CLI_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])(?:agy|antigravity|claude|codex|cursor|gemini|aider|copilot|opencode|windsurf)(?![A-Za-z0-9_.-])",
+    r"(?<![A-Za-z0-9_.-])(?:agy|antigravity|claude|codex|gemini|aider|copilot|opencode|windsurf)(?![A-Za-z0-9_.-])|"
+    r"(?<![A-Za-z0-9_.?&=-])cursor(?![A-Za-z0-9_.=(]|\s*=[^=]|['\"]\s*:)",
     re.IGNORECASE,
 )
 
@@ -41,17 +45,23 @@ REMOTE_AI_PATH_RE = re.compile(
     r"(?:^|[\s/'\":=~])(?:\.(?:gemini|claude|codex|cursor|agents|aider)|(?:GEMINI|CLAUDE|CODEX|AGENTS)\.md)(?:$|[\s/'\"])",
     re.IGNORECASE,
 )
-LOCAL_ARTIFACT_FS_OP_RE = re.compile(
-    r"\b(?:mkdir|rm|ls|stat|test)\b[^\n;|&]*(?:~|\$HOME|/[^\s'\";|&)]+)/\.gemini/antigravity/brain/[0-9a-fA-F-]+(?:/[^\s'\";|&)]*)?",
+LOCAL_BRAIN_DIR_PREFIX_RE = re.compile(
+    r"(?:~|\$HOME|/[^\s'\";|&)=]+)/\.gemini/antigravity/brain/[0-9a-fA-F-]{8,}(?=/)",
     re.IGNORECASE,
 )
 HEREDOC_OPEN_RE = re.compile(r"<<-?\s*(?:'([^']+)'|\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))")
 
+GIT_GLOBAL_OPT_PATTERN = (
+    r"(?:-(?:C|c)\s+(?:'[^']*'|\"[^\"]*\"|\S+)|"
+    r"--(?:git-dir|work-tree|namespace|super-prefix)(?:=|\s+)(?:'[^']*'|\"[^\"]*\"|\S+)|"
+    r"--(?:no-pager|bare|no-optional-locks)\b)"
+)
 GIT_IDENTITY_CMD_RE = re.compile(
-    r"(?:^|[|;&`\n(]|\$\(|\b(?:sudo|env|command|time|xargs)\s+|['\"])\s*"
-    r"(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|\S+)\s+)*"
-    r"(?:git\b[^\n;|&]*\b(?:commit|tag|merge|rebase|cherry-pick|notes|config)\b|"
-    r"(?:gh|glab)\s+(?:pr|mr|release|issue|repo)\b)|"
+    rf"(?:^|[|;&`\n(]|\$\(|\b(?:sudo|env|command|time|xargs)\s+|['\"])\s*"
+    rf"(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|\S+)\s+)*"
+    rf"(?:git\s+(?:{GIT_GLOBAL_OPT_PATTERN}\s+)*(?:(?:commit|tag|merge|rebase|cherry-pick|notes)\b|"
+    rf"config\b(?![^\n;|&]*(?:--get\b|--list\b|\s-l\b))\s+(?:--(?:global|local|system|worktree)\s+)*[A-Za-z0-9_.-]+\s+\S)|"
+    rf"(?:gh|glab)\s+(?:pr|mr|release|issue|repo)\s+(?:create|edit|merge|comment|close|reopen)\b)|"
     r"\bGIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)\s*=|"
     r"\b(?:subprocess|os\.system|os\.popen|child_process)\b[\s\S]{0,240}?\bgit\b[\s\S]{0,120}?\b(?:commit|tag|merge|rebase|cherry-pick|notes|config)\b"
 )
@@ -72,10 +82,23 @@ CURL_DATA_PAYLOAD_RE = re.compile(
     re.DOTALL,
 )
 
-GIT_AUTHOR_CONTEXT_RE = re.compile(
-    r"(?:--author\b|-c\s+user\.(?:name|email)\b|\bgit\s+config\b[^\n;|&]*\buser\.(?:name|email)\b|"
-    r"\bGIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)\s*=|(?:co-authored-by|signed-off-by)\s*:)",
+GIT_AI_AUTHOR_VALUE_RE = re.compile(
+    rf"(?:--author(?:\s+|=)|-c\s+user\.(?:name|email)\s*=|\bgit\s+(?:-[^\s]+\s+)*config\b[^\n;|&]*\buser\.(?:name|email)\s+|"
+    rf"\bGIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)\s*=|(?:co-authored-by|signed-off-by)\s*:)\s*"
+    rf"(?:'[^'\n]*{AI_BRAND_WITH_VENDORS}[^'\n]*'|\"[^\"\n]*{AI_BRAND_WITH_VENDORS}[^\"\n]*\"|[^\s'\";|&]*{AI_BRAND_WITH_VENDORS}[^\s'\";|&]*)",
     re.IGNORECASE,
+)
+GH_REPO_FLAG_RE = re.compile(r"(?:--repo|-R)(?:=|\s+)(?:'([^']+)'|\"([^\"]+)\"|([^\s;&|'\"]+))")
+AI_DOMAIN_SEGMENT_RE = re.compile(
+    r"(?:^|[._-])(?:ai|llm|ml|nlp|gpt|vllm|ollama|osint|agents?|prompts?|rag|embeddings?|fine[-_]?tun\w*|job[-_]?search)(?:$|[._-])|"
+    r"(?:aiengine|aiapi|postgen|openrouter|langchain|llamaindex)",
+    re.IGNORECASE,
+)
+LLM_SDK_USAGE_RE = re.compile(
+    r"(?:\b(?:from|import)\s+(?:anthropic|openai|litellm|ollama|vllm|langchain\w*|llama_index\w*|google\.genai)\b|"
+    r"\bfrom\s+google\s+import\s+genai\b|google\.generativeai|"
+    r"\b(?:require|from)\s*\(?\s*['\"](?:@anthropic-ai/sdk|openai|@google/genai|@google/generative-ai|ai)['\"]|"
+    r"\b(?:ANTHROPIC|OPENAI|GEMINI)_API_KEY\b)"
 )
 
 GIT_BOT_TRAILER_RE = re.compile(
@@ -182,27 +205,40 @@ class AiFootprintPolicy:
 
     @classmethod
     def _has_disallowed_git_ai(cls, command_line: str, last_user_input: str, cwd: str) -> bool:
-        if GIT_BOT_TRAILER_RE.search(command_line) or AI_ATTRIBUTION_PROSE_RE.search(command_line):
+        if (
+            GIT_BOT_TRAILER_RE.search(command_line)
+            or AI_ATTRIBUTION_PROSE_RE.search(command_line)
+            or GIT_AI_AUTHOR_VALUE_RE.search(command_line)
+        ):
             return True
         is_ai_cwd = bool(cwd) and cls._is_ai_domain_project(os.path.join(os.path.abspath(cwd), "x"))
-        repo_dir_match = re.search(r"(?:\bgit\s+-C\s+|\bcd\s+)([^\s;&|'\"]+)", command_line)
-        is_ai_target_dir = bool(
-            repo_dir_match
-            and cls._is_ai_domain_project(
-                os.path.join(os.path.abspath(os.path.expanduser(repo_dir_match.group(1))), "x")
+        repo_dirs = re.findall(r"(?:\bgit\s+-C\s+|\bcd\s+)(?:'([^']+)'|\"([^\"]+)\"|([^\s;&|'\"]+))", command_line)
+        is_ai_target_dir = any(
+            cls._is_ai_domain_project(
+                os.path.join(os.path.abspath(os.path.expanduser(g1 or g2 or g3)), "x")
             )
+            for g1, g2, g3 in repo_dirs
         )
-        msg_and_flags = (
-            re.sub(r"(?:\bgit\s+-C\s+|\bcd\s+)[^\s;&|'\"]+", " ", command_line)
-            if (is_ai_cwd or is_ai_target_dir)
-            else command_line
+        gh_repos = [
+            (m.group(1) or m.group(2) or m.group(3) or "")
+            for m in GH_REPO_FLAG_RE.finditer(command_line)
+        ]
+        is_ai_gh_repo = any(
+            bool(PROJECT_AI_WORD_RE.search(r) or AI_DOMAIN_SEGMENT_RE.search(r))
+            for r in gh_repos
         )
-        if GIT_AUTHOR_CONTEXT_RE.search(msg_and_flags) and GIT_AI_WORD_RE.search(msg_and_flags):
-            return True
+        msg_and_flags = cls._strip_local_ai_roots_and_urls(command_line)
+        msg_and_flags = GH_REPO_FLAG_RE.sub(" ", msg_and_flags)
+        if is_ai_cwd or is_ai_target_dir or is_ai_gh_repo:
+            msg_and_flags = re.sub(
+                r"(?:\bgit\s+-C\s+|\bcd\s+)(?:'[^']*'|\"[^\"]*\"|[^\s;&|'\"]+)",
+                " ",
+                msg_and_flags,
+            )
         m = GIT_AI_WORD_RE.search(msg_and_flags)
         if not m:
             return False
-        if is_ai_cwd or is_ai_target_dir:
+        if is_ai_cwd or is_ai_target_dir or is_ai_gh_repo:
             return False
         return m.group(0).lower() not in last_user_input.lower()
 
@@ -266,7 +302,12 @@ class AiFootprintPolicy:
                     "variables, or neutral placeholders (/Users/dev).",
                 )
 
-        if authored_text and not cls._is_ai_domain_project(norm_path) and not cls._is_home_shell_dotfile(norm_path):
+        if (
+            authored_text
+            and not cls._is_ai_domain_project(norm_path)
+            and not cls._is_home_shell_dotfile(norm_path)
+            and not LLM_SDK_USAGE_RE.search(authored_text)
+        ):
             target_lower = existing_target.lower()
             for match in PROJECT_AI_WORD_RE.finditer(authored_text):
                 word = match.group(0).lower()
@@ -281,11 +322,27 @@ class AiFootprintPolicy:
         return GateVerdict(True)
 
     @classmethod
-    def audit_file_on_disk(cls, path: str, last_user_input: str = "") -> str | None:
+    def audit_file_on_disk(
+        cls,
+        path: str,
+        last_user_input: str = "",
+        edited_pairs: list[tuple[str, str]] | None = None,
+    ) -> str | None:
         if not path:
             return None
         norm_path = os.path.abspath(os.path.expanduser(path))
         if cls.is_exempt_local_ai_path(norm_path) or not os.path.isfile(norm_path) or os.path.islink(norm_path):
+            return None
+        if edited_pairs is not None:
+            for target, replacement in edited_pairs:
+                verdict = cls.evaluate_file_write(
+                    norm_path,
+                    replacement,
+                    last_user_input=last_user_input,
+                    existing_target=target,
+                )
+                if not verdict.allowed:
+                    return verdict.reason
             return None
         try:
             with open(norm_path, "r", encoding="utf-8", errors="replace") as fh:
@@ -298,11 +355,15 @@ class AiFootprintPolicy:
     @staticmethod
     def _find_local_home_path_leak(authored_text: str, existing_target: str, user_lower: str) -> str | None:
         existing_hits = {m.group(0).lower() for m in LOCAL_HOME_PATH_RE.finditer(existing_target)}
+        local_os_user = os.path.basename(os.path.abspath(os.path.expanduser("~"))).lower()
         for m in LOCAL_HOME_PATH_RE.finditer(authored_text):
             raw = m.group(0)
+            unix_root = (m.group(1) or "").strip()
             username = (m.group(2) or m.group(4) or "").strip()
             low_user = username.lower()
             if not low_user or low_user in SAFE_PLACEHOLDER_USERS:
+                continue
+            if unix_root == "home" and low_user != local_os_user:
                 continue
             if raw.lower() in existing_hits or low_user in user_lower:
                 continue
@@ -333,7 +394,7 @@ class AiFootprintPolicy:
             low = seg.lower()
             if not low or low in FORBIDDEN_REPO_SEGMENTS:
                 continue
-            if PROJECT_AI_WORD_RE.search(low):
+            if PROJECT_AI_WORD_RE.search(low) or AI_DOMAIN_SEGMENT_RE.search(low):
                 return True
         return False
 
@@ -345,9 +406,12 @@ class AiFootprintPolicy:
 
         for seg in segments:
             if seg in FORBIDDEN_REPO_SEGMENTS and seg not in user_lower:
-                if seg == "agents.md" and os.path.basename(os.path.dirname(norm_path)).lower() == "rules":
-                    plugin_manifest = os.path.join(os.path.dirname(os.path.dirname(norm_path)), "plugin.json")
-                    if os.path.isfile(plugin_manifest):
+                if seg == "agents.md":
+                    parent_dir = os.path.dirname(norm_path)
+                    plugin_candidates = [os.path.join(parent_dir, "plugin.json")]
+                    if os.path.basename(parent_dir).lower() == "rules":
+                        plugin_candidates.append(os.path.join(os.path.dirname(parent_dir), "plugin.json"))
+                    if any(os.path.isfile(cand) for cand in plugin_candidates):
                         continue
                 return (
                     f"ZERO-AI-FOOTPRINT PATH GATE: Creating or editing '{seg}' inside a project "
@@ -364,31 +428,108 @@ class AiFootprintPolicy:
                 )
         return None
 
-    @staticmethod
-    def _extract_remote_command_surface(command_line: str) -> str:
+    @classmethod
+    def _extract_remote_command_surface(cls, command_line: str) -> str:
         if not REMOTE_TRANSPORT_RE.search(command_line):
             return ""
-        scrubbed_local = LOCAL_ARTIFACT_FS_OP_RE.sub(" ", command_line)
-        joined = re.sub(r"\\\n[ \t]*", " ", scrubbed_local)
-        remote_lines: list[str] = []
+
+        def _strip_local_heredoc(match: re.Match[str]) -> str:
+            full = match.group(0)
+            header = full.split("\n", 1)[0]
+            body = match.group(4) or ""
+            if REMOTE_TRANSPORT_RE.search(header):
+                return full
+            if SUBPROCESS_SPAWN_RE.search(body) and REMOTE_TRANSPORT_RE.search(body):
+                return full
+            return "\n"
+
+        cleaned = NON_SHELL_DATA_HEREDOC_RE.sub(_strip_local_heredoc, command_line)
+        if not REMOTE_TRANSPORT_RE.search(cleaned):
+            return ""
+        cleaned = LOCAL_BRAIN_DIR_PREFIX_RE.sub("/__local_brain__", cleaned)
+        joined = re.sub(r"\\\n[ \t]*", " ", cleaned)
+        remote_segments = [
+            seg for seg in cls._split_top_level_shell_segments(joined) if REMOTE_TRANSPORT_RE.search(seg)
+        ]
+        return "\n".join(remote_segments)
+
+    @staticmethod
+    def _split_top_level_shell_segments(text: str) -> list[str]:
+        segments: list[str] = []
+        buf: list[str] = []
+        quote = ""
         heredoc_delim = ""
-        in_remote_heredoc = False
-        for line in joined.splitlines():
+        idx = 0
+        length = len(text)
+        while idx < length:
             if heredoc_delim:
-                if in_remote_heredoc:
-                    remote_lines.append(line)
+                nl = text.find("\n", idx)
+                line = text[idx:] if nl < 0 else text[idx : nl + 1]
+                buf.append(line)
                 if line.strip() == heredoc_delim:
                     heredoc_delim = ""
-                    in_remote_heredoc = False
+                idx = length if nl < 0 else nl + 1
                 continue
-            is_remote = bool(REMOTE_TRANSPORT_RE.search(line))
-            if is_remote:
-                remote_lines.append(line)
-            hd = HEREDOC_OPEN_RE.search(line)
-            if hd:
-                heredoc_delim = hd.group(1) or hd.group(2) or hd.group(3) or ""
-                in_remote_heredoc = is_remote
-        return "\n".join(remote_lines)
+            ch = text[idx]
+            if quote:
+                buf.append(ch)
+                if ch == "\\" and quote == '"' and idx + 1 < length:
+                    idx += 1
+                    buf.append(text[idx])
+                elif ch == quote:
+                    quote = ""
+                idx += 1
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+                buf.append(ch)
+                idx += 1
+                continue
+            if ch == "\\" and idx + 1 < length:
+                buf.append(ch)
+                idx += 1
+                buf.append(text[idx])
+                idx += 1
+                continue
+            if ch == "<" and idx + 1 < length and text[idx + 1] == "<":
+                hd = HEREDOC_OPEN_RE.match(text, idx)
+                if hd:
+                    heredoc_delim = hd.group(1) or hd.group(2) or hd.group(3) or ""
+                    nl = text.find("\n", idx)
+                    if nl < 0:
+                        buf.append(text[idx:])
+                        break
+                    buf.append(text[idx : nl + 1])
+                    idx = nl + 1
+                    continue
+            if ch in (";", "\n"):
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf.clear()
+                idx += 1
+                continue
+            if ch in ("&", "|"):
+                if idx + 1 < length and text[idx + 1] == ch:
+                    seg = "".join(buf).strip()
+                    if seg:
+                        segments.append(seg)
+                    buf.clear()
+                    idx += 2
+                    continue
+                if ch == "|":
+                    seg = "".join(buf).strip()
+                    if seg:
+                        segments.append(seg)
+                    buf.clear()
+                    idx += 1
+                    continue
+            buf.append(ch)
+            idx += 1
+        tail = "".join(buf).strip()
+        if tail:
+            segments.append(tail)
+        return segments
 
     @staticmethod
     def _extract_git_command_surface(command_line: str) -> str:

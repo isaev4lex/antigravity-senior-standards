@@ -5,11 +5,11 @@ import os
 import re
 from typing import Any
 
-from models import GateVerdict
+from models import GateVerdict, resolve_tool_path
 from task_watchdog_policy import BackgroundTaskWatchdogPolicy
 
 DATA_HEREDOC_RE = re.compile(
-    r"\b(?:cat|tee|python3?|node|perl|ruby)\b[^\n;|&]*<<-?\s*(?:'([^']+)'|\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))[^\n]*\n.*?\n\s*(?:\1|\2|\3)(?:\n|$)",
+    r"\b(cat|tee|python3?|node|perl|ruby)\b([^\n;|&]*)<<-?\s*(?:'([^']+)'|\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))([^\n]*)\n(.*?)\n\s*(?:\3|\4|\5)(?:\n|$)",
     re.DOTALL,
 )
 
@@ -19,7 +19,7 @@ HEREDOC_RE = re.compile(
 )
 
 INLINE_SCRIPT_CAPTURE_RE = re.compile(
-    r"\b(?:python3?|perl|ruby)\s+(?:-[A-Za-z]+\s+)*-c\s+(?:'([^']*)'|\"((?:\\.|[^\"\\])*)\")",
+    r"\b(?:python3?|node|perl|ruby)\s+(?:-[A-Za-z]+\s+)*-(?:c|e)\s+(?:'([^']*)'|\"((?:\\.|[^\"\\])*)\")",
     re.DOTALL,
 )
 
@@ -39,11 +39,20 @@ GREP_COMMAND_RE = re.compile(
     r"\s*(?:/usr/bin/|/bin/|/opt/homebrew/bin/)?(?:grep|egrep|fgrep|rg|ripgrep|ugrep)\b"
 )
 
+BINARY_STREAM_GREP_PIPE_RE = re.compile(
+    r"(?:^|[|;&(\n])\s*(?:jar\s+-?t[vf0]*|unzip\s+-[lZ1v]+|tar\s+-?t[vzfJ]*|nm|objdump|otool|ldd|strings|ps\s+(?:aux|-ef|-ax)|lsof|dpkg\s+-l|rpm\s+-qa)\b"
+    r"[^|;&`\n]*\|\s*(?:/usr/bin/|/bin/|/opt/homebrew/bin/)?[ef]?grep\b"
+    r"(?:\s+-[A-Za-z0-9]+)*\s+(?:'[^']*'|\"[^\"]*\"|[^\s|;&`\n]+)"
+)
+SCRIPT_PRIVILEGE_EXEC_RE = re.compile(
+    r"\b(?:subprocess|os\.system|os\.popen|os\.exec\w*|os\.chmod|child_process|execSync|spawnSync|sudoers|sshd_config)\b"
+)
 SCRIPT_WALK_RE = re.compile(r"\b(?:os\.walk|glob\.glob|iglob|rglob)\b")
 SCRIPT_FILE_IO_RE = re.compile(r"\b(?:open|read_text|write_text)\b")
 STRUCTURED_DATA_PARSE_RE = re.compile(
-    r"(?:\b(?:json\.loads?|csv\.(?:reader|DictReader)|sqlite3\.connect)\b|"
-    r"\.(?:json|jsonl|csv|tsv|sqlite|db)\b)",
+    r"(?:\b(?:json\.loads?|csv\.(?:reader|DictReader)|sqlite3\.connect|plistlib\.(?:loads?|readPlist)|os\.readlink)\b|"
+    r"/proc/|"
+    r"\.(?:json|jsonl|csv|tsv|sqlite|db|plist)\b)",
     re.IGNORECASE,
 )
 SOURCE_CODE_SCAN_OR_WRITE_RE = re.compile(
@@ -52,7 +61,10 @@ SOURCE_CODE_SCAN_OR_WRITE_RE = re.compile(
     re.IGNORECASE,
 )
 
-RSYNC_DELETE_RE = re.compile(r"\brsync\b[^\n;|&]*\s--delete(?:-[a-z]+)?\b")
+RSYNC_DELETE_RE = re.compile(r"\brsync\b([^\n;|&]*\s--delete(?:-[a-z]+)?\b[^\n;|&]*)")
+SAFE_RSYNC_DELETE_DEST_RE = re.compile(
+    r"(?:(?:/|:|^)(?:dist|build|staticfiles|_next|out|\.output)/?$|(?:/tmp/|/private/tmp/)\S+$)"
+)
 
 UNBOUNDED_POLL_RE = re.compile(
     r"\b(?:while\s+(?:true|:|\[|test\b)|until\b)[\s\S]{0,500}?\bdo\b[\s\S]{0,500}?\bsleep\s+\d",
@@ -248,18 +260,20 @@ class ShellCommandPolicy:
         shell_surface = INLINE_SCRIPT_ARG_RE.sub(" __SCRIPT__ ", sanitized)
         shell_surface = BENIGN_QUOTED_ARG_RE.sub(" __MSG__ ", shell_surface)
 
-        if GREP_COMMAND_RE.search(shell_surface):
+        grep_surface = BINARY_STREAM_GREP_PIPE_RE.sub(" __STREAM_FILTER__ ", shell_surface)
+        if GREP_COMMAND_RE.search(grep_surface):
             return GateVerdict(
                 False,
                 "BLOCKED BY SENIOR-STANDARDS: Never use grep/rg/egrep/ugrep (including in pipes or ssh). "
                 "Read files whole line-by-line with read_file, or parse command output structurally.",
             )
 
-        if RSYNC_DELETE_RE.search(shell_surface):
+        if cls._has_unsafe_rsync_delete(shell_surface):
             return GateVerdict(
                 False,
-                "BLOCKED BY SENIOR-STANDARDS: Never pass --delete* flags to rsync. Keep syncs additive "
-                "and remove obsolete files explicitly after verification.",
+                "BLOCKED BY SENIOR-STANDARDS: Never pass --delete* flags to rsync outside build-artifact "
+                "output folders (dist/, build/, staticfiles/, _next/). Keep syncs additive and remove "
+                "obsolete files explicitly after verification.",
             )
 
         if UNBOUNDED_POLL_RE.search(exec_surface):
@@ -290,7 +304,8 @@ class ShellCommandPolicy:
         from conversation_handoff_policy import ConversationHandoffPolicy
         from infra_security_policy import InfraSecurityPolicy
 
-        infra_verdict = InfraSecurityPolicy.evaluate_shell_command(DATA_HEREDOC_RE.sub("\n", command_line), last_user_input)
+        infra_surface = cls._build_infra_audit_surface(command_line)
+        infra_verdict = InfraSecurityPolicy.evaluate_shell_command(infra_surface, last_user_input)
         if not infra_verdict.allowed:
             return infra_verdict
 
@@ -314,7 +329,7 @@ class ShellCommandPolicy:
 
         cat_match = BARE_CAT_SINGLE_FILE_RE.match(command_line)
         if cat_match:
-            cand = os.path.abspath(os.path.expanduser(cat_match.group(1)))
+            cand = resolve_tool_path(cat_match.group(1), cwd)
             if os.path.isfile(cand) and not os.path.islink(cand) and os.path.getsize(cand) > MAX_BARE_CAT_BYTES:
                 return GateVerdict(
                     False,
@@ -368,7 +383,7 @@ class ShellCommandPolicy:
                 "chrome_open_tab -> chrome_cdp(method='Emulation.setDeviceMetricsOverride', "
                 "params={'width': 1440, 'height': 900, 'deviceScaleFactor': 2, 'mobile': False}) & 390x844 "
                 "mobile -> chrome_eval(audit_dom_geometry.js) -> chrome_screenshot(format='png', savePath=...) "
-                "+ read_file -> chrome_close_tab -> chrome_detach.",
+                "+ read_file -> chrome_cdp(method='Emulation.clearDeviceMetricsOverride') -> chrome_detach.",
             )
 
         if not SSH_REMOTE_PREFIX_RE.match(sanitized):
@@ -459,9 +474,47 @@ class ShellCommandPolicy:
                 False,
                 "ZOMBIE TASK GATE: Never create autonomous background timers or recurring crons via "
                 "'schedule' unless the user explicitly asked for a schedule/timer/reminder (one-shot "
-                "DurationSeconds <= 120s watchdogs with TimerCondition='<taskId>' are allowed).",
+                "watchdogs with TimerCondition='<taskId>' <= 900s or TimerCondition='any' <= 120s are allowed).",
             )
         return GateVerdict(True)
+
+    @staticmethod
+    def _has_unsafe_rsync_delete(shell_surface: str) -> bool:
+        for match in RSYNC_DELETE_RE.finditer(shell_surface):
+            tokens = [
+                tok.strip("'\"")
+                for tok in match.group(1).split()
+                if tok and not tok.startswith("-")
+            ]
+            dest = tokens[-1] if len(tokens) >= 2 else ""
+            if not dest or not SAFE_RSYNC_DELETE_DEST_RE.search(dest):
+                return True
+        return False
+
+    @staticmethod
+    def _build_infra_audit_surface(command_line: str) -> str:
+        def _strip_safe_heredoc(match: re.Match[str]) -> str:
+            prog = (match.group(1) or "").lower()
+            pre_hd = match.group(2) or ""
+            post_hd = match.group(6) or ""
+            body = match.group(7) or ""
+            if prog in ("cat", "tee"):
+                header = f"{pre_hd} {post_hd}"
+                if ">" in header or "tee" in header or "sudo" in header:
+                    return match.group(0)
+                return "\n"
+            if SCRIPT_PRIVILEGE_EXEC_RE.search(body):
+                return match.group(0)
+            return "\n"
+
+        def _strip_safe_inline_script(match: re.Match[str]) -> str:
+            body = match.group(1) if match.group(1) is not None else (match.group(2) or "")
+            if SCRIPT_PRIVILEGE_EXEC_RE.search(body):
+                return match.group(0)
+            return " __DATA_SCRIPT__ "
+
+        surface = DATA_HEREDOC_RE.sub(_strip_safe_heredoc, command_line)
+        return INLINE_SCRIPT_CAPTURE_RE.sub(_strip_safe_inline_script, surface)
 
     @staticmethod
     def _project_has_browser_test_config(cwd: str) -> bool:

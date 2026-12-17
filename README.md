@@ -6,7 +6,7 @@
 
 Progressive rule-card routing and deterministic code/UI verification hooks for **Google Antigravity** (`macOS`, `Linux`, `Windows`), implemented entirely in the Python 3.10+ standard library (`0` third-party packages, `0` network calls).
 
-Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating injected reminders across multi-turn chats, `v5.0` splits engineering standards across four layers so rules cost tokens only when relevant or violated.
+Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating injected reminders across multi-turn chats, `v6.0` splits engineering standards across four layers so rules cost tokens only when relevant or violated, while scoping `PreToolUse` and `Stop` checks strictly to newly authored diffs.
 
 ---
 
@@ -31,7 +31,7 @@ flowchart TD
 
 Reproduce locally with `python3 scripts/benchmark.py --check` (`87` labeled prompts: `73` positive across EN/RU/HE, zero-keyword-overlap semantic phrasing, and context-dependent short follow-ups + `14` brittle-keyword traps such as `"continue"`, `"resume"`, `"search"`, `"all"`, `"agent"`, translations, and cold-email questions):
 
-| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v5.0.0` (4-Layer Progressive Cards) | Delta |
+| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v6.0.0` (4-Layer Progressive Cards) | Delta |
 | :--- | :---: | :---: | :---: |
 | Always-on `rules/AGENTS.md` | `23,730 B` (`~6,164` tok) | `5,837 B` (`~1,516` tok) | **-75.4%** |
 | End-of-chat rule tokens (`20-turn` Trivial Q&A) | `~15,240` tok | `~1,516` tok | **-90.1%** |

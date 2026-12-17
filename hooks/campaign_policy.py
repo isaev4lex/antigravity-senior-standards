@@ -6,7 +6,7 @@ import os
 import re
 from typing import Any
 
-from models import is_user_turn_boundary
+from models import is_user_turn_boundary, unwrap_transcript_args
 
 CAMPAIGN_GATE_MARKER = "SENIOR-STANDARDS EXHAUSTIVE EXECUTION CONTINUATION GATE"
 MAX_EXHAUSTIVE_WAVES_PER_TURN = 18
@@ -104,13 +104,14 @@ PREMATURE_YIELD_REPLY_RE = re.compile(
 
 TOTAL_EXHAUSTION_REPLY_RE = re.compile(
     r"(?:"
-    r"\b(?:all\s+(?:matching\s+)?(?:channels|portals|queues|items|listings|jobs)\s+"
-    r"(?:are\s+|have\s+been\s+)?(?:completely\s+)?exhausted|"
-    r"zero\s+remaining\s+matching\s+(?:items|jobs|listings)|"
+    r"\b(?:all\s+(?:matching\s+)?(?:channels|portals|queues|items|listings|jobs|roles)\s+"
+    r"(?:are\s+|have\s+been\s+)?(?:completely\s+)?(?:exhausted|processed|checked)|"
+    r"(?:zero|no\s+more)\s+(?:remaining\s+)?matching\s+(?:items|jobs|listings|roles)|"
     r"every\s+remaining\s+(?:channel|portal|site)\s+(?:is\s+blocked|requires\s+(?:login|captcha|2fa)))\b|"
     r"\b(?:\u0432\u0441\u0435\s+(?:\u0434\u043e\u0441\u0442\u0443\u043f\u043d\u044b\u0435\s+|\u043f\u043e\u0434\u0445\u043e\u0434\u044f\u0449\u0438\u0435\s+)?"
     r"(?:\u043a\u0430\u043d\u0430\u043b\u044b|\u043f\u043e\u0440\u0442\u0430\u043b\u044b|\u043e\u0447\u0435\u0440\u0435\u0434\u0438|\u0432\u0430\u043a\u0430\u043d\u0441\u0438\u0438)\s+"
-    r"(?:\u043f\u043e\u043b\u043d\u043e\u0441\u0442\u044c\u044e\s+)?(?:\u0438\u0441\u0447\u0435\u0440\u043f\u0430\u043d\u044b|\u043f\u0440\u043e\u0439\u0434\u0435\u043d\u044b|\u0437\u0430\u043a\u043e\u043d\u0447\u0438\u043b\u0438\u0441\u044c)|"
+    r"(?:\u043f\u043e\u043b\u043d\u043e\u0441\u0442\u044c\u044e\s+)?(?:\u0438\u0441\u0447\u0435\u0440\u043f\u0430\u043d\u044b|\u043f\u0440\u043e\u0439\u0434\u0435\u043d\u044b|\u0437\u0430\u043a\u043e\u043d\u0447\u0438\u043b\u0438\u0441\u044c|\u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0430\u043d\u044b)|"
+    r"\u0431\u043e\u043b\u044c\u0448\u0435\s+\u043f\u043e\u0434\u0445\u043e\u0434\u044f\u0449\u0438\u0445\s+\u0432\u0430\u043a\u0430\u043d\u0441\u0438\u0439\s+\u043d\u0435\u0442|"
     r"\u0432\u0441\u0435\s+\u043e\u0441\u0442\u0430\u0432\u0448\u0438\u0435\u0441\u044f\s+(?:\u043a\u0430\u043d\u0430\u043b\u044b|\u0441\u0430\u0439\u0442\u044b)\s+"
     r"(?:\u0443\u043f[\u0435\u0451]\u0440\u043b\u0438\u0441\u044c|\u0442\u0440\u0435\u0431\u0443\u044e\u0442)\s+(?:\u043a\u0430\u043f\u0447|\u0432\u0445\u043e\u0434|\u0430\u0432\u0442\u043e\u0440\u0438\u0437))\b"
     r")",
@@ -347,7 +348,7 @@ class CampaignExecutionPolicy:
                 if not isinstance(tc, dict):
                     continue
                 name = str(tc.get("name") or "")
-                raw_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                raw_args = unwrap_transcript_args(tc.get("args"))
                 if name in ("run_command", "write_file", "edit_file", "invoke_subagent", "run_workflow", "search_web"):
                     count += 1
                 elif name == "call_mcp_tool":
@@ -366,7 +367,7 @@ class CampaignExecutionPolicy:
                 if not isinstance(tc, dict):
                     continue
                 name = str(tc.get("name") or "")
-                raw_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                raw_args = unwrap_transcript_args(tc.get("args"))
                 if name.startswith("mcp_chrome-bridge") or (
                     name == "call_mcp_tool"
                     and "chrome-bridge" in str(raw_args.get("ServerName") or "")

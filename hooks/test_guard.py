@@ -62,8 +62,11 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "hallucination_guard.py"),
             os.path.join(PLUGIN_DIR, "hooks", "shell_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "file_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "comment_hygiene.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "turn_diff_tracker.py"),
             os.path.join(PLUGIN_DIR, "hooks", "token_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "ast_security_scanner.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "browser_patterns.py"),
             os.path.join(PLUGIN_DIR, "hooks", "browser_workflow_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "campaign_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "card_lexicon.py"),
@@ -87,6 +90,13 @@ class TestUniversalPluginHygiene(unittest.TestCase):
                 PLUGIN_DIR, "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js"
             ),
         ]
+        hooks_dir = os.path.join(PLUGIN_DIR, "hooks")
+        listed_norms = {os.path.normcase(os.path.abspath(p)) for p in code_files}
+        for fname in os.listdir(hooks_dir):
+            if fname.endswith(".py"):
+                full_hook = os.path.normcase(os.path.abspath(os.path.join(hooks_dir, fname)))
+                self.assertIn(full_hook, listed_norms, f"Hook module missing from self-audit list: {fname}")
+
         for path in code_files:
             with open(path, "r", encoding="utf-8") as fh:
                 content = fh.read()
@@ -1108,6 +1118,180 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
             compact = [{"step_index": 7, "type": "PLANNER_RESPONSE", "content": full_reply[:2600], "truncated_fields": ["content"]}]
             restored = rehydrate_truncated_steps(compact, tpath)
             self.assertTrue(restored[0]["content"].endswith("Not verified: /search/."))
+
+    def test_v6_diff_scoping_lexical_comments_and_post_edit_growth(self) -> None:
+        from evidence_coverage_policy import EvidenceCoveragePolicy
+        from hallucination_guard import LongFileReadGuard
+        from models import is_background_worker_agent
+
+        cyr_open = "\u041e\u0442\u043a\u0440\u044b\u0442\u044c"
+        cyr_tag = "#\u043d\u043e\u0432\u043e\u0441\u0442\u0438"
+        self.assertTrue(
+            FileAuthoringPolicy.evaluate(
+                "/app/ui/Filter.tsx",
+                f'export const F = () => <Select label="https://t.me/bot {cyr_open}" />;\n',
+            ).allowed
+        )
+        self.assertFalse(
+            FileAuthoringPolicy.evaluate("/app/ui/Filter.tsx", "export const F = () => <select />;\n").allowed
+        )
+        self.assertTrue(
+            FileAuthoringPolicy.evaluate("/app/bot.py", f'TAG = "{cyr_tag}"\nURL = "https://x.io/{cyr_open}"\n').allowed
+        )
+        self.assertTrue(
+            FileAuthoringPolicy.evaluate("/app/test_locale.py", f"# {cyr_open}\ndef test_ok():\n    assert True\n").allowed
+        )
+
+        gemini_root = os.path.expanduser("~/.gemini")
+        with tempfile.TemporaryDirectory(dir=gemini_root) as tmp:
+            mod = os.path.join(tmp, "growing_suite.py")
+            added_block = "".join(f"Y_{i} = {i}\n" for i in range(180))
+            with open(mod, "w", encoding="utf-8") as fh:
+                fh.write("".join(f"X_{i} = {i}\n" for i in range(790)) + added_block)
+            tr = os.path.join(tmp, "grow.jsonl")
+            with open(tr, "w", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "tool_calls": [{"name": "read_file", "args": {"Path": json.dumps(mod)}}],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "GENERIC",
+                            "content": "Showing lines 1-790 of 790\nX_0 = 0\n",
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "tool_calls": [
+                                {
+                                    "name": "edit_file",
+                                    "args": {"Path": json.dumps(mod), "Target": "X_789 = 789\n", "Replacement": "X_789 = 789\n" + added_block},
+                                }
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+            self.assertTrue(LongFileReadGuard.evaluate_edit(mod, {"transcriptPath": tr}).allowed)
+
+            legacy_file = os.path.join(tmp, "legacy_ops.py")
+            legacy_body = (
+                "def helper():\n    return 2\n\n"
+                "def untouched_legacy():\n"
+                "    try:\n        x = 1\n    except Exception:\n        pass\n"
+                + "".join(f"    v_{i} = {i}\n" for i in range(150))
+            )
+            with open(legacy_file, "w", encoding="utf-8") as fh:
+                fh.write(legacy_body)
+            stop_tr = os.path.join(tmp, "stop_legacy.jsonl")
+            with open(stop_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Update helper"}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Updating helper and running check.",
+                            "tool_calls": [
+                                {
+                                    "name": "edit_file",
+                                    "args": {
+                                        "Path": legacy_file,
+                                        "Target": "def helper():\n    return 1",
+                                        "Replacement": "def helper():\n    return 2",
+                                    },
+                                },
+                                {"name": "run_command", "args": {"CommandLine": "python3 -V"}},
+                            ],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Updated helper."}) + "\n")
+            res_stop = TurnCompletionGate.evaluate_stop(
+                {"terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "transcriptPath": stop_tr, "lastUserInput": "Update helper"}
+            )
+            self.assertEqual(res_stop.get("decision"), "allow", res_stop)
+
+            big_worker_tr = os.path.join(tmp, "worker_big.jsonl")
+            with open(big_worker_tr, "w", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "step_index": 0,
+                            "source": "USER_EXPLICIT",
+                            "type": "USER_INPUT",
+                            "content": ("A" * 9000) + "\nWhen you are done, call the finish tool with your result.",
+                        }
+                    )
+                    + "\n"
+                )
+            self.assertTrue(is_background_worker_agent("short", big_worker_tr))
+
+        be_steps = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [{"name": "edit_file", "args": {"Path": f'"/srv/api/services/svc_{i}.ts"'}} for i in range(5)],
+            },
+            {"type": "PLANNER_RESPONSE", "content": "Everything works and is fully verified."},
+        ]
+        self.assertIsNone(EvidenceCoveragePolicy.verify(be_steps))
+
+    def test_v6_ai_footprint_ast_aliases_and_binary_stream_pipes(self) -> None:
+        from ai_footprint_policy import AiFootprintPolicy
+
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_shell_command('ssh deploy@198.51.100.10 "\ncd /srv/app\nclaude -p fix\n"').allowed
+        )
+        self.assertTrue(
+            AiFootprintPolicy.evaluate_shell_command(
+                'ssh deploy@198.51.100.10 "curl -s \'http://127.0.0.1:8000/items?cursor=0\'" '
+                "> ~/.gemini/antigravity/brain/11111111-2222-3333/scratch/out.json"
+            ).allowed
+        )
+
+        for clean_git in (
+            "git ls-tree HEAD app/tailwind.config.js",
+            "git config user.name",
+            "gh release view v5.0.0 --repo user/antigravity-senior-standards",
+            "git commit -m 'Fix CSS cursor pointer on pill buttons'",
+            "cd /Users/dev/antigravity-senior-standards && git -c user.name='dev_person' commit -m 'Fix Gemini hook'",
+        ):
+            v = AiFootprintPolicy.evaluate_shell_command(clean_git)
+            self.assertTrue(v.allowed, f"Unexpected GIT GATE block on '{clean_git}': {v.reason}")
+        self.assertFalse(
+            AiFootprintPolicy.evaluate_shell_command("git -c user.name='Claude' commit -m 'Clean'").allowed
+        )
+
+        svc_path = "/home/" + "app_svc_worker/service"
+        self.assertTrue(
+            AiFootprintPolicy.evaluate_file_write("/srv/ops/deploy.yml", f"working_dir: {svc_path}\n").allowed
+        )
+
+        self.assertTrue(ShellCommandPolicy.evaluate("jar tf app.jar | grep MainService").allowed)
+        self.assertTrue(ShellCommandPolicy.evaluate("rsync -az --delete frontend/dist/ deploy@198.51.100.10:/var/www/dist/").allowed)
+        self.assertFalse(ShellCommandPolicy.evaluate("rsync -az --delete app/ deploy@198.51.100.10:/srv/app/").allowed)
+
+        gemini_root = os.path.expanduser("~/.gemini")
+        with tempfile.TemporaryDirectory(dir=gemini_root) as tmp:
+            p1 = os.path.join(tmp, "alias_cmdi.py")
+            with open(p1, "w", encoding="utf-8") as fh:
+                fh.write("from subprocess import run as r\ndef go(u):\n    r(f'ping {u}', shell=True)\n")
+            self.assertIn("Command injection", AstAndVulnerabilityScanner.audit_files([p1]) or "")
+
+            p2 = os.path.join(tmp, "far_pragma.py")
+            with open(p2, "w", encoding="utf-8") as fh:
+                fh.write("# security-ok\nx = 1\ny = 2\nz = eval(user_code)\n")
+            self.assertIn("eval()", AstAndVulnerabilityScanner.audit_files([p2]) or "")
 
 
 if __name__ == "__main__":

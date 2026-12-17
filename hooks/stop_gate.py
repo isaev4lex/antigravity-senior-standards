@@ -1,15 +1,11 @@
 """Stop-event gate enforcing AST/security self-audit, code verification, visual Retina QA, and Chrome cleanup."""
 from __future__ import annotations
 
-import json
 import os
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from ai_footprint_policy import AiFootprintPolicy
-from ast_security_scanner import AstAndVulnerabilityScanner
-from file_policy import FileAuthoringPolicy
 from browser_workflow_policy import (
     BrowserWorkflowPolicy, COMBOBOX_TREE_LINE_RE, ON_PAGE_SEARCH_CONTROL_RE, OPTION_TREE_LINE_RE, UI_ABSENCE_CLAIM_RE,
 )
@@ -19,28 +15,29 @@ from dialogue_policy import DialoguePolicy
 from evidence_coverage_policy import EvidenceCoveragePolicy
 from hallucination_guard import CitationLinkVerifier
 from infra_security_policy import InfraSecurityPolicy
-from models import has_completed_workflow_finish, is_background_worker_agent, is_user_turn_boundary, rehydrate_truncated_steps
+from models import (
+    has_completed_workflow_finish,
+    is_background_worker_agent,
+    resolve_tool_path,
+    unwrap_transcript_args,
+)
 from root_cause_policy import MANDATE_TAG, RootCausePolicy
 from slash_command_router import SlashCommandAutoRouter
 from task_watchdog_policy import BackgroundTaskWatchdogPolicy
+from turn_diff_tracker import (
+    TurnDiffTracker,
+    is_project_executable_code,
+    is_project_ui_file,
+    is_safe_regular_file,
+    read_current_turn_steps,
+)
 from visual_qa_verifier import VisualAndReplyVerifier
 
-MAX_TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024
 MAX_STOP_CONTINUATIONS_PER_TURN = 3
 MAX_EXHAUSTIVE_STOP_CONTINUATIONS = 19
 HIGH_CONTEXT_TOKEN_CEILING = 850000
 SOFT_DIALOGUE_LINT_CEILING = 320000
 
-VISUAL_UI_EXTENSIONS = frozenset(
-    {".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte"}
-)
-EXECUTABLE_CODE_EXTENSIONS = frozenset(
-    {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".c", ".cc", ".cpp", ".sh"}
-)
-UI_SCRIPT_EXTENSIONS = frozenset({".js", ".mjs", ".ts"})
-UI_DIR_SEGMENTS = frozenset(
-    {"sidepanel", "popup", "content", "components", "pages", "views", "frontend", "ui", "templates", "static"}
-)
 IMAGE_EXTENSIONS = frozenset(
     {".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".avif", ".bmp", ".tiff", ".tif", ".svg"}
 )
@@ -49,7 +46,12 @@ CHROME_INSPECT_TOOLS = frozenset({"chrome_read_page", "chrome_get_page_text", "c
 CHROME_TAB_ID_IN_GENERIC_RE = re.compile(r'"tabId"\s*:\s*(\d+)')
 SNAPSHOT_INVALID_CONTROL_RE = re.compile(
     r"(?:\[(?:ref_\d+)\][^\n\\]{0,160}\(invalid\)|"
-    r"\b(?:Select a country|Phone is required|Please enter your location|This field is required)\b)",
+    r"\b(?:Phone is required|Please enter your location|This field is required)\b)",
+    re.IGNORECASE,
+)
+NON_SUBMIT_TREE_ROLE_RE = re.compile(
+    r'(?:^|[\n"]|\\n)[ \t]*(?:checkbox|radio|combobox|option|textbox|searchbox|switch|tab)'
+    r'[ \t]+\\?"[^"\\\n]*\\?"[ \t]+\[(ref_\d+)\]',
     re.IGNORECASE,
 )
 HUMAN_GATE_BLOCKER_RE = re.compile(
@@ -62,6 +64,7 @@ HUMAN_GATE_BLOCKER_RE = re.compile(
 @dataclass
 class TurnAuditState:
     modified_files: list[str] = field(default_factory=list)
+    diff_tracker: TurnDiffTracker = field(default_factory=TurnDiffTracker)
     last_ui_edit_idx: int | None = None
     last_edited_ui_file: str = ""
     last_visual_inspect_idx: int | None = None
@@ -94,6 +97,8 @@ class TurnCompletionGate:
     OPT_OUT_PHRASES = (
         "\u043d\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0439", "\u0441\u0430\u043c \u043f\u0440\u043e\u0432\u0435\u0440\u044e",
         "\u0431\u0435\u0437 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438", "\u0442\u043e\u043b\u044c\u043a\u043e \u043a\u043e\u0434",
+        "\u043d\u0435 \u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439",
+        "skip verification", "no verification", "code only", "don't test", "do not run tests",
     )
     EXPLICIT_VISUAL_QA_PHRASES = (
         "\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435", "\u043f\u043e\u0441\u043c\u043e\u0442\u0440\u0438 \u0433\u043b\u0430\u0437\u0430\u043c\u0438",
@@ -112,9 +117,9 @@ class TurnCompletionGate:
         if not transcript_path:
             return {"decision": "allow"}
         expanded = os.path.expanduser(transcript_path)
-        if not cls._is_safe_regular_file(expanded):
+        if not is_safe_regular_file(expanded):
             return {"decision": "allow"}
-        turn_steps = cls._read_current_turn_steps(expanded)
+        turn_steps = read_current_turn_steps(expanded)
         if not payload.get("fullyIdle", True):
             return BackgroundTaskWatchdogPolicy.evaluate_while_busy(payload, turn_steps) or {"decision": "allow"}
         if not turn_steps or has_completed_workflow_finish(turn_steps):
@@ -130,21 +135,15 @@ class TurnCompletionGate:
         if max(exec_num, cls._count_prior_stop_gates(turn_steps)) >= max_gates:
             return {"decision": "allow"}
 
-        state = cls._collect_turn_state(turn_steps)
+        cwd = str(payload.get("cwd") or "")
+        state = cls._collect_turn_state(turn_steps, cwd=cwd)
         latest_tokens = cls._latest_context_tokens(turn_steps)
         emergency_high_context = latest_tokens >= HIGH_CONTEXT_TOKEN_CEILING
         soft_dialogue_skip = latest_tokens >= SOFT_DIALOGUE_LINT_CEILING
         if state.modified_files and not emergency_high_context:
-            for mod_path in state.modified_files:
-                fp_issue = AiFootprintPolicy.audit_file_on_disk(mod_path, raw_user_input)
-                if fp_issue:
-                    return cls._continue_preserving_reply(fp_issue, turn_steps)
-                fh_issue = FileAuthoringPolicy.audit_file_on_disk(mod_path, raw_user_input)
-                if fh_issue:
-                    return cls._continue_preserving_reply(fh_issue, turn_steps)
-            static_issue = AstAndVulnerabilityScanner.audit_files(state.modified_files)
-            if static_issue:
-                return cls._continue_preserving_reply(static_issue, turn_steps)
+            disk_issue = state.diff_tracker.audit_all_on_stop(raw_user_input)
+            if disk_issue:
+                return cls._continue_preserving_reply(disk_issue, turn_steps)
 
         infra_reply_issue = InfraSecurityPolicy.verify_reply_commands(turn_steps, state.modified_files, raw_user_input, is_worker)
         if infra_reply_issue:
@@ -205,7 +204,7 @@ class TurnCompletionGate:
                     turn_steps,
                 )
 
-        if not skip_verification and state.last_ui_edit_idx is not None:
+        if not skip_verification and not is_worker and state.last_ui_edit_idx is not None:
             if state.last_visual_inspect_idx is None or state.last_visual_inspect_idx < state.last_ui_edit_idx:
                 return cls._continue_preserving_reply(
                     VisualAndReplyVerifier.visual_qa_gate_reason(state.last_edited_ui_file), turn_steps
@@ -348,7 +347,7 @@ class TurnCompletionGate:
         return None
 
     @classmethod
-    def _collect_turn_state(cls, turn_steps: list[dict[str, Any]]) -> TurnAuditState:
+    def _collect_turn_state(cls, turn_steps: list[dict[str, Any]], cwd: str = "") -> TurnAuditState:
         state = TurnAuditState()
         pending_tids: list[int] = []
         last_chrome_tid = -1
@@ -366,6 +365,8 @@ class TurnCompletionGate:
                         state.picker_refs.add((snap_tid, cb_m.group(2)))
                     for opt_m in OPTION_TREE_LINE_RE.finditer(content):
                         state.picker_refs.add((snap_tid, opt_m.group(2)))
+                    for ns_m in NON_SUBMIT_TREE_ROLE_RE.finditer(content):
+                        state.picker_refs.add((snap_tid, ns_m.group(1)))
                     if '"tree"' in content:
                         if SNAPSHOT_INVALID_CONTROL_RE.search(content):
                             state.invalid_form_tabs.add(snap_tid)
@@ -392,16 +393,18 @@ class TurnCompletionGate:
                     continue
                 extracted = BrowserWorkflowPolicy.extract_chrome_call(
                     str(tc.get("name") or ""),
-                    tc.get("args") if isinstance(tc.get("args"), dict) else {},
+                    unwrap_transcript_args(tc.get("args")),
                 )
                 tc_tid = extracted[1].get("tabId") if extracted else None
                 clean_tid = tc_tid if isinstance(tc_tid, int) and not isinstance(tc_tid, bool) else -1
                 pending_tids.append(clean_tid)
                 if clean_tid > 0:
                     last_chrome_tid = clean_tid
-                if has_exact_results and cls._was_rejected_before_effect(extracted, generic_results[tc_pos]):
+                res_step = generic_results[tc_pos] if has_exact_results else None
+                if res_step is not None and cls._was_rejected_before_effect(extracted, res_step):
                     continue
-                cls._record_tool_call(state, idx, tc, extracted)
+                result_errored = bool(res_step and str(res_step.get("status") or "").upper() == "ERROR")
+                cls._record_tool_call(state, idx, tc, extracted, cwd=cwd, result_errored=result_errored)
         return state
 
     @staticmethod
@@ -438,7 +441,9 @@ class TurnCompletionGate:
         if step.get("type") != "SYSTEM_MESSAGE":
             return False
         content = str(step.get("content") or "")
-        return "Stop hook blocked termination:" in content or ("SENIOR-STANDARDS" in content and MANDATE_TAG not in content)
+        if MANDATE_TAG in content or "[CARD:" in content or "AUTO-SLASH [" in content:
+            return False
+        return "Stop hook blocked termination:" in content or "SENIOR-STANDARDS" in content
 
     @classmethod
     def _count_prior_stop_gates(cls, turn_steps: list[dict[str, Any]]) -> int:
@@ -461,39 +466,46 @@ class TurnCompletionGate:
         idx: int,
         tc: dict[str, Any],
         extracted_chrome: tuple[str, dict[str, Any]] | None = None,
+        *,
+        cwd: str = "",
+        result_errored: bool = False,
     ) -> None:
         name = str(tc.get("name") or "")
-        raw_args = tc.get("args")
-        args = cls._unwrap_args(raw_args) if isinstance(raw_args, dict) else {}
+        args = unwrap_transcript_args(tc.get("args"))
 
         if extracted_chrome is not None:
             state.has_inspection_tool_call = True
-            state.last_code_verify_idx = idx
-            cls._record_chrome_tool(state, idx, extracted_chrome[0], extracted_chrome[1])
+            if extracted_chrome[0] not in CHROME_PASSIVE_TOOLS and not result_errored:
+                state.last_code_verify_idx = idx
+            cls._record_chrome_tool(state, extracted_chrome[0], extracted_chrome[1])
             return
 
         if name in ("write_file", "edit_file"):
-            file_path = str(args.get("Path") or "")
+            raw_path = str(args.get("Path") or "")
+            file_path = resolve_tool_path(raw_path, cwd) if raw_path else ""
+            is_comment_only = False
             if file_path:
                 state.modified_files.append(file_path)
-            if cls._is_project_ui_file(file_path):
+                is_comment_only = state.diff_tracker.record_file_tool(name, file_path, args)
+            if is_project_ui_file(file_path) and not is_comment_only:
                 state.last_ui_edit_idx = idx
                 state.last_edited_ui_file = os.path.basename(file_path)
-            if cls._is_project_executable_code(file_path):
+            if is_project_executable_code(file_path):
                 state.last_code_edit_idx = idx
                 state.last_edited_code_file = os.path.basename(file_path)
             return
 
         if name == "run_command":
             state.has_inspection_tool_call = True
-            state.last_code_verify_idx = idx
+            if not result_errored:
+                state.last_code_verify_idx = idx
             if args.get("IsDaemon") is True or str(args.get("IsDaemon") or "").lower() == "true":
                 state.last_daemon_start_idx = idx
             return
 
-        if name in ("invoke_subagent", "call_mcp_tool"):
+        if name in ("invoke_subagent", "call_mcp_tool", "run_workflow"):
             state.has_inspection_tool_call = True
-            if name == "call_mcp_tool":
+            if name in ("call_mcp_tool", "run_workflow") and not result_errored:
                 state.last_code_verify_idx = idx
             return
 
@@ -504,17 +516,18 @@ class TurnCompletionGate:
         if name == "read_file":
             state.has_inspection_tool_call = True
             _, ext = os.path.splitext(str(args.get("Path") or "").lower())
-            if ext in IMAGE_EXTENSIONS:
+            if ext in IMAGE_EXTENSIONS and not result_errored:
                 state.last_visual_inspect_idx = idx
 
     @staticmethod
-    def _record_chrome_tool(state: TurnAuditState, idx: int, tool_name: str, mcp_args: dict[str, Any]) -> None:
+    def _record_chrome_tool(state: TurnAuditState, tool_name: str, mcp_args: dict[str, Any]) -> None:
         tab_id = mcp_args.get("tabId")
         valid_tid = tab_id if isinstance(tab_id, int) and not isinstance(tab_id, bool) else None
 
-        if tool_name in CHROME_INSPECT_TOOLS:
-            state.chrome_inspected_page = True
-            if valid_tid is not None and tool_name in ("chrome_read_page", "chrome_get_page_text"):
+        if tool_name in CHROME_INSPECT_TOOLS or tool_name == "chrome_wait_for":
+            if tool_name in CHROME_INSPECT_TOOLS:
+                state.chrome_inspected_page = True
+            if valid_tid is not None:
                 state.unverified_submit_tabs.discard(valid_tid)
         elif tool_name == "chrome_type":
             state.chrome_typed_in_page = True
@@ -562,87 +575,3 @@ class TurnCompletionGate:
                 state.active_chrome_tabs.add(valid_tid)
             else:
                 state.untracked_chrome_activity = True
-
-    @staticmethod
-    def _is_safe_regular_file(path: str) -> bool:
-        try:
-            if os.path.islink(path):
-                return False
-            st = os.lstat(path)
-            getuid = getattr(os, "getuid", None)
-            same_owner = True if getuid is None else (st.st_uid == getuid())
-            return os.path.isfile(path) and same_owner
-        except OSError:
-            return False
-
-    @staticmethod
-    def _read_current_turn_steps(path: str) -> list[dict[str, Any]]:
-        try:
-            size = os.path.getsize(path)
-            with open(path, "rb") as fh:
-                if size > MAX_TRANSCRIPT_TAIL_BYTES:
-                    fh.seek(size - MAX_TRANSCRIPT_TAIL_BYTES)
-                    fh.readline()
-                raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
-        except OSError:
-            return []
-
-        parsed_steps: list[dict[str, Any]] = []
-        last_user_pos = -1
-        for raw in raw_lines:
-            stripped = raw.strip()
-            if not stripped:
-                continue
-            try:
-                obj = json.loads(stripped)
-            except Exception:
-                continue
-            if not isinstance(obj, dict):
-                continue
-            parsed_steps.append(obj)
-            if is_user_turn_boundary(obj):
-                last_user_pos = len(parsed_steps) - 1
-
-        turn = parsed_steps[last_user_pos + 1 :] if last_user_pos >= 0 else parsed_steps
-        return rehydrate_truncated_steps(turn, path)
-
-    @staticmethod
-    def _unwrap_args(raw_args: dict[str, Any]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for k, v in raw_args.items():
-            if isinstance(v, str) and len(v) >= 2 and v[0] == '"' and v[-1] == '"':
-                try:
-                    out[k] = json.loads(v)
-                    continue
-                except (json.JSONDecodeError, TypeError, ValueError):
-                    pass
-            out[k] = v
-        return out
-
-    @staticmethod
-    def _norm_non_temp_path(path: str) -> str:
-        if not path:
-            return ""
-        norm = os.path.abspath(os.path.expanduser(path)).replace("\\", "/").lower()
-        for marker in ("/tmp/", "/private/tmp/", "/appdata/local/temp/", "/scratch/", "/.system_generated/"):
-            if marker in norm:
-                return ""
-        return norm
-
-    @classmethod
-    def _is_project_ui_file(cls, path: str) -> bool:
-        norm = cls._norm_non_temp_path(path)
-        if not norm:
-            return False
-        base = os.path.basename(norm)
-        if base.startswith("test_") or ".test." in base or ".spec." in base:
-            return False
-        _, ext = os.path.splitext(norm)
-        return ext in VISUAL_UI_EXTENSIONS or (
-            ext in UI_SCRIPT_EXTENSIONS and bool(set(norm.split("/")) & UI_DIR_SEGMENTS)
-        )
-
-    @classmethod
-    def _is_project_executable_code(cls, path: str) -> bool:
-        norm = cls._norm_non_temp_path(path)
-        return bool(norm and os.path.splitext(norm)[1] in EXECUTABLE_CODE_EXTENSIONS)

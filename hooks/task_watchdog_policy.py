@@ -1,24 +1,28 @@
 """
 Universal anti-hang safeguards for remote SSH sockets and post-timeout background tasks:
 1. Auto-injects TCP/SSH keepalives (`-o ServerAliveInterval=15 -o ServerAliveCountMax=3`)
-   into `ssh` / `scp` invocations (including `rsync -e "ssh ..."`) so silent remote jobs
-   never freeze forever on NAT-dropped half-open TCP sockets.
-2. Enforces a recurring 90s liveness watchdog (`schedule` with `TimerCondition='<taskId>'`)
+   into `ssh` / `scp` invocations (including `rsync -e "ssh ..."`) without touching prose quotes.
+2. Enforces a recurring liveness watchdog (`schedule` with `TimerCondition='<taskId>'`)
    at `Stop` whenever a non-daemon background `run_command` is still running after its
    one-shot `NotificationTimeoutSeconds` wakeup has already fired.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 from typing import Any
+
+from models import unwrap_transcript_args
 
 SSH_SURFACE_EXEC_RE = re.compile(
     r"(?:^|(?:&&|\|\||[;|(])(?:\s*\\\n)?|\n|-e\s+\\?[\"'])\s*(?:/usr/bin/)?(?:ssh|scp)\s+"
 )
 SSH_TOKEN_REWRITE_RE = re.compile(
     r"(^|(?:&&|\|\||[;|(])(?:\s*\\\n)?|\n|-e\s+\\?[\"'])(\s*(?:/usr/bin/)?(?:ssh|scp))(\s+)"
+)
+QUOTED_STRING_RE = re.compile(
+    r"'[^']*'|\"(?:\\.|[^\"\\])*\"",
+    re.DOTALL,
 )
 BG_TASK_STARTED_RE = re.compile(
     r"Tool is running as a background task with task id:\s*([^\s\n]+/task-\d+)"
@@ -34,21 +38,7 @@ MANAGE_TASK_STATUS_RE = re.compile(
 )
 MANAGE_TASK_CANCELLED_RE = re.compile(r'Task "([^"]+/task-\d+)" cancelled\.')
 TIMER_MESSAGE_WAKEUP_RE = re.compile(r"\[Message\]\s+timestamp=[^\s]+\s+sender=([^\s]+/task-\d+)")
-
-
-def _unwrap_json_args(raw_args: Any) -> dict[str, Any]:
-    if not isinstance(raw_args, dict):
-        return {}
-    out: dict[str, Any] = {}
-    for k, v in raw_args.items():
-        if isinstance(v, str) and len(v) >= 2 and v[0] == '"' and v[-1] == '"':
-            try:
-                out[k] = json.loads(v)
-                continue
-            except (json.JSONDecodeError, TypeError, ValueError):
-                pass
-        out[k] = v
-    return out
+BOUND_TASK_ID_RE = re.compile(r"^(?:[^\s]+/task-\d+|[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,})$")
 
 
 class BackgroundTaskWatchdogPolicy:
@@ -67,7 +57,8 @@ class BackgroundTaskWatchdogPolicy:
             dur = int(args.get("DurationSeconds") or 0)
         except (TypeError, ValueError):
             return False
-        return 5 <= dur <= 120
+        max_seconds = 900 if BOUND_TASK_ID_RE.match(cond) else 120
+        return 5 <= dur <= max_seconds
 
     @staticmethod
     def ensure_ssh_keepalive(
@@ -91,6 +82,14 @@ class BackgroundTaskWatchdogPolicy:
         for pat in protected_patterns:
             masked = pat.sub(_mask, masked)
 
+        def _mask_non_rsync_quote(match: re.Match[str]) -> str:
+            prefix = masked[: match.start()].rstrip(" \t\\")
+            if prefix.endswith("-e") or prefix.endswith("--rsh="):
+                return match.group(0)
+            return _mask(match)
+
+        masked = QUOTED_STRING_RE.sub(_mask_non_rsync_quote, masked)
+
         if not SSH_TOKEN_REWRITE_RE.search(masked):
             return None
 
@@ -99,8 +98,8 @@ class BackgroundTaskWatchdogPolicy:
             keepalive_flags += " -o ConnectTimeout=15"
 
         rewritten = SSH_TOKEN_REWRITE_RE.sub(rf"\1\2 {keepalive_flags}\3", masked)
-        for idx, original in enumerate(placeholders):
-            rewritten = rewritten.replace(f"__SS_KEEPALIVE_PROT_{idx}__", original)
+        for idx in range(len(placeholders) - 1, -1, -1):
+            rewritten = rewritten.replace(f"__SS_KEEPALIVE_PROT_{idx}__", placeholders[idx])
         return rewritten if rewritten != command_line else None
 
     @classmethod
@@ -113,7 +112,7 @@ class BackgroundTaskWatchdogPolicy:
             return None
 
         active_tasks: dict[str, bool] = {}
-        pending_run_daemon_flags: list[bool] = []
+        pending_tool_daemon: list[bool | None] = []
         latest_wakeup_idx = -1
         last_watchdog_schedule_idx = -1
 
@@ -122,17 +121,19 @@ class BackgroundTaskWatchdogPolicy:
             content = str(step.get("content") or "")
 
             if stype == "PLANNER_RESPONSE":
-                pending_run_daemon_flags.clear()
+                pending_tool_daemon.clear()
                 tcs = step.get("tool_calls") or []
                 for pos, tc in enumerate(tcs):
                     if not isinstance(tc, dict):
+                        pending_tool_daemon.append(None)
                         continue
                     tname = str(tc.get("name") or "")
-                    args = _unwrap_json_args(tc.get("args"))
+                    args = unwrap_transcript_args(tc.get("args"))
                     if tname == "run_command":
-                        is_daemon = args.get("IsDaemon") is True or str(args.get("IsDaemon") or "").lower() == "true"
-                        pending_run_daemon_flags.append(is_daemon)
-                    elif tname == "manage_task" and str(args.get("Action") or "").lower() == "kill":
+                        pending_tool_daemon.append(bool(args.get("IsDaemon") is True))
+                    else:
+                        pending_tool_daemon.append(None)
+                    if tname == "manage_task" and str(args.get("Action") or "").lower() == "kill":
                         tid = str(args.get("TaskId") or "").strip()
                         if tid:
                             active_tasks.pop(tid, None)
@@ -142,11 +143,10 @@ class BackgroundTaskWatchdogPolicy:
                             last_watchdog_schedule_idx = idx
 
             elif stype == "GENERIC":
+                slot_daemon = pending_tool_daemon.pop(0) if pending_tool_daemon else None
                 m_start = BG_TASK_STARTED_RE.search(content)
-                if m_start:
-                    is_daemon = pending_run_daemon_flags.pop(0) if pending_run_daemon_flags else False
-                    if not is_daemon:
-                        active_tasks[m_start.group(1)] = False
+                if m_start and not slot_daemon:
+                    active_tasks[m_start.group(1)] = False
                 m_cancel = MANAGE_TASK_CANCELLED_RE.search(content)
                 if m_cancel:
                     active_tasks.pop(m_cancel.group(1), None)
@@ -193,6 +193,6 @@ class BackgroundTaskWatchdogPolicy:
                 f"already finished!); if stuck or already finished remotely, kill '{primary_tid}' via "
                 "manage_task(Action='kill') and recover immediately; or (2) if genuinely still progressing, arm "
                 f"schedule(DurationSeconds=90, TimerCondition='{primary_tid}', Prompt='Watchdog: verify {os.path.basename(primary_tid)} "
-                "progress or kill & recover if hung') so it auto-cancels on completion or wakes you in 90s."
+                "progress or kill & recover if hung') so it auto-cancels on completion or wakes you."
             ),
         }

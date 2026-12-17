@@ -76,6 +76,12 @@ class PythonCallSignatureVerifier:
         for stmt in tree.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 rebound_top[stmt.name] = rebound_top.get(stmt.name, 0) + 1
+            elif isinstance(stmt, ast.Assign):
+                for tgt in stmt.targets:
+                    if isinstance(tgt, ast.Name):
+                        rebound_top[tgt.id] = rebound_top.get(tgt.id, 0) + 1
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                rebound_top[stmt.target.id] = rebound_top.get(stmt.target.id, 0) + 1
             elif isinstance(stmt, ast.ImportFrom):
                 for alias in stmt.names:
                     if alias.name != "*":

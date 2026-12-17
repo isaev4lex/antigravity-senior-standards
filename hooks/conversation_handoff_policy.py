@@ -12,7 +12,7 @@ GENERIC_MODEL_TIERS = frozenset({"", "flash", "flash_lite", "pro", "default", "i
 MODEL_STR_KV_RE = re.compile(r"""["']model["']\s*:\s*(?:"([^"]*)"|'([^']*)')""")
 MODEL_VAR_KV_RE = re.compile(r"""["']model["']\s*:\s*([A-Za-z_][A-Za-z0-9_]*)""")
 GENERIC_VAR_ASSIGN_RE = re.compile(
-    r"""\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*["'](?:flash|flash_lite|pro|default|inherit|)["']""",
+    r"""\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*["'](?:flash|flash_lite|pro|default|inherit)?["']""",
     re.IGNORECASE,
 )
 PROMPT_KEY_RE = re.compile(r"""["']prompt["']\s*:""")

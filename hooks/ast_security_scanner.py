@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+from typing import Any
 
 from file_policy import FileAuthoringPolicy
 from hallucination_guard import CodeHallucinationScanner
@@ -15,15 +16,9 @@ MAX_FUNCTION_LINES = 140
 MAX_CONTROL_NESTING_DEPTH = 6
 
 JS_EXTENSIONS = frozenset({".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"})
-
-JS_INNER_HTML_XSS_RE = re.compile(
-    r"\.(?:innerHTML|outerHTML)\s*\+?=\s*`[^`]*\$\{",
-    re.DOTALL,
-)
-
-JS_TLS_DISABLE_RE = re.compile(
-    r"NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]0['\"]"
-)
+JS_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/|(?<!:)//[^\n]*")
+JS_INNER_HTML_XSS_RE = re.compile(r"\.(?:innerHTML|outerHTML)\s*\+?=\s*`[^`]*\$\{", re.DOTALL)
+JS_TLS_DISABLE_RE = re.compile(r"NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]0['\"]")
 
 CONTROL_FLOW_NODES = (
     ast.If,
@@ -36,6 +31,7 @@ CONTROL_FLOW_NODES = (
 )
 
 SUBPROCESS_CALLS = frozenset({"run", "Popen", "call", "check_call", "check_output"})
+OS_SHELL_CALLS = frozenset({"system", "popen"})
 SQL_EXEC_METHODS = frozenset({"execute", "executemany", "raw"})
 HTTP_TLS_OWNERS = frozenset({"requests", "httpx", "urllib3", "boto3", "botocore", "aiohttp", "ssl"})
 HTTP_TLS_METHODS = frozenset(
@@ -56,7 +52,11 @@ class AstAndVulnerabilityScanner:
     """Scans modified project files on disk before Stop to catch bugs, spaghetti, and vulnerabilities."""
 
     @classmethod
-    def audit_files(cls, file_paths: list[str]) -> str | None:
+    def audit_files(
+        cls,
+        file_paths: list[str],
+        touched_map: dict[str, set[int] | None] | None = None,
+    ) -> str | None:
         seen: set[str] = set()
         issues: list[str] = []
         for raw_path in file_paths:
@@ -75,7 +75,13 @@ class AstAndVulnerabilityScanner:
                     source = fh.read()
             except OSError:
                 continue
-            err = cls._audit_single_source(norm, source, check_cross_file_imports=True)
+            override = touched_map.get(norm) if touched_map and norm in touched_map else None
+            err = cls._audit_single_source(
+                norm,
+                source,
+                check_cross_file_imports=True,
+                touched_override=override,
+            )
             if err and err not in issues:
                 issues.append(err)
         return " | ".join(issues[:4]) if issues else None
@@ -134,7 +140,10 @@ class AstAndVulnerabilityScanner:
                 touched_override=touched_override,
             )
         if ext in JS_EXTENSIONS and not is_test:
-            return cls._audit_js_ts(norm, base, source, check_cross_file_imports=check_cross_file_imports)
+            touched = touched_override if touched_override is not None else cls._get_git_touched_lines(norm)
+            return cls._audit_js_ts(
+                norm, base, source, check_cross_file_imports=check_cross_file_imports, touched=touched
+            )
         return None
 
     @staticmethod
@@ -147,6 +156,23 @@ class AstAndVulnerabilityScanner:
                 f"SENIOR-STANDARDS SYNTAX GATE: Modified JSON file '{base}' has invalid syntax at "
                 f"line {exc.lineno}, col {exc.colno}: {exc.msg}. Fix it before finishing."
             )
+
+    @staticmethod
+    def _collect_import_aliases(tree: ast.Module) -> dict[str, tuple[str, str]]:
+        aliases: dict[str, tuple[str, str]] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module in ("subprocess", "pickle", "yaml", "os"):
+                for a in node.names:
+                    if a.name != "*":
+                        aliases[a.asname or a.name] = (node.module, a.name)
+        return aliases
+
+    @staticmethod
+    def _line_has_security_ok(src_lines: list[str], lineno: int) -> bool:
+        for check_ln in (lineno - 1, lineno):
+            if 1 <= check_ln <= len(src_lines) and "# security-ok" in src_lines[check_ln - 1]:
+                return True
+        return False
 
     @classmethod
     def _audit_python(
@@ -167,13 +193,14 @@ class AstAndVulnerabilityScanner:
                 f"line {exc.lineno}: {exc.msg}. Fix it before finishing."
             )
 
-        security_exempt = "# security-ok" in source
+        src_lines = source.splitlines()
         refactor_exempt = "# refactor-exempt" in source
         touched = (
             touched_override
             if touched_override is not None
             else (cls._get_git_touched_lines(norm_path) if not is_test else None)
         )
+        aliases = cls._collect_import_aliases(tree)
 
         for node in ast.walk(tree):
             if not is_test and not refactor_exempt and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -205,10 +232,12 @@ class AstAndVulnerabilityScanner:
                         "KeyboardInterrupt are never swallowed."
                     )
 
-            if not is_test and not security_exempt and isinstance(node, ast.Call):
+            if not is_test and isinstance(node, ast.Call):
                 if touched is not None and not cls._node_touches_diff(node, touched):
                     continue
-                vuln = cls._check_python_call_vulnerability(base, node)
+                if cls._line_has_security_ok(src_lines, node.lineno):
+                    continue
+                vuln = cls._check_python_call_vulnerability(base, node, aliases)
                 if vuln:
                     return vuln
 
@@ -410,51 +439,67 @@ class AstAndVulnerabilityScanner:
         return best
 
     @classmethod
-    def _check_python_call_vulnerability(cls, base: str, node: ast.Call) -> str | None:
+    def _check_python_call_vulnerability(
+        cls,
+        base: str,
+        node: ast.Call,
+        aliases: dict[str, tuple[str, str]] | None = None,
+    ) -> str | None:
         func = node.func
-        if isinstance(func, ast.Name) and func.id in ("eval", "exec"):
-            return (
-                f"SENIOR-STANDARDS SECURITY GATE: Dangerous '{func.id}()' call in '{base}' (line {node.lineno}). "
-                "Replace with safe parsing (e.g., ast.literal_eval / json.loads / explicit dispatch)."
-            )
+        alias_map = aliases or {}
 
-        if isinstance(func, ast.Attribute):
+        if isinstance(func, ast.Name):
+            if func.id in ("eval", "exec"):
+                return (
+                    f"SENIOR-STANDARDS SECURITY GATE: Dangerous '{func.id}()' call in '{base}' (line {node.lineno}). "
+                    "Replace with safe parsing (e.g., ast.literal_eval / json.loads / explicit dispatch)."
+                )
+            owner, attr = alias_map.get(func.id, ("", ""))
+        elif isinstance(func, ast.Attribute):
             owner = func.value.id if isinstance(func.value, ast.Name) else ""
             attr = func.attr
+        else:
+            owner, attr = "", ""
 
-            if owner == "pickle" and attr in ("load", "loads"):
+        if owner == "pickle" and attr in ("load", "loads"):
+            return (
+                f"SENIOR-STANDARDS SECURITY GATE: Unsafe 'pickle.{attr}()' deserialization in '{base}' "
+                f"(line {node.lineno}). Use JSON or strict schema serialization."
+            )
+
+        if owner == "yaml" and attr in ("load", "unsafe_load", "full_load"):
+            has_safe_loader = attr == "load" and any(
+                kw.arg == "Loader" and "SafeLoader" in ast.unparse(kw.value)
+                for kw in node.keywords
+            )
+            if not has_safe_loader:
                 return (
-                    f"SENIOR-STANDARDS SECURITY GATE: Unsafe 'pickle.{attr}()' deserialization in '{base}' "
-                    f"(line {node.lineno}). Use JSON or strict schema serialization."
+                    f"SENIOR-STANDARDS SECURITY GATE: Unsafe 'yaml.{attr}()' without SafeLoader in '{base}' "
+                    f"(line {node.lineno}). Use 'yaml.safe_load()'."
                 )
 
-            if owner == "yaml" and attr == "load":
-                has_safe_loader = any(
-                    kw.arg == "Loader" and "SafeLoader" in ast.unparse(kw.value)
-                    for kw in node.keywords
-                )
-                if not has_safe_loader:
-                    return (
-                        f"SENIOR-STANDARDS SECURITY GATE: Unsafe 'yaml.load()' without SafeLoader in '{base}' "
-                        f"(line {node.lineno}). Use 'yaml.safe_load()'."
-                    )
+        if owner == "os" and attr in OS_SHELL_CALLS and node.args and cls._is_dynamic_string_expr(node.args[0]):
+            return (
+                f"SENIOR-STANDARDS SECURITY GATE: Command injection sink 'os.{attr}()' with dynamic string "
+                f"in '{base}' (line {node.lineno}). Use 'subprocess.run([...], shell=False)'."
+            )
 
-            if owner == "subprocess" and attr in SUBPROCESS_CALLS:
-                shell_true = any(
-                    kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
-                    for kw in node.keywords
-                )
-                if shell_true and node.args and cls._is_dynamic_string_expr(node.args[0]):
-                    return (
-                        f"SENIOR-STANDARDS SECURITY GATE: Command injection sink 'subprocess.{attr}(..., shell=True)' "
-                        f"with dynamic string in '{base}' (line {node.lineno}). Pass an argument list with shell=False."
-                    )
-
-            if attr in SQL_EXEC_METHODS and node.args and cls._is_dynamic_sql_expr(node.args[0]):
+        if owner == "subprocess" and attr in SUBPROCESS_CALLS:
+            shell_true = any(
+                kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                for kw in node.keywords
+            )
+            if shell_true and node.args and cls._is_dynamic_string_expr(node.args[0]):
                 return (
-                    f"SENIOR-STANDARDS SECURITY GATE: Potential SQL injection via string-formatted '.{attr}()' "
-                    f"in '{base}' (line {node.lineno}). Use parameterized query placeholders exclusively."
+                    f"SENIOR-STANDARDS SECURITY GATE: Command injection sink 'subprocess.{attr}(..., shell=True)' "
+                    f"with dynamic string in '{base}' (line {node.lineno}). Pass an argument list with shell=False."
                 )
+
+        if attr in SQL_EXEC_METHODS and node.args and cls._is_dynamic_sql_expr(node.args[0]):
+            return (
+                f"SENIOR-STANDARDS SECURITY GATE: Potential SQL injection via string-formatted '.{attr}()' "
+                f"in '{base}' (line {node.lineno}). Use parameterized query placeholders exclusively."
+            )
 
         if cls._is_http_tls_call(func):
             for kw in node.keywords:
@@ -474,7 +519,7 @@ class AstAndVulnerabilityScanner:
             owner = func.value.id.lower() if isinstance(func.value, ast.Name) else ""
             if owner in HTTP_TLS_OWNERS:
                 return True
-            if func.attr in HTTP_TLS_METHODS and owner not in NON_HTTP_CONTAINERS:
+            if func.attr in HTTP_TLS_METHODS and owner and owner not in NON_HTTP_CONTAINERS:
                 return True
         return False
 
@@ -492,7 +537,7 @@ class AstAndVulnerabilityScanner:
                 ["git", "-C", parent, "status", "--porcelain", "--", norm_path],
                 capture_output=True,
                 text=True,
-                timeout=1.5,
+                timeout=1.2,
                 check=False,
             )
             if st.returncode != 0:
@@ -504,7 +549,7 @@ class AstAndVulnerabilityScanner:
                 ["git", "-C", parent, "diff", "-U0", "HEAD", "--", norm_path],
                 capture_output=True,
                 text=True,
-                timeout=1.5,
+                timeout=1.2,
                 check=False,
             )
             if diff.returncode != 0:
@@ -536,25 +581,43 @@ class AstAndVulnerabilityScanner:
         sql_keywords = ("SELECT ", "INSERT ", "UPDATE ", "DELETE ", "DROP ", "ALTER ", "WHERE ")
         return any(k in unparsed for k in sql_keywords)
 
-    @staticmethod
-    def _audit_js_ts(norm_path: str, base: str, source: str, *, check_cross_file_imports: bool = True) -> str | None:
+    @classmethod
+    def _audit_js_ts(
+        cls,
+        norm_path: str,
+        base: str,
+        source: str,
+        *,
+        check_cross_file_imports: bool = True,
+        touched: set[int] | None = None,
+    ) -> str | None:
         if check_cross_file_imports:
             imp_err = CodeHallucinationScanner.audit_js_imports(norm_path, source)
             if imp_err:
                 return imp_err
-        if "// safe-html-ok" not in source and JS_INNER_HTML_XSS_RE.search(source):
+        scan_target = cls._extract_touched_js_text(source, touched)
+        code_only = JS_COMMENT_RE.sub("", scan_target)
+        if "// safe-html-ok" not in source and JS_INNER_HTML_XSS_RE.search(code_only):
             return (
                 f"SENIOR-STANDARDS SECURITY GATE: Potential DOM XSS via interpolated template literal assigned "
                 f"to innerHTML/outerHTML in '{base}'. Build DOM nodes via createElement + textContent instead."
             )
-        if "// eval-ok" not in source and re.search(r"(?<![.\w$])eval\s*\(|\bnew\s+Function\s*\(", source):
+        if "// eval-ok" not in source and re.search(r"(?<![.\w$])eval\s*\(|\bnew\s+Function\s*\(", code_only):
             return (
                 f"SENIOR-STANDARDS SECURITY GATE: Dynamic code execution ('eval()' / 'new Function()') "
                 f"found in '{base}'. Use structured data parsing or explicit dispatch tables."
             )
-        if JS_TLS_DISABLE_RE.search(source):
+        if JS_TLS_DISABLE_RE.search(code_only):
             return (
                 f"SENIOR-STANDARDS SECURITY GATE: Disabled TLS verification (NODE_TLS_REJECT_UNAUTHORIZED='0') "
                 f"found in '{base}'."
             )
         return None
+
+    @staticmethod
+    def _extract_touched_js_text(source: str, touched: set[int] | None) -> str:
+        if touched is None:
+            return source
+        lines = source.splitlines()
+        picked = [lines[ln - 1] for ln in sorted(touched) if 1 <= ln <= len(lines)]
+        return "\n".join(picked)

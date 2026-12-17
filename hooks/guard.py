@@ -1,21 +1,13 @@
 #!/usr/bin/env python3
 """
-Universal Senior Engineering, Security & Apple UX Guard - CLI Hook Dispatcher (v4.1).
+Universal Senior Engineering, Security & Apple UX Guard - CLI Hook Dispatcher (v6.0).
 
-Routes PreToolUse and Stop hook events to modular OOP policies:
-- dialogue_policy.py: DialoguePolicy (enforces reply-before-tools, step updates & zero flattery)
-- ai_footprint_policy.py: AiFootprintPolicy (zero AI names/authors in projects/git & zero AI CLIs on servers)
-- hallucination_guard.py: LongFileReadGuard, CodeHallucinationScanner, CitationLinkVerifier
-- shell_policy.py: ShellCommandPolicy & SubagentRoutingPolicy
-- file_policy.py: FileAuthoringPolicy
-- token_policy.py: TokenEfficiencyPolicy
-- ast_security_scanner.py: AstAndVulnerabilityScanner
-- stop_gate.py: TurnCompletionGate
-
+Routes PreInvocation, PreToolUse, and Stop hook events to modular OOP policies.
 License: Apache-2.0
 """
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import sys
@@ -32,7 +24,7 @@ from card_retriever import CardRetriever
 from dialogue_policy import DialoguePolicy
 from file_policy import FileAuthoringPolicy
 from hallucination_guard import LongFileReadGuard
-from models import GateVerdict, HookPayloadReader
+from models import GateVerdict, HookPayloadReader, resolve_tool_path
 from root_cause_policy import RootCausePolicy
 from shell_policy import ShellCommandPolicy, SubagentRoutingPolicy
 from stop_gate import TurnCompletionGate
@@ -41,6 +33,14 @@ from token_policy import TokenEfficiencyPolicy
 
 class GuardDispatcher:
     """Routes hook invocations to the matching policy evaluator."""
+
+    STOP_GATE_TO_CARD: tuple[tuple[str, str], ...] = (
+        ("VISUAL QA GATE", "ui-preserve-proportions-qa"),
+        ("EVIDENCE COVERAGE GATE", "release-readiness-audit"),
+        ("CRITICAL GUARD ADVERSARIAL AUDIT GATE", "verifier-3state-hysteresis"),
+        ("UI SEARCH EXHAUSTION GATE", "browser-live-verification"),
+        ("POST-SUBMIT VERIFICATION GATE", "web-form-combobox-phone"),
+    )
 
     @classmethod
     def run_pre_tool(cls, payload: dict[str, Any]) -> dict[str, Any]:
@@ -57,18 +57,18 @@ class GuardDispatcher:
         if not isinstance(args, dict):
             args = {}
         last_user = str(payload.get("lastUserInput") or "")
+        cwd = str(payload.get("cwd") or "")
 
         verdict = GateVerdict(True)
         if name == "read_file":
             verdict = TokenEfficiencyPolicy.evaluate_read_file(args, payload)
         elif name == "run_command":
             cmd = str(args.get("CommandLine") or "")
-            cwd = str(payload.get("cwd") or "")
             verdict = ShellCommandPolicy.evaluate(cmd, last_user, args=args, cwd=cwd)
         elif name == "write_file":
-            verdict = cls._evaluate_write_file(args, last_user)
+            verdict = cls._evaluate_write_file(args, last_user, cwd)
         elif name == "edit_file":
-            verdict = cls._evaluate_edit_file(args, payload, last_user)
+            verdict = cls._evaluate_edit_file(args, payload, last_user, cwd)
         elif name == "call_mcp_tool" or name.startswith("mcp_chrome-bridge_local_chrome_"):
             verdict = BrowserAndWorkspacePolicy.evaluate_pre_tool(name, args, payload)
         elif name == "update_steps":
@@ -89,10 +89,10 @@ class GuardDispatcher:
         return {"decision": "allow"}
 
     @classmethod
-    def _evaluate_write_file(cls, args: dict[str, Any], last_user: str) -> GateVerdict:
-        path = str(args.get("Path") or "")
+    def _evaluate_write_file(cls, args: dict[str, Any], last_user: str, cwd: str = "") -> GateVerdict:
+        path = resolve_tool_path(str(args.get("Path") or ""), cwd)
         content = str(args.get("Content") or "")
-        is_append = bool(args.get("Append"))
+        is_append = args.get("Append") is True or str(args.get("Append") or "").lower() == "true"
         verdict = AiFootprintPolicy.evaluate_file_write(path, content, last_user)
         if not verdict.allowed:
             return verdict
@@ -115,21 +115,27 @@ class GuardDispatcher:
         return AstAndVulnerabilityScanner.audit_proposed_source(path, merged, touched)
 
     @classmethod
-    def _evaluate_edit_file(cls, args: dict[str, Any], payload: dict[str, Any], last_user: str) -> GateVerdict:
-        path = str(args.get("Path") or "")
+    def _evaluate_edit_file(
+        cls, args: dict[str, Any], payload: dict[str, Any], last_user: str, cwd: str = ""
+    ) -> GateVerdict:
+        path = resolve_tool_path(str(args.get("Path") or ""), cwd)
         verdict = LongFileReadGuard.evaluate_edit(path, payload)
         if not verdict.allowed:
             return verdict
         edits_raw = args.get("Edits")
         if isinstance(edits_raw, list) and edits_raw:
-            pairs = [
-                (str(item.get("Target") or ""), str(item.get("Replacement") or ""))
+            hunks = [
+                (
+                    str(item.get("Target") or ""),
+                    str(item.get("Replacement") or ""),
+                    bool(item.get("ReplaceAll", True)),
+                )
                 for item in edits_raw
                 if isinstance(item, dict)
             ]
         else:
-            pairs = [(str(args.get("Target") or ""), str(args.get("Replacement") or ""))]
-        for target, replacement in pairs:
+            hunks = [(str(args.get("Target") or ""), str(args.get("Replacement") or ""), True)]
+        for target, replacement, _rep_all in hunks:
             verdict = AiFootprintPolicy.evaluate_file_write(path, replacement, last_user, existing_target=target)
             if not verdict.allowed:
                 return verdict
@@ -142,7 +148,7 @@ class GuardDispatcher:
             )
             if not verdict.allowed:
                 return verdict
-        simulated = cls._simulate_edited_source(path, pairs)
+        simulated = cls._simulate_edited_source(path, hunks)
         if simulated is None:
             return GateVerdict(True)
         mod_verdict = FileAuthoringPolicy.evaluate_post_edit_modularity(path, simulated[0], simulated[1])
@@ -169,29 +175,24 @@ class GuardDispatcher:
     def _simulate_edited_source(
         cls,
         path: str,
-        pairs: list[tuple[str, str]],
+        hunks: list[tuple[str, str, bool]],
     ) -> tuple[str, str, set[int]] | None:
         original = cls._read_existing_source(path)
-        if original is None or not pairs:
+        if original is None or not hunks:
             return None
         current = original
-        touched: set[int] = set()
-        for target, replacement in pairs:
+        for target, replacement, replace_all in hunks:
             if not target or target not in current:
                 return None
-            pos = current.find(target)
-            start_line = current.count("\n", 0, pos) + 1
-            rep_lines = max(1, replacement.count("\n") + 1)
-            touched.update(range(start_line, start_line + rep_lines + 1))
-            current = current.replace(target, replacement)
+            current = current.replace(target, replacement) if replace_all else current.replace(target, replacement, 1)
+        orig_lines = original.splitlines()
+        new_lines = current.splitlines()
+        matcher = difflib.SequenceMatcher(None, orig_lines, new_lines)
+        touched: set[int] = set()
+        for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
+            if tag in ("replace", "insert"):
+                touched.update(range(j1 + 1, max(j2, j1 + 1) + 1))
         return (original, current, touched)
-
-    STOP_GATE_TO_CARD: tuple[tuple[str, str], ...] = (
-        ("VISUAL QA GATE", "ui-preserve-proportions-qa"),
-        ("CRITICAL GUARD ADVERSARIAL AUDIT GATE", "verifier-3state-hysteresis"),
-        ("UI SEARCH EXHAUSTION GATE", "browser-live-verification"),
-        ("POST-SUBMIT CONFIRMATION GATE", "web-form-combobox-phone"),
-    )
 
     @classmethod
     def run_stop(cls, payload: dict[str, Any]) -> dict[str, Any]:

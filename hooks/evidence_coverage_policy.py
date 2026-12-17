@@ -16,12 +16,25 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
+from models import unwrap_transcript_args
+
 GATE_TAG = "EVIDENCE COVERAGE GATE"
-UI_FILE_EXTENSIONS = frozenset(
-    {".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte", ".js", ".ts", ".mjs"}
+DIRECT_UI_EXTENSIONS = frozenset(
+    {".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte"}
 )
+SCRIPT_UI_EXTENSIONS = frozenset({".js", ".ts", ".mjs"})
+PAGE_TEMPLATE_EXTENSIONS = frozenset({".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte"})
+UI_DIR_SEGMENTS = frozenset(
+    {
+        "components", "pages", "views", "templates", "static", "frontend", "client",
+        "ui", "sidepanel", "popup", "public", "styles", "widgets", "screens",
+    }
+)
+PARTIAL_DIR_SEGMENTS = frozenset({"components", "partials", "includes", "shared", "widgets", "icons", "ui"})
 NAV_TOOLS = frozenset({"chrome_navigate", "chrome_open_tab", "chrome_open_tabs"})
-INTERACTION_TOOLS = frozenset({"chrome_move_cursor", "chrome_click", "chrome_scroll", "chrome_type", "chrome_press_key"})
+INTERACTION_TOOLS = frozenset(
+    {"chrome_move_cursor", "chrome_click", "chrome_scroll", "chrome_type", "chrome_press_key", "chrome_select_option", "chrome_upload_file"}
+)
 MAX_REQUIRED_ROUTES = 6
 MIN_REQUIRED_ROUTES = 3
 MIN_UI_FILES_FOR_GATE = 3
@@ -83,11 +96,43 @@ def normalize_route(url: str) -> str:
 class EvidenceCoveragePolicy:
     """Enforces that completion claims never exceed the verification actually performed."""
 
+    @staticmethod
+    def _classify_ui_file(raw_path: str) -> tuple[bool, bool]:
+        if not raw_path:
+            return (False, False)
+        norm = raw_path.replace("\\", "/").lower()
+        if any(seg in norm for seg in ("/.gemini/", "/tmp/", "/private/tmp/", "/scratch/", "/node_modules/", "/dist/", "/build/")):
+            return (False, False)
+        parts = [p for p in norm.split("/") if p]
+        base = parts[-1] if parts else ""
+        if (
+            base.startswith(("test_", "tests_"))
+            or ".test." in base
+            or ".spec." in base
+            or ".config." in base
+            or base.endswith((".d.ts", "_test.ts", "_test.js"))
+            or any(seg in ("tests", "test", "__tests__", "e2e", "spec", "specs") for seg in parts[:-1])
+        ):
+            return (False, False)
+        _, ext = os.path.splitext(base)
+        if ext in DIRECT_UI_EXTENSIONS:
+            is_partial = base.startswith("_") or bool(set(parts[:-1]) & PARTIAL_DIR_SEGMENTS)
+            return (True, ext in PAGE_TEMPLATE_EXTENSIONS and not is_partial)
+        if ext in SCRIPT_UI_EXTENSIONS and bool(set(parts[:-1]) & UI_DIR_SEGMENTS):
+            return (True, False)
+        return (False, False)
+
     @classmethod
     def collect_evidence(cls, turn_steps: list[dict[str, Any]]) -> tuple[set[str], int, set[str]]:
+        routes, interactions, ui_files, _pages = cls._collect_detailed_evidence(turn_steps)
+        return routes, interactions, ui_files
+
+    @classmethod
+    def _collect_detailed_evidence(cls, turn_steps: list[dict[str, Any]]) -> tuple[set[str], int, set[str], set[str]]:
         routes: set[str] = set()
         interactions = 0
         ui_files: set[str] = set()
+        page_templates: set[str] = set()
         for step in turn_steps:
             if step.get("type") != "PLANNER_RESPONSE":
                 continue
@@ -95,11 +140,14 @@ class EvidenceCoveragePolicy:
                 if not isinstance(tc, dict):
                     continue
                 name = str(tc.get("name") or "")
-                args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                args = unwrap_transcript_args(tc.get("args"))
                 if name in ("write_file", "edit_file"):
                     path = _plain(args.get("Path"))
-                    if os.path.splitext(path.lower())[1] in UI_FILE_EXTENSIONS:
+                    is_ui, is_page = cls._classify_ui_file(path)
+                    if is_ui:
                         ui_files.add(path)
+                    if is_page:
+                        page_templates.add(path)
                     continue
                 tool_name, mcp_args = cls._chrome_call(name, args)
                 if tool_name in NAV_TOOLS:
@@ -110,7 +158,11 @@ class EvidenceCoveragePolicy:
                             routes.add(route)
                 elif tool_name in INTERACTION_TOOLS:
                     interactions += 1
-        return routes, interactions, ui_files
+                elif tool_name == "chrome_eval":
+                    expr = str(mcp_args.get("expression") or "")
+                    if "elementFromPoint" in expr or ".click(" in expr or "dispatchEvent" in expr:
+                        interactions += 1
+        return routes, interactions, ui_files, page_templates
 
     @staticmethod
     def _chrome_call(name: str, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -133,10 +185,14 @@ class EvidenceCoveragePolicy:
         if any(GATE_TAG in str(s.get("content") or "") for s in turn_steps if s.get("type") == "SYSTEM_MESSAGE"):
             return None
 
-        routes, interactions, ui_files = cls.collect_evidence(turn_steps)
+        routes, interactions, ui_files, page_templates = cls._collect_detailed_evidence(turn_steps)
         if len(ui_files) < MIN_UI_FILES_FOR_GATE:
             return None
         required = min(MAX_REQUIRED_ROUTES, max(MIN_REQUIRED_ROUTES, len(ui_files) // 3))
+        if 1 <= len(page_templates) < required:
+            required = len(page_templates)
+        elif not page_templates and len(routes) >= 1:
+            required = 1
         if len(routes) >= required and interactions >= required:
             return None
 
