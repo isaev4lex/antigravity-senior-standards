@@ -27,7 +27,7 @@ Specialized rules are stored as small cards (auto-injected when relevant or read
 - `ui-preserve-proportions-qa`: Visual identity preservation, desktop proportions & `1440px`+`390px` Retina QA.
 - `web-form-combobox-phone`: 1-step ARIA combobox selection, split `[+code] + [phone]`, post-submit receipt check.
 - `browser-live-verification`: Live Chrome MCP multi-tab waves & native-language on-page search exhaustion.
-- `human-chat-voice`: Natural human phrasing for chat/DM drafts (zero AI formatting tells).
+- `human-chat-voice`: Sender-calibrated message drafts to any person (screenshots -> filtered chat style, zero AI/aggression tells).
 - `topological-clarity`: Resolving apparent contradictions via explicit vantage-point topology.
 - `end-to-end-sink-signoff`: Verifying automated traffic reaches the final downstream production sink.
 - `defensive-appsec-shield`: Defensive remediation terminology for AppSec/CVE analysis and datasets.

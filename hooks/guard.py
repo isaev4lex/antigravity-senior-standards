@@ -40,6 +40,7 @@ class GuardDispatcher:
         ("CRITICAL GUARD ADVERSARIAL AUDIT GATE", "verifier-3state-hysteresis"),
         ("UI SEARCH EXHAUSTION GATE", "browser-live-verification"),
         ("POST-SUBMIT VERIFICATION GATE", "web-form-combobox-phone"),
+        ("HUMAN VOICE GATE", "human-chat-voice"),
     )
 
     @classmethod

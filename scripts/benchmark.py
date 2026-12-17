@@ -84,6 +84,12 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
     PromptCase("semantic", "Your explanation makes no sense: how can curl pass while the worker fails?", "topological-clarity"),
     PromptCase("semantic", "Same error again on token refresh, it keeps happening under load", "recurring-failure-ssot"),
     PromptCase("semantic", "Reply to my colleague that disk usage grew by around 150gb", "human-chat-voice"),
+    PromptCase("semantic", "If we need to ask him anything, write back in my own style without sounding like AI", "human-chat-voice"),
+    PromptCase(
+        "multilingual",
+        "\u0412\u043e\u0442 \u0435\u0449\u0451 \u043d\u0430\u043f\u0438\u0441\u0430\u043b. \u0415\u0441\u043b\u0438 \u0443 \u043d\u0435\u0433\u043e \u043d\u0430\u0434\u043e \u0441\u043f\u0440\u043e\u0441\u0438\u0442\u044c - \u043f\u0438\u0448\u0438 \u043d\u0430 \u0430\u043d\u0433\u043b \u0431\u0435\u0437 \u043f\u0430\u043b\u0435\u0432\u0430 \u0441 \u0438\u0438",
+        "human-chat-voice",
+    ),
     PromptCase("semantic", "Give me a sample record to verify it actually landed in the prod DB", "end-to-end-sink-signoff"),
     PromptCase("semantic", "Don't you have access to Chrome? Why ask me what the page showed?", "browser-live-verification"),
     PromptCase("semantic", "Curate CVE and GHSA remediation examples for our cybersecurity dataset", "defensive-appsec-shield"),

@@ -57,6 +57,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "models.py"),
             os.path.join(PLUGIN_DIR, "hooks", "ai_footprint_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "dialogue_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "human_voice_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "evidence_coverage_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "signature_verifier.py"),
             os.path.join(PLUGIN_DIR, "hooks", "hallucination_guard.py"),

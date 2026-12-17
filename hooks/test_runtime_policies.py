@@ -1001,7 +1001,7 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 ).allowed
             )
 
-            # 7. Human-to-Human Live Chat Voice Gate (PreInvocation Mode 4 + Stop AI-tell detector)
+            # 7. Universal Sender-Calibrated Human-to-Human Live Chat Voice Gate
             msg_prompt_ru = "\u041d\u0430\u043f\u0438\u0448\u0438 \u0435\u043c\u0443 \u043e\u0442\u0432\u0435\u0442 \u043f\u043e \u043d\u0430\u0433\u0440\u0443\u0437\u043a\u0435"
             msg_tpath = os.path.join(tmp, "human_draft.jsonl")
             with open(msg_tpath, "w", encoding="utf-8") as fh:
@@ -1012,6 +1012,25 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
             self.assertIn(
                 "HUMAN-TO-HUMAN LIVE CHAT VOICE PROTOCOL",
                 msg_inj["injectSteps"][0]["systemMessage"]["systemMessage"],
+            )
+
+            incoming_ss_prompt_ru = (
+                "\u0412\u043e\u0442 \u0435\u0449\u0451 \u043d\u0430\u043f\u0438\u0441\u0430\u043b. "
+                "\u0418 \u0435\u0441\u043b\u0438 \u0443 \u043d\u0435\u0433\u043e \u0447\u0442\u043e-\u0442\u043e "
+                "\u043d\u0430\u0434\u043e \u0441\u043f\u0440\u043e\u0441\u0438\u0442\u044c - \u043f\u0438\u0448\u0438 "
+                "\u043d\u0430 \u0430\u043d\u0433\u043b \u0441\u0440\u0430\u0437\u0443 \u041d\u041e \u041d\u0415 "
+                "\u0414\u041e\u0425\u0423\u042f \u0438 \u0447\u0442\u043e\u0431\u044b \u043d\u0435 \u0431\u044b\u043b\u043e "
+                "\u043f\u0430\u043b\u0435\u0432\u0430 \u0441 \u0438\u0438"
+            )
+            ss_tpath = os.path.join(tmp, "incoming_ss_draft.jsonl")
+            with open(ss_tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": incoming_ss_prompt_ru}) + "\n")
+            ss_inj = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": incoming_ss_prompt_ru, "transcriptPath": ss_tpath}
+            )
+            self.assertIn(
+                "[CARD:human-chat-voice]",
+                ss_inj["injectSteps"][0]["systemMessage"]["systemMessage"],
             )
 
             ai_draft_steps = [
@@ -1031,13 +1050,64 @@ class TestZeroAiFootprintPolicy(unittest.TestCase):
                 DialoguePolicy.verify_human_message_drafts(ai_draft_steps, "Check screenshot") or "",
             )
 
-            comma_only_draft = [
-                {"type": "PLANNER_RESPONSE", "content": "> Right now we process 1,280 items out of 3,000."}
+            # Gratuitous ' - ' clause dash, ALL-CAPS shouting, multi-bang, and leaked profanity are all blocked
+            dash_draft = [
+                {"type": "PLANNER_RESPONSE", "content": "> hey checked the logs - everything came back up fine"}
             ]
             self.assertIn(
-                "thousands-comma number",
-                DialoguePolicy.verify_human_message_drafts(comma_only_draft, "Draft a reply to my teammate") or "",
+                "gratuitous clause dash",
+                DialoguePolicy.verify_human_message_drafts(dash_draft, "Draft a reply to my friend") or "",
             )
+            shout_draft = [
+                {"type": "PLANNER_RESPONSE", "content": "> Please check the token length IMMEDIATELY and reply"}
+            ]
+            self.assertIn(
+                "ALL-CAPS shouting",
+                DialoguePolicy.verify_human_message_drafts(shout_draft, incoming_ss_prompt_ru) or "",
+            )
+            bang_draft = [
+                {"type": "PLANNER_RESPONSE", "content": "> Hey, did the token format change on the new batch?!"}
+            ]
+            self.assertIn(
+                "multi-exclamation",
+                DialoguePolicy.verify_human_message_drafts(bang_draft, incoming_ss_prompt_ru) or "",
+            )
+            profane_draft = [
+                {"type": "PLANNER_RESPONSE", "content": "> hey this bullshit token format broke our parser"}
+            ]
+            self.assertIn(
+                "profanity leaked",
+                DialoguePolicy.verify_human_message_drafts(profane_draft, incoming_ss_prompt_ru) or "",
+            )
+
+            # Universal sender freedom: another user's natural '1,280' commas, real tech acronyms (HTTPS/API/JSON),
+            # and casual lines without trailing periods MUST NOT be blocked by hardcoded personal quirks
+            sender_comma_and_acronym_draft = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "You can reply to him:\n\n"
+                        "> hey quick question, on the 1,280 new accounts does the HTTPS API still return "
+                        "JSON with a 160 char token or 32"
+                    ),
+                }
+            ]
+            self.assertIsNone(
+                DialoguePolicy.verify_human_message_drafts(sender_comma_and_acronym_draft, incoming_ss_prompt_ru)
+            )
+
+            # Conditional 'if we need to ask him...' reply that concludes NO message is needed must never misfire
+            no_ask_needed_steps = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "content": (
+                        "\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u043b `accounts.db` \u0432 `svc-api`: "
+                        "\u0432\u0441\u0435 \u0442\u043e\u043a\u0435\u043d\u044b \u0443\u0436\u0435 160 hex - "
+                        "\u0443 \u043d\u0435\u0433\u043e \u043d\u0438\u0447\u0435\u0433\u043e \u0441\u043f\u0440\u0430\u0448\u0438\u0432\u0430\u0442\u044c \u043d\u0435 \u043d\u0443\u0436\u043d\u043e."
+                    ),
+                }
+            ]
+            self.assertIsNone(DialoguePolicy.verify_human_message_drafts(no_ask_needed_steps, incoming_ss_prompt_ru))
 
             human_draft_steps = [
                 {
