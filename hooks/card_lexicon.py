@@ -238,6 +238,21 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"\b\u0444\u043e\u0440\u043a(?:\u043d\u0438)?\s+(?:\u0441\u0432\u043e[\u0435\u0439\u0451]\u0433?\u043e?\s+|\u044d\u0442\u043e\u0442\s+)?\u0447\u0430\u0442\w*)",
         re.IGNORECASE,
     ),
+    "runtime_cutover_ergonomics": re.compile(
+        r"(?:\.(?:bat|cmd|ps1|vbs|reg)\b|\b(?:batch\s+(?:file|script)|powershell\s+script|safe\s*mode|bcdedit|"
+        r"runonce|initramfs|entrypoint\.sh|offline\s+(?:install\w*|mode|recovery|machine|boot)|air[- ]?gapped|"
+        r"next\s+reboot|run\s+as\s+admin(?:istrator)?|firewall\s+cutover|recovery\s+(?:script|tool|boot)|"
+        r"non[- ]?technical\s+(?:user|friend|person|client)|"
+        r"(?:disconnect\w*|cut\w*|disable)\s+(?:the\s+)?(?:internet|network|wi-?fi))\b|"
+        r"\b(?:\u0431\u0435\u0437\u043e\u043f\u0430[\u0432\u0441]?\u0441?\u043d\w+\s+\u0440\u0435\u0436\u0438\u043c\w*|"
+        r"\u0431\u0430\u0442\u043d\u0438\u043a\w*|\u043e\u0442\s+(?:\u0438\u043c\u0435\u043d\u0438\s+)?\u0430\u0434\u043c\u0438\u043d\w*|"
+        r"\u0441\u043b\u0435\u0434\w*\s+\u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\w*|"
+        r"\u0431\u0435\u0437\s+\u0438\u043d\u0442\u0435\u0440\u043d\u0435\u0442\u0430|"
+        r"\u0434\u0430\u0439\s+\u043f\u043e\u0441\u043b\u0435\u0434\u043e\u0432\u0430\u0442\u0435\u043b\u044c\u043d\u043e\u0441\u0442\u044c|"
+        r"\u043d\u0430\s+\u0432\u0438\u043d\u0434[\u0435\u0443])\b|"
+        r"\u05de\u05e6\u05d1\s+\u05d1\u05d8\u05d5\u05d7)",
+        re.IGNORECASE,
+    ),
 }
 
 # Cross-encoder style pairwise concept interaction boosts: (concept_a, concept_b, target_card_id, boost)

@@ -213,6 +213,16 @@ SCHEDULE_OPT_IN_TOKENS = (
     "\u043a\u0430\u0436\u0434",
     "\u043f\u0435\u0440\u0438\u043e\u0434\u0438\u0447",
 )
+COMMIT_MSG_ONLY_RE = re.compile(
+    r"(?:-m|--message)\s+(?:'(?:[^']*)'|\"(?:\\.|[^\"\\])*\")",
+    re.DOTALL,
+)
+WINDOWS_SCRIPT_GEN_MARKER_RE = re.compile(r"\.(?:bat|cmd|ps1)\b", re.IGNORECASE)
+PROXY_NET_SESSION_IN_GEN_RE = re.compile(
+    r"(?:^|[\s'\"`;|&(]|\\[rn])\s*@?\s*net(?:\.exe)?\s+(?:session|file)\b[^\n]{0,48}(?:>\s*nul|\$LASTEXITCODE|errorlevel|2>&1)",
+    re.IGNORECASE,
+)
+
 SSH_REMOTE_PREFIX_RE = re.compile(r"^\s*ssh\b")
 DEFAULT_HANG_WATCHDOG_SECONDS = 90
 MAX_HANG_WATCHDOG_SECONDS = 120
@@ -298,6 +308,18 @@ class ShellCommandPolicy:
                 False,
                 "BLOCKED BY SENIOR-STANDARDS: Opening TCP --remote-debugging-port/--remote-debugging-pipe "
                 "on Chrome is forbidden (exposes browser to LAN). Use local Unix-socket MCP bridge instead.",
+            )
+
+        gen_surface = COMMIT_MSG_ONLY_RE.sub(" __MSG__ ", command_line)
+        if WINDOWS_SCRIPT_GEN_MARKER_RE.search(gen_surface) and PROXY_NET_SESSION_IN_GEN_RE.search(gen_surface):
+            return GateVerdict(
+                False,
+                "TARGET RUNTIME RESILIENCE GATE: Never embed 'net session' or 'net file' as a privilege "
+                "pre-check in generated '.bat'/'.cmd'/'.ps1' scripts! 'net session' depends on the "
+                "LanmanServer SMB daemon, which is disabled in Windows Safe Mode Minimal and hardened hosts "
+                "(failing even as Administrator). Probe the actual target capability directly (e.g. "
+                "'bcdedit /enum {current} >nul 2>&1' or kernel 'fltmc >nul 2>&1') and never block a "
+                "rollback/cancel path behind an indirect pre-check.",
             )
 
         from ai_footprint_policy import AiFootprintPolicy

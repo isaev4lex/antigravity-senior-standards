@@ -73,6 +73,14 @@ COMMENT_HYGIENE_EXTENSIONS = MODULAR_SOURCE_EXTENSIONS | frozenset(
     {".yml", ".yaml", ".toml", ".sh", ".bash", ".zsh", ".sql", ".c", ".cc", ".h", ".cjs"}
 )
 COMMENT_HYGIENE_BASENAMES = frozenset({"dockerfile", "makefile", "containerfile"})
+WINDOWS_BATCH_EXTENSIONS = frozenset({".bat", ".cmd"})
+WINDOWS_SCRIPT_EXTENSIONS = frozenset({".bat", ".cmd", ".ps1"})
+PROXY_NET_SESSION_PRECHECK_RE = re.compile(
+    r"^\s*@?\s*net(?:\.exe)?\s+(?:session|file)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+BATCH_UTF8_CODEPAGE_RE = re.compile(r"\bchcp(?:\.com)?\s+65001\b", re.IGNORECASE)
+NON_ASCII_RE = re.compile(r"[^\x00-\x7F]")
 OS_AUTOSTART_PATH_SEGMENTS = (
     "/library/launchagents/",
     "/library/launchdaemons/",
@@ -173,6 +181,10 @@ class FileAuthoringPolicy:
             return ui_verdict
 
         is_test = cls.is_test_file(base)
+        runtime_verdict = cls._evaluate_target_runtime_gates(ext, is_test, authored_text, existing_target)
+        if runtime_verdict is not None:
+            return runtime_verdict
+
         if not is_test and "heic-exempt" not in authored_text:
             parity_issue = cls._find_narrow_media_whitelist(ext, authored_text)
             if parity_issue:
@@ -280,6 +292,38 @@ class FileAuthoringPolicy:
                     "TOUCH TARGET UX GATE: Interactive action/remove/close buttons must be at least 32x32px "
                     "on desktop and 44x44px on coarse/mobile viewports (never 20-28px micro-targets).",
                 )
+        return None
+
+    @staticmethod
+    def _evaluate_target_runtime_gates(
+        ext: str, is_test: bool, authored_text: str, existing_target: str = ""
+    ) -> GateVerdict | None:
+        if is_test or ext not in WINDOWS_SCRIPT_EXTENSIONS:
+            return None
+        new_proxy_hits = len(PROXY_NET_SESSION_PRECHECK_RE.findall(authored_text))
+        old_proxy_hits = len(PROXY_NET_SESSION_PRECHECK_RE.findall(existing_target)) if existing_target else 0
+        if new_proxy_hits > old_proxy_hits:
+            return GateVerdict(
+                False,
+                "TARGET RUNTIME RESILIENCE GATE: Never use 'net session' or 'net file' as a privilege "
+                "pre-check in '.bat'/'.cmd'/'.ps1' scripts! 'net session' queries the LanmanServer SMB "
+                "daemon, which is disabled in Windows Safe Mode Minimal and hardened hosts (failing even "
+                "when run as Administrator). Probe the actual target capability directly (e.g. "
+                "'bcdedit /enum {current} >nul 2>&1' or kernel 'fltmc >nul 2>&1') and never hard-abort a "
+                "rollback/cancel script on an indirect pre-check.",
+            )
+        if (
+            ext in WINDOWS_BATCH_EXTENSIONS
+            and NON_ASCII_RE.search(authored_text)
+            and not BATCH_UTF8_CODEPAGE_RE.search(authored_text)
+            and not (existing_target and NON_ASCII_RE.search(existing_target))
+        ):
+            return GateVerdict(
+                False,
+                "TARGET RUNTIME RESILIENCE GATE: Non-ASCII text in '.bat'/'.cmd' scripts renders as "
+                "mojibake under legacy OEM console codepages (CP866/CP437/CP850) when saved as UTF-8. "
+                "Keep batch console messages pure ASCII or set 'chcp 65001 >nul' before UTF-8 output.",
+            )
         return None
 
     @classmethod

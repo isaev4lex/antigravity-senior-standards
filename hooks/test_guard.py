@@ -804,14 +804,18 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         from root_cause_policy import RootCausePolicy
 
         cards = load_all_cards()
-        self.assertEqual(len(cards), 17)
-        self.assertEqual(len({c.card_id for c in cards}), 17)
+        self.assertEqual(len(cards), 18)
+        self.assertEqual(len({c.card_id for c in cards}), 18)
 
         semantic_pairs = (
             ("Our collector gets blocked after fifty requests by login walls", "pool-scheduling-antiban"),
             ("After an upgrade keeping /data, the health check disabled every healthy node", "verifier-3state-hysteresis"),
             ("It typed the country name into the country picker and repeated +1 in the phone input", "web-form-combobox-phone"),
             ("Don't you have access to Chrome? Why ask me what the page showed?", "browser-live-verification"),
+            (
+                "Give a non-technical friend a recovery tool that still works after disconnecting the internet",
+                "target-runtime-resilience",
+            ),
         )
         for prompt, expected_id in semantic_pairs:
             ranked = CardRetriever.score_cards(prompt, prompt)
@@ -1307,6 +1311,57 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
             with open(p2, "w", encoding="utf-8") as fh:
                 fh.write("# security-ok\nx = 1\ny = 2\nz = eval(user_code)\n")
             self.assertIn("eval()", AstAndVulnerabilityScanner.audit_files([p2]) or "")
+
+    def test_target_runtime_resilience_card_and_proxy_precheck_gates(self) -> None:
+        from card_retriever import CardRetriever, TranscriptWindowContext
+
+        ru_bat_prompt = (
+            "\u041d\u0430\u043f\u0438\u0448\u0438 .bat \u0441\u043a\u0440\u0438\u043f\u0442 \u0434\u043b\u044f "
+            "\u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0438 \u0432 "
+            "\u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\u044b\u0439 \u0440\u0435\u0436\u0438\u043c "
+            "\u0431\u0435\u0437 \u0438\u043d\u0442\u0435\u0440\u043d\u0435\u0442\u0430"
+        )
+        ranked_ru = [c.card_id for _s, c in CardRetriever.score_cards(ru_bat_prompt, ru_bat_prompt)]
+        self.assertEqual(ranked_ru[0], "target-runtime-resilience")
+
+        mid_ctx = TranscriptWindowContext(
+            is_fresh_turn_0=False,
+            current_turn_tool_calls=[
+                {"name": "run_command", "args": {"CommandLine": "python3 gen.py > /tmp/cancel_safe_mode.bat"}}
+            ],
+        )
+        self.assertIn(
+            "target-runtime-resilience",
+            [c.card_id for c in CardRetriever.match_action_triggered_cards(mid_ctx)],
+        )
+
+        bad_bat = "@echo off\nnet session >nul 2>&1\nif not %errorlevel%==0 exit /b 1\nbcdedit /deletevalue {current} safeboot\n"
+        v_bad_bat = FileAuthoringPolicy.evaluate("/app/cancel_safe_mode.bat", bad_bat)
+        self.assertFalse(v_bad_bat.allowed)
+        self.assertIn("TARGET RUNTIME RESILIENCE GATE", v_bad_bat.reason)
+
+        cyr_word = "\u041e\u0448\u0438\u0431\u043a\u0430"
+        v_mojibake = FileAuthoringPolicy.evaluate("/app/notify.bat", f"@echo off\necho {cyr_word}\n")
+        self.assertFalse(v_mojibake.allowed)
+        self.assertIn("TARGET RUNTIME RESILIENCE GATE", v_mojibake.reason)
+        self.assertTrue(
+            FileAuthoringPolicy.evaluate("/app/notify.bat", f"@echo off\nchcp 65001 >nul\necho {cyr_word}\n").allowed
+        )
+
+        clean_bat = "@echo off\nbcdedit /deletevalue {current} safeboot >nul 2>&1\nfltmc >nul 2>&1\n"
+        self.assertTrue(FileAuthoringPolicy.evaluate("/app/cancel_safe_mode.bat", clean_bat).allowed)
+
+        gen_heredoc = (
+            "python3 - <<'PY'\n"
+            "open('/tmp/cancel_safe_mode.bat', 'w').write('@echo off\\r\\nnet session >nul 2>&1\\r\\n')\n"
+            "PY"
+        )
+        v_gen = ShellCommandPolicy.evaluate(gen_heredoc)
+        self.assertFalse(v_gen.allowed)
+        self.assertIn("TARGET RUNTIME RESILIENCE GATE", v_gen.reason)
+        self.assertTrue(
+            ShellCommandPolicy.evaluate("git commit -m 'Block net session >nul in .bat recovery scripts'").allowed
+        )
 
 
 if __name__ == "__main__":

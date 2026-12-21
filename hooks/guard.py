@@ -41,6 +41,7 @@ class GuardDispatcher:
         ("UI SEARCH EXHAUSTION GATE", "browser-live-verification"),
         ("POST-SUBMIT VERIFICATION GATE", "web-form-combobox-phone"),
         ("HUMAN VOICE GATE", "human-chat-voice"),
+        ("TARGET RUNTIME RESILIENCE GATE", "target-runtime-resilience"),
     )
 
     @classmethod

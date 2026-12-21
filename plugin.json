@@ -1,7 +1,7 @@
 {
   "name": "senior-standards",
   "displayName": "Senior Standards",
-  "version": "6.0.2",
+  "version": "6.0.3",
   "description": "Progressive rule-card retriever and deterministic AST/security/DOM verification hooks for Google Antigravity (~1.5k-token cached core, BM25 + semantic concept card routing with multi-turn deduplication, and zero-dependency Python stdlib checks).",
   "logo": "assets/logo.svg",
   "author": {
