@@ -37,6 +37,16 @@ FORMAL_DOC_OPT_IN_RE = re.compile(
     re.IGNORECASE,
 )
 
+FACTUAL_OR_MEMORY_CHALLENGE_RE = re.compile(
+    r"(?:\b(?:re-?read\s+(?:everything|all|the)|double[- ]?check\s+(?:your|the)\s+(?:letter|draft|facts|timeline)|"
+    r"you\s+(?:forgot|misread|conflated|mixed\s+up|aren'?t\s+reading)|contradicts?\s+(?:what\s+i|our|the))|"
+    r"\b(?:\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044c|\u043f\u0435\u0440\u0435\u0447\u0438\u0442\u0430\u0439)\b|"
+    r"\b\u0447\u0442\u043e\s+\u0442\u044b\s+\u043d\u0435\u0441[\u0435\u0451]\u0448\u044c\b|"
+    r"\b(?:\u043d\u0435\s+\u0447\u0438\u0442\u0430\u0435\u0448\u044c|\u0441\u0430\u043c\s+\u0437\u0430\u0431\u044b\u043b|\u0443\u0436\u0435\s+\u0437\u0430\u0431\u044b\u043b)\b|"
+    r"\b(?:\u043f\u043e\u0434\u0441\u0442\u0430\u0432\u043b\u044f\u0435\u0448\u044c|\u0447\u0443\u0442\u044c\s+(?:[^\n.!?]{0,15}\s+)?\u043d\u0435\s+\u043f\u043e\u0434\u0441\u0442\u0430\u0432\u0438\u043b|\u0432\u0441[\u0435\u0451]\s+\u043f\u043e\u0440\u0438\u0448\u044c)\b)",
+    re.IGNORECASE,
+)
+
 FIRST_PASS_BUG_RE = CONCEPT_PATTERNS["causal_bug"]
 ARCHITECTURE_BUILD_RE = CONCEPT_PATTERNS["architecture"]
 
@@ -129,10 +139,22 @@ class RootCausePolicy:
             return {}
 
         formal_opt_in = bool(FORMAL_DOC_OPT_IN_RE.search(last_user))
+        factual_challenge = bool(FACTUAL_OR_MEMORY_CHALLENGE_RE.search(last_user))
         picked_cards = CardRetriever.retrieve_for_turn_start(
             last_user, ctx, formal_doc_opt_in=formal_opt_in
         )
         picked_ids = {c.card_id for c in picked_cards}
+
+        if (
+            (formal_opt_in or factual_challenge)
+            and "high-stakes-factual-precision" not in picked_ids
+            and "high-stakes-factual-precision" not in ctx.active_card_ids
+        ):
+            for c in load_all_cards():
+                if c.card_id == "high-stakes-factual-precision":
+                    picked_cards.append(c)
+                    picked_ids.add(c.card_id)
+                    break
 
         if (
             CodebaseScalePolicy.is_whole_codebase_mission(last_user)
@@ -145,6 +167,15 @@ class RootCausePolicy:
                     break
 
         blocks = [CardRetriever.format_card(c) for c in picked_cards]
+        if factual_challenge or (ctx.has_prior_checkpoint and formal_opt_in):
+            blocks.append(
+                "[POST_COMPACTION_GROUND_TRUTH_MANDATE] LOSSY-MEMORY GUARD: Never draft, revise, or defend "
+                "chronological/legal/technical facts from compacted '<CONTEXT_SUMMARY>' memory alone! Before "
+                "writing, call read_file / run_command to re-read ALL foundational primary documents on disk "
+                "(including original '.docx' XML, specs, prior filings, and pre-compaction 'transcript_full.jsonl' "
+                "user turns), and verify every (Actor -> Action -> Exact Object -> Count/Date/Amount) step 1:1 "
+                "so zero events or objects are conflated."
+            )
 
         for campaign_block in CampaignExecutionPolicy.build_pre_invocation_directives(
             last_user, transcript_path, active_card_ids=ctx.active_card_ids

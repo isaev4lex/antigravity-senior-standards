@@ -51,6 +51,7 @@ class RuleCard:
 @dataclass
 class TranscriptWindowContext:
     is_fresh_turn_0: bool = True
+    has_prior_checkpoint: bool = False
     latest_tokens: int = 0
     active_card_ids: set[str] = field(default_factory=set)
     active_skill_tags: set[str] = field(default_factory=set)
@@ -162,8 +163,11 @@ class CardRetriever:
                 ctx.is_fresh_turn_0 = False
                 return ctx
             size = os.path.getsize(expanded)
+            head_has_cp = False
             with open(expanded, "rb") as fh:
                 if size > MAX_TRANSCRIPT_WINDOW_BYTES:
+                    head_chunk = fh.read(131072)
+                    head_has_cp = b'"CHECKPOINT"' in head_chunk
                     fh.seek(size - MAX_TRANSCRIPT_WINDOW_BYTES)
                     fh.readline()
                 raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
@@ -186,6 +190,7 @@ class CardRetriever:
                 if obj.get("type") == "CHECKPOINT":
                     last_checkpoint_idx = len(steps) - 1
 
+        ctx.has_prior_checkpoint = head_has_cp or (last_checkpoint_idx >= 0)
         active_steps = steps[last_checkpoint_idx + 1 :] if last_checkpoint_idx >= 0 else steps
         cls._populate_window_context(active_steps, ctx, expanded)
         return ctx

@@ -164,7 +164,11 @@ class TurnCompletionGate:
             None if is_worker else BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(turn_steps, raw_user_input),
             None if is_worker else DialoguePolicy.verify_pending_user_action_visible(turn_steps),
             None if is_worker else OperatorAutonomyPolicy.verify(turn_steps, state.diff_tracker, raw_user_input),
-            None if is_worker else FactualPrecisionPolicy.verify(turn_steps, raw_user_input, expanded),
+            None
+            if is_worker
+            else FactualPrecisionPolicy.verify(
+                turn_steps, raw_user_input, expanded, has_inspection_tool_call=state.has_inspection_tool_call
+            ),
         ]
         if not soft_dialogue_skip:
             checks.extend((

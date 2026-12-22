@@ -1503,6 +1503,54 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         user_explicit_denial = legal_ru + " \u0423 \u043d\u0430\u0441 \u043d\u0435\u0442 \u0438 \u043d\u0438\u043a\u043e\u0433\u0434\u0430 \u043d\u0435 \u0431\u044b\u043b\u043e \u043a\u0440\u0435\u0434\u0438\u0442\u043e\u0432."
         self.assertIsNone(FactualPrecisionPolicy.verify([{"type": "PLANNER_RESPONSE", "content": confab_reply}], user_explicit_denial))
 
+        # Post-compaction formal draft OR user factual challenge with ZERO inspection tool calls is blocked!
+        with tempfile.TemporaryDirectory() as tmp:
+            cp_tr = os.path.join(tmp, "compacted.jsonl")
+            with open(cp_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "CHECKPOINT", "content": "lossy summary"}) + "\n")
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": legal_ru}) + "\n")
+            pre_cp = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": legal_ru, "transcriptPath": cp_tr})
+            self.assertIn("POST_COMPACTION_GROUND_TRUTH_MANDATE", pre_cp["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+            zero_tool_issue = FactualPrecisionPolicy.verify(
+                [{"type": "PLANNER_RESPONSE", "content": precise_reply}],
+                legal_ru,
+                cp_tr,
+                has_inspection_tool_call=False,
+            )
+            self.assertIn("POST-COMPACTION SOURCE RE-VERIFICATION GATE", zero_tool_issue or "")
+            self.assertIsNone(
+                FactualPrecisionPolicy.verify(
+                    [{"type": "PLANNER_RESPONSE", "content": precise_reply}],
+                    legal_ru,
+                    cp_tr,
+                    has_inspection_tool_call=True,
+                )
+            )
+
+            challenge_ru = "\u0427\u0442\u043e \u0442\u044b \u043d\u0435\u0441\u0451\u0448\u044c?! \u041f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0441\u0432\u043e\u0451 \u043f\u0438\u0441\u044c\u043c\u043e!"
+            chal_issue = FactualPrecisionPolicy.verify(
+                [{"type": "PLANNER_RESPONSE", "content": precise_reply}],
+                challenge_ru,
+                has_inspection_tool_call=False,
+            )
+            self.assertIn("POST-COMPACTION SOURCE RE-VERIFICATION GATE", chal_issue or "")
+
+            # Brand-new 1-turn self-contained text paste (0 checkpoints, 0 prior tools, 0 file refs) is NOT blocked
+            fresh_tr = os.path.join(tmp, "fresh_turn1.jsonl")
+            inline_paste = "\u041f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0433\u0440\u0430\u043c\u043c\u0430\u0442\u0438\u043a\u0443: Hello world, see you tomorrow."
+            with open(fresh_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": inline_paste}) + "\n")
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": precise_reply}) + "\n")
+            self.assertIsNone(
+                FactualPrecisionPolicy.verify(
+                    [{"type": "PLANNER_RESPONSE", "content": precise_reply}],
+                    inline_paste,
+                    fresh_tr,
+                    has_inspection_tool_call=False,
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

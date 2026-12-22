@@ -45,6 +45,7 @@ class GuardDispatcher:
         ("OPERATOR AUTONOMY", "operator-autonomy-control"),
         ("EVIDENCE-BEFORE-VERDICT GATE", "end-to-end-sink-signoff"),
         ("HIGH-STAKES FACTUAL PRECISION GATE", "high-stakes-factual-precision"),
+        ("POST-COMPACTION SOURCE RE-VERIFICATION GATE", "high-stakes-factual-precision"),
     )
 
     @classmethod
