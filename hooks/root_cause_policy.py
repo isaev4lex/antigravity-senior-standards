@@ -39,10 +39,12 @@ FORMAL_DOC_OPT_IN_RE = re.compile(
 
 FACTUAL_OR_MEMORY_CHALLENGE_RE = re.compile(
     r"(?:\b(?:re-?read\s+(?:everything|all|the)|double[- ]?check\s+(?:your|the)\s+(?:letter|draft|facts|timeline)|"
-    r"you\s+(?:forgot|misread|conflated|mixed\s+up|aren'?t\s+reading)|contradicts?\s+(?:what\s+i|our|the))|"
+    r"you\s+(?:forgot|misread|conflated|mixed\s+up|aren'?t\s+reading)|contradict(?:s|ing)?\s+(?:yourself|what\s+i|our|the)|"
+    r"self[- ]contradict\w*)|"
     r"\b(?:\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044c|\u043f\u0435\u0440\u0435\u0447\u0438\u0442\u0430\u0439)\b|"
     r"\b\u0447\u0442\u043e\s+\u0442\u044b\s+\u043d\u0435\u0441[\u0435\u0451]\u0448\u044c\b|"
     r"\b(?:\u043d\u0435\s+\u0447\u0438\u0442\u0430\u0435\u0448\u044c|\u0441\u0430\u043c\s+\u0437\u0430\u0431\u044b\u043b|\u0443\u0436\u0435\s+\u0437\u0430\u0431\u044b\u043b)\b|"
+    r"\b(?:\u0441\u0430\u043c\s+\u0441\u0435\u0431\u0435\s+\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u0440\u0435\u0447\w*|\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u0440\u0435\u0447\u0438\u0448\u044c\s+\u0441\u0430\u043c\s+\u0441\u0435\u0431\u0435)\b|"
     r"\b(?:\u043f\u043e\u0434\u0441\u0442\u0430\u0432\u043b\u044f\u0435\u0448\u044c|\u0447\u0443\u0442\u044c\s+(?:[^\n.!?]{0,15}\s+)?\u043d\u0435\s+\u043f\u043e\u0434\u0441\u0442\u0430\u0432\u0438\u043b|\u0432\u0441[\u0435\u0451]\s+\u043f\u043e\u0440\u0438\u0448\u044c)\b)",
     re.IGNORECASE,
 )

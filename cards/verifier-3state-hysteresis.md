@@ -1,6 +1,6 @@
 id: verifier-3state-hysteresis
 when: Building or fixing circuit breakers, kill-switches, device/account lockouts, quarantine guards, Play Integrity / X.509 / CRL / OCSP / JWT attestation verifiers, or resolving false positives and false negatives
-concepts: guard_lockout, cert_expiry_crl, causal_bug
+concepts: guard_lockout, cert_expiry_crl
 tools: [write_file, edit_file]
 paths: ["attestation", "updateguard", "integrity_sweep", "circuit_breaker", "lockout", "quarantine", "revocation", "crl"]
 code: ["not_valid_after", "revoked", "quarantine", "circuit_breaker"]

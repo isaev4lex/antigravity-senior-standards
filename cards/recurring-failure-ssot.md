@@ -1,6 +1,6 @@
 id: recurring-failure-ssot
 when: User reports a recurring bug, repeated regression, or error happening 2-3+ times after an earlier fix
-concepts: recurring_bug, causal_bug, concurrency_locks
+concepts: recurring_bug
 tools: []
 paths: []
 code: []

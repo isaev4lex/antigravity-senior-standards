@@ -51,6 +51,37 @@ USER_UNIVERSAL_DENIAL_ANCHOR_RE = re.compile(
     re.IGNORECASE,
 )
 
+UNSOURCED_MICRO_TIMING_RE = re.compile(
+    r"(?:"
+    r"\b\u0432\s+\u0442\u0443\s+(?:\u0436\u0435\s+)?\u043c\u0438\u043d\u0443\u0442\u0443\b|"
+    r"\b\u0432\s+\u0442\u0443\s+\u0436\u0435\s+\u0441\u0435\u043a\u0443\u043d\u0434\u0443\b|"
+    r"\u05d1\u05d0\u05d5\u05ea\u05d4\s+\u05d4?\u05d3\u05e7\u05d4\b|"
+    r"\u05d1\u05d0\u05d5\u05ea\u05d4\s+\u05d4?\u05e9\u05e0\u05d9\u05d9\u05d4\b|"
+    r"\bat\s+that\s+exact\s+(?:minute|second)\b|\bin\s+that\s+very\s+(?:minute|second)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+PRE_SIGNATURE_ORDER_QUALIFIER_RE = re.compile(
+    r"(?:\b(?:prior\s+to\s+sign\w*|before\s+sign\w*|earlier\s+that\s+morning)\b|"
+    r"\b(?:\u0434\u043e\s+\u043f\u043e\u0434\u043f\u0438\u0441\u0430\u043d\w*|\u0435\u0449[\u0435\u0451]\s+\u0434\u043e\s+\u043f\u043e\u0434\u043f\u0438\u0441\w*|\u0440\u0430\u043d\u0435\u0435\s+\u0443\u0442\u0440\u043e\u043c)\b|"
+    r"\u05e7\u05d5\u05d3\u05dd\s+\u05dc\u05d7\u05ea\u05d9\u05de\w*|\u05dc\u05e4\u05e0\u05d9\s+\u05d4\u05d7\u05ea\u05d9\u05de\w*|\u05de\u05d5\u05e7\u05d3\u05dd\s+\u05d9\u05d5\u05ea\u05e8\s+\u05d1\u05d0\u05d5\u05ea\u05d5\s+\u05d1\u05d5\u05e7\u05e8)",
+    re.IGNORECASE,
+)
+
+BACKWARDS_SIGNED_BEFORE_UNAWARE_SEND_RE = re.compile(
+    r"(?:"
+    r"\b\u043f\u043e\u0434\u043f\u0438\u0441\u0430\u043b[\u0430\u0438]?\b[^\n]{0,120}?[.!?;][^\n]{0,260}?"
+    r"\b\u043d\u0435\s+(?:\u0437\u043d\u0430\u043b\w*|\u0431\u044b\u043b\w*\s+\u0432\s+\u043a\u0443\u0440\u0441\u0435)[^\n]{0,110}?"
+    r"\b(?:\u043e\u0442\u043f\u0440\u0430\u0432\w*|\u043a\u043d\u043e\u043f\u043a\u0443\s+\u043e\u0442\u043f\u0440\u0430\u0432\u043a\u0438)|"
+    r"\u05d7\u05ea\u05dd\s+\u05e2\u05dc\u05d9\u05d4[^\n]{0,120}?[.!?;][^\n]{0,260}?"
+    r"\u05dc\u05d0\s+\u05d9\u05d3\u05e2[^\n]{0,110}?(?:\u05e9\u05dc\u05d7\u05ea\u05d9|\u05e0\u05e9\u05dc\u05d7|\u05d4\u05e9\u05dc\u05d9\u05d7\u05d4)|"
+    r"\bsigned\s+(?:it|the\s+\w+)[^\n]{0,120}?[.!?;][^\n]{0,260}?"
+    r"\bdid\s+not\s+(?:yet\s+)?know[^\n]{0,110}?\b(?:sent|submitted|dispatch\w*)"
+    r")",
+    re.IGNORECASE,
+)
+
 
 class FactualPrecisionPolicy:
     """Enforces primary-source re-reads after compaction/challenges and blocks unsourced blanket denials."""
@@ -89,10 +120,33 @@ class FactualPrecisionPolicy:
                     "complete corrected text."
                 )
 
-        if not (is_formal or is_challenged) or len(final_reply) < 300:
+        if not (is_formal or is_challenged) or len(final_reply) < 280:
             return None
 
         prose = FENCED_BLOCK_RE.sub(" ", final_reply)
+        inv_match = BACKWARDS_SIGNED_BEFORE_UNAWARE_SEND_RE.search(prose)
+        if inv_match and not PRE_SIGNATURE_ORDER_QUALIFIER_RE.search(inv_match.group(0)):
+            return (
+                "SENIOR-STANDARDS HIGH-STAKES FACTUAL PRECISION GATE: Your draft narrates a later signing "
+                "event BEFORE an earlier pre-signature call/state where the signer did not yet know an "
+                "initial unsigned draft had already been dispatched - creating a glaring intra-paragraph "
+                "self-contradiction ('signed it ... did not know it was sent')! Narrate state transitions "
+                "strictly in monotonic chronological order (t1: drafted with full awareness -> t2: initial "
+                "unsigned dispatch -> t3: earlier pre-signature call where only prior dispatch wasn't yet "
+                "known -> t4: refusal notice -> t5: later hand-signing in full awareness of immediate "
+                "dispatch and signed submission)."
+            )
+
+        micro_match = UNSOURCED_MICRO_TIMING_RE.search(prose)
+        if micro_match and not UNSOURCED_MICRO_TIMING_RE.search(user_corpus):
+            span = micro_match.group(0).strip()
+            return (
+                f"SENIOR-STANDARDS HIGH-STAKES FACTUAL PRECISION GATE: Your formal draft fabricates an "
+                f"unverified simultaneous micro-timing phrase ('{span}') that does not exist in the "
+                "primary records! Never embellish 'at the time of that call' into 'in that minute / second' - "
+                "state the actual verified date/order of the prior dispatch and the later call."
+            )
+
         match = UNBOUNDED_UNIVERSAL_CATEGORY_DENIAL_RE.search(prose)
         if not match or USER_UNIVERSAL_DENIAL_ANCHOR_RE.search(user_corpus):
             return None

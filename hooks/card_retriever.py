@@ -430,7 +430,12 @@ class CardRetriever:
                     (path_val.endswith(p.lower()) if p.startswith(".") else p.lower() in path_val)
                     for p in card.paths
                 )
-                code_hit = bool(card.code) and any(tok.lower() in blob for tok in card.code)
+                is_non_matching_markdown = path_val.endswith(".md") and not path_hit
+                code_hit = (
+                    not is_non_matching_markdown
+                    and bool(card.code)
+                    and any(tok.lower() in blob for tok in card.code)
+                )
                 if path_hit or code_hit:
                     triggered.append(card)
                     seen_ids.add(card.card_id)

@@ -1551,6 +1551,30 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                 )
             )
 
+        # Backwards signed-before-unaware-send inversion AND unsourced "in that minute" micro-timing are blocked
+        backwards_reply = (
+            "Drafted response (" + ("x" * 240) + "): "
+            "On 2026-12-21 he personally signed the complaint by hand. In the first call on 2026-12-21 "
+            "he confirmed the events, and the only thing he did not know was that it had been sent."
+        )
+        inv_issue = FactualPrecisionPolicy.verify(
+            [{"type": "PLANNER_RESPONSE", "content": backwards_reply}],
+            legal_ru,
+            has_inspection_tool_call=True,
+        )
+        self.assertIn("HIGH-STAKES FACTUAL PRECISION GATE", inv_issue or "")
+
+        micro_reply = (
+            "Drafted response (" + ("x" * 240) + "): "
+            "\u0412 \u0442\u0443 \u043c\u0438\u043d\u0443\u0442\u0443 \u044f \u0443\u0436\u0435 \u043e\u0442\u043f\u0440\u0430\u0432\u0438\u043b \u0437\u0430\u044f\u0432\u043a\u0443."
+        )
+        micro_issue = FactualPrecisionPolicy.verify(
+            [{"type": "PLANNER_RESPONSE", "content": micro_reply}],
+            legal_ru,
+            has_inspection_tool_call=True,
+        )
+        self.assertIn("HIGH-STAKES FACTUAL PRECISION GATE", micro_issue or "")
+
 
 if __name__ == "__main__":
     unittest.main()
