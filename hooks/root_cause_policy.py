@@ -170,14 +170,23 @@ class RootCausePolicy:
 
         blocks = [CardRetriever.format_card(c) for c in picked_cards]
         if factual_challenge or (ctx.has_prior_checkpoint and formal_opt_in):
-            blocks.append(
-                "[POST_COMPACTION_GROUND_TRUTH_MANDATE] LOSSY-MEMORY GUARD: Never draft, revise, or defend "
-                "chronological/legal/technical facts from compacted '<CONTEXT_SUMMARY>' memory alone! Before "
-                "writing, call read_file / run_command to re-read ALL foundational primary documents on disk "
-                "(including original '.docx' XML, specs, prior filings, and pre-compaction 'transcript_full.jsonl' "
-                "user turns), and verify every (Actor -> Action -> Exact Object -> Count/Date/Amount) step 1:1 "
-                "so zero events or objects are conflated."
-            )
+            if ctx.latest_tokens >= 300000 and ctx.recent_files:
+                blocks.append(
+                    "[POST_COMPACTION_GROUND_TRUTH_MANDATE] HIGH-CONTEXT GROUND-TRUTH GUARD: Never guess from "
+                    "'<CONTEXT_SUMMARY>'! Because active context exceeds 300K tokens, reason directly in ONE pass "
+                    "over the verbatim primary-source outputs already loaded in this post-checkpoint window (calling "
+                    "read_file ONLY for a missing primary file not yet in the active window), and verify every "
+                    "(Actor -> Action -> Exact Object -> Time) step in strict monotonic t1 < t2 < t3 order."
+                )
+            else:
+                blocks.append(
+                    "[POST_COMPACTION_GROUND_TRUTH_MANDATE] LOSSY-MEMORY GUARD: Never draft, revise, or defend "
+                    "chronological/legal/technical facts from compacted '<CONTEXT_SUMMARY>' memory alone! Before "
+                    "writing, call read_file / run_command to re-read ALL foundational primary documents on disk "
+                    "(including original '.docx' XML, specs, prior filings, and pre-compaction 'transcript_full.jsonl' "
+                    "user turns), and verify every (Actor -> Action -> Exact Object -> Count/Date/Amount) step 1:1 "
+                    "in strict t1 < t2 < t3 chronological order so zero events or objects are conflated."
+                )
 
         for campaign_block in CampaignExecutionPolicy.build_pre_invocation_directives(
             last_user, transcript_path, active_card_ids=ctx.active_card_ids

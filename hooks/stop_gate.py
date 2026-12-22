@@ -167,7 +167,11 @@ class TurnCompletionGate:
             None
             if is_worker
             else FactualPrecisionPolicy.verify(
-                turn_steps, raw_user_input, expanded, has_inspection_tool_call=state.has_inspection_tool_call
+                turn_steps,
+                raw_user_input,
+                expanded,
+                has_inspection_tool_call=state.has_inspection_tool_call,
+                latest_tokens=latest_tokens,
             ),
         ]
         if not soft_dialogue_skip:

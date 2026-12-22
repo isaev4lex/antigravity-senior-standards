@@ -94,6 +94,7 @@ class FactualPrecisionPolicy:
         transcript_path: str = "",
         *,
         has_inspection_tool_call: bool = False,
+        latest_tokens: int = 0,
     ) -> str | None:
         if not raw_user_input:
             return None
@@ -103,12 +104,16 @@ class FactualPrecisionPolicy:
 
         is_formal = bool(FORMAL_DOC_OPT_IN_RE.search(raw_user_input))
         is_challenged = bool(FACTUAL_OR_MEMORY_CHALLENGE_RE.search(raw_user_input))
-        user_corpus, has_checkpoint, has_external_sources = cls._inspect_transcript_history(
+        user_corpus, has_checkpoint, has_external_sources, has_post_cp_tools = cls._inspect_transcript_history(
             raw_user_input, transcript_path
         )
 
         if not has_inspection_tool_call and len(final_reply) >= 280 and has_external_sources:
-            if is_challenged or (is_formal and has_checkpoint):
+            already_loaded_high_ctx = has_post_cp_tools and latest_tokens >= 300000
+            needs_reread = (is_challenged and not already_loaded_high_ctx) or (
+                is_formal and has_checkpoint and not has_post_cp_tools
+            )
+            if needs_reread:
                 return (
                     "SENIOR-STANDARDS POST-COMPACTION SOURCE RE-VERIFICATION GATE: You drafted or revised a "
                     "high-stakes or factually challenged text from memory with ZERO primary-source inspection "
@@ -163,17 +168,20 @@ class FactualPrecisionPolicy:
         )
 
     @staticmethod
-    def _inspect_transcript_history(raw_user_input: str, transcript_path: str) -> tuple[str, bool, bool]:
+    def _inspect_transcript_history(
+        raw_user_input: str, transcript_path: str
+    ) -> tuple[str, bool, bool, bool]:
         chunks = [raw_user_input]
         has_checkpoint = False
         has_prior_tools = False
+        has_post_cp_tools = False
         mentions_sources = bool(FILE_OR_HISTORY_REF_RE.search(raw_user_input))
         if not transcript_path:
-            return (raw_user_input, False, True)
+            return (raw_user_input, False, True, False)
         expanded = os.path.expanduser(transcript_path)
         try:
             if not os.path.isfile(expanded) or os.path.islink(expanded):
-                return (raw_user_input, False, True)
+                return (raw_user_input, False, True, False)
             size = os.path.getsize(expanded)
             with open(expanded, "rb") as fh:
                 if size > MAX_USER_HISTORY_WINDOW_BYTES:
@@ -187,7 +195,9 @@ class FactualPrecisionPolicy:
                 raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
             recent_user_msgs: list[str] = []
             seen_prior_turn_tool = False
+            seen_post_cp_turn_tool = False
             pending_turn_tool = False
+            pending_post_cp_tool = False
             for raw in raw_lines:
                 s = raw.strip()
                 if not s:
@@ -201,17 +211,23 @@ class FactualPrecisionPolicy:
                     if stype == "CHECKPOINT":
                         has_checkpoint = True
                         recent_user_msgs.clear()
+                        seen_post_cp_turn_tool = False
+                        pending_post_cp_tool = False
                     elif is_user_turn_boundary(obj):
                         if pending_turn_tool:
                             seen_prior_turn_tool = True
+                        if pending_post_cp_tool:
+                            seen_post_cp_turn_tool = True
                         recent_user_msgs.append(str(obj.get("content") or ""))
                     elif stype == "PLANNER_RESPONSE" and (
                         obj.get("tool_calls") or "tool_calls" in (obj.get("truncated_fields") or ())
                     ):
                         pending_turn_tool = True
+                        pending_post_cp_tool = True
             has_prior_tools = has_prior_tools or seen_prior_turn_tool
+            has_post_cp_tools = seen_post_cp_turn_tool
             chunks.extend(recent_user_msgs[-8:])
         except OSError:
             pass
         has_sources = has_checkpoint or has_prior_tools or mentions_sources
-        return ("\n".join(chunks), has_checkpoint, has_sources)
+        return ("\n".join(chunks), has_checkpoint, has_sources, has_post_cp_tools)

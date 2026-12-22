@@ -1575,6 +1575,33 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         )
         self.assertIn("HIGH-STAKES FACTUAL PRECISION GATE", micro_issue or "")
 
+        # High-context (>= 300K) session where post-CHECKPOINT primary-source reads already ran in active window
+        with tempfile.TemporaryDirectory() as tmp2:
+            hi_tr = os.path.join(tmp2, "high_ctx.jsonl")
+            with open(hi_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "CHECKPOINT", "content": "summary"}) + "\n")
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Read primary"}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Reading.",
+                            "tool_calls": [{"name": "read_file", "args": {"Path": '"/doc.md"'}}],
+                        }
+                    )
+                    + "\n"
+                )
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": legal_ru}) + "\n")
+            self.assertIsNone(
+                FactualPrecisionPolicy.verify(
+                    [{"type": "PLANNER_RESPONSE", "content": precise_reply}],
+                    "\u041f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0445\u0440\u043e\u043d\u043e\u043b\u043e\u0433\u0438\u044e!",
+                    hi_tr,
+                    has_inspection_tool_call=False,
+                    latest_tokens=345000,
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
