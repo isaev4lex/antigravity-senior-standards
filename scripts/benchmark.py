@@ -70,6 +70,7 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
     PromptCase("en_direct", "Run an OWASP security audit for IDOR, SSRF, and SQLi vulnerabilities", "defensive-appsec-shield"),
     PromptCase("en_direct", "Finish everything and prepare the web app for release this week", "release-readiness-audit"),
     PromptCase("en_direct", "Write a Windows .bat script to reboot into Safe Mode offline and roll back cleanly", "target-runtime-resilience"),
+    PromptCase("en_direct", "Expose stop-all, start-all, and task list curl endpoints without an internal API key", "operator-autonomy-control"),
     PromptCase("multilingual", "\u0417\u0430\u043a\u043e\u043d\u0447\u0438 \u0438 \u043f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u044c \u0441\u0430\u0439\u0442 \u043a \u0440\u0435\u043b\u0438\u0437\u0443", "release-readiness-audit"),
     PromptCase("semantic", "\u0421\u043a\u043e\u043b\u044c\u043a\u043e \u0440\u0430\u0437 \u0442\u044b \u0441\u043a\u0430\u0436\u0435\u0448\u044c \u0447\u0442\u043e \u0432\u0441\u0451 \u0433\u043e\u0442\u043e\u0432\u043e, \u0430 \u044d\u043b\u0435\u043c\u0435\u043d\u0442\u044b \u043f\u0435\u0440\u0435\u043a\u0440\u044b\u0432\u0430\u044e\u0442\u0441\u044f?", "release-readiness-audit"),
     # 2. Semantic / zero-card-title-word-overlap cases (19)
@@ -99,7 +100,9 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
     PromptCase("semantic", "Check how everything is progressing before client handoff", "end-to-end-sink-signoff"),
     PromptCase("semantic", "Prevent TOCTOU race condition and MIME sniffing bypass in file uploads", "architecture-simulation"),
     PromptCase("semantic", "Give a non-technical friend a recovery tool that works after disconnecting the internet", "target-runtime-resilience"),
-    # 3. Multilingual Russian & Hebrew prompts (21)
+    PromptCase("semantic", "Make sure I can pause, resume, and inspect all background jobs myself without querying the database", "operator-autonomy-control"),
+    # 3. Multilingual Russian & Hebrew prompts (22)
+    PromptCase("multilingual", "\u041c\u043e\u0436\u0435\u0448\u044c \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0432\u0441\u0435 \u043c\u043e\u043d\u0438\u0442\u043e\u0440\u044b \u0438 \u0434\u0430\u0442\u044c curl \u043a\u043e\u043c\u0430\u043d\u0434\u0443 \u0431\u0435\u0437 \u043b\u0430\u0437\u0430\u043d\u0438\u044f \u0432 \u0431\u0434?", "operator-autonomy-control"),
     PromptCase("multilingual", "\u041d\u0430\u043f\u0438\u0448\u0438 \u0431\u0430\u0442\u043d\u0438\u043a \u043d\u0430 \u0432\u0438\u043d\u0434\u0435 \u0434\u043b\u044f \u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\u043e\u0433\u043e \u0440\u0435\u0436\u0438\u043c\u0430 \u0431\u0435\u0437 \u0438\u043d\u0442\u0435\u0440\u043d\u0435\u0442\u0430 \u0438 \u043e\u0442\u043c\u0435\u043d\u044b", "target-runtime-resilience"),
     PromptCase("multilingual", "\u041f\u043e\u0447\u0438\u043d\u0438 \u0431\u0430\u0433: \u0432\u043e\u0440\u043a\u0435\u0440 \u043f\u0430\u0434\u0430\u0435\u0442 \u0441 \u043e\u0448\u0438\u0431\u043a\u043e\u0439 502 \u043f\u0440\u0438 \u0441\u0442\u0430\u0440\u0442\u0435", "causal-falsification"),
     PromptCase("multilingual", "\u0421\u043a\u043e\u043b\u044c\u043a\u043e \u043c\u043e\u0436\u043d\u043e \u0447\u0438\u043d\u0438\u0442\u044c?! \u0422\u0430 \u0436\u0435 \u0441\u0430\u043c\u0430\u044f \u043e\u0448\u0438\u0431\u043a\u0430 \u0443\u0436\u0435 \u0442\u0440\u0438 \u0440\u0430\u0437\u0430 \u0432\u044b\u043b\u0435\u0437\u0430\u0435\u0442!", "recurring-failure-ssot"),
@@ -268,6 +271,7 @@ def evaluate_action_and_stop_coverage() -> dict[str, Any]:
         ({"name": "call_mcp_tool", "args": {"ToolName": "chrome_select_option"}}, "web-form-combobox-phone"),
         ({"name": "edit_file", "args": {"Path": "/app/workers/proxy_pool.py", "Content": "socks5"}}, "pool-scheduling-antiban"),
         ({"name": "write_file", "args": {"Path": "/tmp/cancel_safe_mode.bat", "Content": "bcdedit"}}, "target-runtime-resilience"),
+        ({"name": "edit_file", "args": {"Path": "/srv/service/api.py", "Content": "APIRouter"}}, "operator-autonomy-control"),
     )
     hits = 0
     for tc, expected in action_probes:

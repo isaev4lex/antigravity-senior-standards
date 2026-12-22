@@ -42,6 +42,8 @@ class GuardDispatcher:
         ("POST-SUBMIT VERIFICATION GATE", "web-form-combobox-phone"),
         ("HUMAN VOICE GATE", "human-chat-voice"),
         ("TARGET RUNTIME RESILIENCE GATE", "target-runtime-resilience"),
+        ("OPERATOR AUTONOMY", "operator-autonomy-control"),
+        ("EVIDENCE-BEFORE-VERDICT GATE", "end-to-end-sink-signoff"),
     )
 
     @classmethod

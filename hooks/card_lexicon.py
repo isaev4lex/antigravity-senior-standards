@@ -253,6 +253,24 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"\u05de\u05e6\u05d1\s+\u05d1\u05d8\u05d5\u05d7)",
         re.IGNORECASE,
     ),
+    "operator_autonomy_control": re.compile(
+        r"(?:\b(?:stop[- ]all|start[- ]all|pause[- ]all|resume[- ]all|"
+        r"(?:stop|pause|freeze|resume|restart|list)\s+(?:all\s+)?(?:the\s+)?(?:monitors?|tasks?|workers?|watchers?|queues?|pipelines?)|"
+        r"curl\s+commands?\s+to\s+(?:start|stop|pause|resume|list|manage)|"
+        r"operate\s+(?:it\s+)?without\s+(?:you|ai|touching\s+(?:the\s+)?db)|"
+        r"without\s+(?:touching|querying)\s+(?:the\s+)?(?:db|database)|"
+        r"unrequested\s+api[- ]?key|remove\s+(?:the\s+)?(?:x-)?api[- ]?key|not\s+in\s+(?:the\s+)?documentation)\b|"
+        r"\b(?:\u043e\u0441\u0442\u0430\u043d\u043e\u0432\w*|\u043f\u0440\u0438\u043e\u0441\u0442\u0430\u043d\u043e\u0432\w*|\u0437\u0430\u043c\u043e\u0440\u043e\u0437\w*|\u0432\u043e\u0437\u043e\u0431\u043d\u043e\u0432\w*)"
+        r"[^\n.!?]{0,45}\b(?:\u043c\u043e\u043d\u0438\u0442\u043e\u0440\w*|\u0442\u0430\u0441\u043a\w*|\u0437\u0430\u0434\u0430\u0447\w*|\u0432\u043e\u0440\u043a\u0435\u0440\w*)\b|"
+        r"\b\u0434\u0430\u0439\s+\u043a\u043e\u043c\u0430\u043d\u0434\w*\b[^\n.!?]{0,55}\b(?:\u0437\u0430\u043f\u0443\u0441\u0442\w*|\u043e\u0441\u0442\u0430\u043d\u043e\u0432\w*|curl)\b|"
+        r"\b\u0441\u043f\u0438\u0441\u043e\u043a\s+\u0432\u0441\u0435\u0445\s+(?:\u0442\u0430\u0441\u043a\w*|\u0437\u0430\u0434\u0430\u0447\w*)\b|"
+        r"\b(?:\u0441\u0430\u043c\s+)?\u0431\u0435\u0437\s+\u0442\u0435\u0431\u044f\s+(?:\u043c\u043e\u0433\s+)?(?:\u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c|\u0441\u043f\u0440\u0430\u0432\w*|\u0443\u043f\u0440\u0430\u0432\w*)\b|"
+        r"\b\u0431\u0435\u0437\s+\u043b\u0430\u0437\u0430\u043d\w*\s+\u0432\s+\u0431\u0434\b|"
+        r"\b\u043d\u0435\s+\u0434\u0435\u043b\u0430\u0439\s+(?:[^\n.!?]{0,20}\s+)?\u0430\u043f\u0438[- ]?\u043a\u043b\u044e\u0447\b|"
+        r"\b\u043d\u0435\s+\u043d\u0430\u0448[\u0435\u0451]\u043b\s+(?:[^\n.!?]{0,25}\s+)?\u0432\s+\u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442\u0430\u0446\w*\b|"
+        r"\u05dc\u05e2\u05e6\u05d5\u05e8\s+\u05d0\u05ea\s+\u05db\u05dc\s+\u05d4\u05de\u05e9\u05d9\u05de\u05d5\u05ea)",
+        re.IGNORECASE,
+    ),
 }
 
 # Cross-encoder style pairwise concept interaction boosts: (concept_a, concept_b, target_card_id, boost)

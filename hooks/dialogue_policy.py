@@ -479,6 +479,70 @@ class DialoguePolicy:
             )
         return None
 
+    LEAD_EVIDENCE_SPLIT_RE = re.compile(
+        r"\n(?:\s*\n|\s*(?:#{1,6}\s+|\d+[.)]\s+|[-*+]\s+))",
+        re.MULTILINE,
+    )
+    STRUCTURED_EVIDENCE_LINE_RE = re.compile(
+        r"^\s*(?:#{1,6}\s+\S|\d+[.)]\s+\S|[-*+]\s+\S|\|\s*\S)",
+        re.MULTILINE,
+    )
+    PREMATURE_ALL_OK_VERDICT_RE = re.compile(
+        r"(?:"
+        r"\b\u0432\u0441[\u0435\u0451]\s+(?:[\u0430-\u044f\u0451-]+\s+){0,2}"
+        r"(?:\u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442|\u0438\u0434[\u0435\u0451]\u0442|\u043a\u0440\u0443\u0442\u0438\u0442\u0441\u044f|\u0444\u0443\u043d\u043a\u0446\u0438\u043e\u043d\u0438\u0440\u0443\u0435\u0442)\s+"
+        r"(?:\u0438\u0434\u0435\u0430\u043b\u044c\u043d\u043e|\u043e\u0442\u043b\u0438\u0447\u043d\u043e|\u0448\u0442\u0430\u0442\u043d\u043e|\u0441\u0442\u0430\u0431\u0438\u043b\u044c\u043d\u043e|"
+        r"\u043a\u0430\u043a\s+\u043d\u0430\u0434\u043e|\u043a\u0430\u043a\u0447\u0430\u0441\u044b|\u043a\u0430\u043a\s+\u0447\u0430\u0441\u044b|\u0431\u0435\u0437\s+\u043e\u0448\u0438\u0431\u043e\u043a|\u0447\u0438\u0441\u0442\u043e|\u043e\u043a\u0435\u0439|\u043e\u043a)\b|"
+        r"\b\u0432\u0441[\u0435\u0451]\s+(?:\u0438\u0434\u0435\u0430\u043b\u044c\u043d\u043e|\u043e\u0442\u043b\u0438\u0447\u043d\u043e|\u043e\u043a\u0435\u0439|\u043e\u043a|"
+        r"\u0432\s+(?:\u043f\u043e\u043b\u043d\u043e\u043c\s+)?\u043f\u043e\u0440\u044f\u0434\u043a\u0435|\u0441\u0442\u0430\u0431\u0438\u043b\u044c\u043d\u043e|\u0437\u0435\u043b[\u0435\u0451]\u043d\u043e\u0435)\b|"
+        r"\b(?:\u043c\u043e\u0436\u0435\u0448\u044c|\u043c\u043e\u0436\u043d\u043e)\s+(?:\u0441\u043f\u043e\u043a\u043e\u0439\u043d\u043e\s+|\u0441\u043c\u0435\u043b\u043e\s+)?"
+        r"(?:\u043e\u0442\u0447\u0438\u0442\u044b\u0432\u0430\u0442\u044c\u0441\u044f|\u0441\u0434\u0430\u0432\u0430\u0442\u044c|\u0440\u0435\u043b\u0438\u0437\u0438\u0442\u044c|\u0432\u044b\u043a\u0430\u0442\u044b\u0432\u0430\u0442\u044c)\b|"
+        r"\b\u043f\u043e\u043b\u043d\u043e\u0441\u0442\u044c\u044e\s+(?:\u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\u043e|\u0441\u0442\u0430\u0431\u0438\u043b\u044c\u043d\u043e|\u0438\u0441\u043f\u0440\u0430\u0432\u043d\u043e|\u0433\u043e\u0442\u043e\u0432\u043e\s+\u043a\s+\u0440\u0435\u043b\u0438\u0437\u0443)\b|"
+        r"\beverything\s+(?:is\s+)?(?:working|running|operating|functioning)\s+"
+        r"(?:perfectly|cleanly|smoothly|properly|fine|great|normally|as\s+expected)\b|"
+        r"\b(?:everything\s+is|all\s+is)\s+(?:good|ok|okay|green|healthy|in\s+order|working)\b|"
+        r"\b(?:you\s+can|safe\s+to|ready\s+to|good\s+to)\s+(?:safely\s+|confidently\s+)?"
+        r"(?:sign\s+off|report|ship|release|hand\s+off|go\s+live)\b"
+        r")",
+        re.IGNORECASE,
+    )
+    LEAD_NEGATION_OR_CAVEAT_RE = re.compile(
+        r"\b(?:\u043d\u0435|\u043d\u0435\u0442|\u043f\u043e\u043a\u0430|\u0440\u0430\u043d\u043e|\u043d\u043e|\u043e\u0434\u043d\u0430\u043a\u043e|\u043a\u0440\u043e\u043c\u0435|"
+        r"\u043e\u0448\u0438\u0431\u043a\w*|\u043f\u0440\u043e\u0431\u043b\u0435\u043c\w*|\u0441\u0431\u043e[\u0439\u0438]|\u0443\u043f\u0430\u043b\w*|\u0441\u043b\u043e\u043c\u0430\u043b\w*|"
+        r"not|isn't|aren't|but|however|except|unless|error\w*|issue\w*|fail\w*|broken)\b",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def verify_evidence_before_verdict(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+        last_text = cls._last_planner_text(turn_steps)
+        if not last_text or len(last_text) < 220:
+            return None
+        prose = FENCED_BLOCK_RE.sub("\n```\n", last_text).strip()
+        if re.match(r"^\s*(?:#{1,6}\s+|\d+[.)]\s+|[-*+]\s+)", prose):
+            return None
+        parts = cls.LEAD_EVIDENCE_SPLIT_RE.split(prose, maxsplit=1)
+        if len(parts) < 2:
+            return None
+        opening_lead = re.sub(r"[*_]+", "", QUOTED_SPAN_RE.sub(" ", parts[0])).strip()
+        following = parts[1].strip()
+        if len(opening_lead) > 420 or len(following) < 140:
+            return None
+        if len(cls.STRUCTURED_EVIDENCE_LINE_RE.findall(following)) < 2 and following.count("\n\n") < 1:
+            return None
+        if cls.LEAD_NEGATION_OR_CAVEAT_RE.search(opening_lead):
+            return None
+        if cls.PREMATURE_ALL_OK_VERDICT_RE.search(opening_lead):
+            return (
+                "SENIOR-STANDARDS EVIDENCE-BEFORE-VERDICT GATE: Your opening paragraph declares an overall "
+                "'everything works / all good / ready to report' conclusion BEFORE presenting the supporting "
+                "evidence sections below it! Top-line verdicts invert inductive proof order (1 -> 2 -> 3) and "
+                "bias autoregressive verification. Rewrite your final reply so concrete verified findings, "
+                "metrics, and component-by-component evidence come FIRST, and place the overall 'everything "
+                "works / all good / ready' conclusion strictly as the FINAL closing line at the very bottom."
+            )
+        return None
+
     @staticmethod
     def check_no_flattery(text: str) -> str | None:
         head = QUOTED_SPAN_RE.sub(" ", text[:160]).lower()

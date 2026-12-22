@@ -75,6 +75,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "codebase_scale_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "conversation_handoff_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "infra_security_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "operator_autonomy_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "root_cause_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "slash_command_router.py"),
             os.path.join(PLUGIN_DIR, "hooks", "stop_gate.py"),
@@ -804,8 +805,8 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         from root_cause_policy import RootCausePolicy
 
         cards = load_all_cards()
-        self.assertEqual(len(cards), 18)
-        self.assertEqual(len({c.card_id for c in cards}), 18)
+        self.assertEqual(len(cards), 19)
+        self.assertEqual(len({c.card_id for c in cards}), 19)
 
         semantic_pairs = (
             ("Our collector gets blocked after fifty requests by login walls", "pool-scheduling-antiban"),
@@ -1362,6 +1363,98 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         self.assertTrue(
             ShellCommandPolicy.evaluate("git commit -m 'Block net session >nul in .bat recovery scripts'").allowed
         )
+
+    def test_operator_autonomy_doc_sync_and_evidence_before_verdict_gates(self) -> None:
+        from card_retriever import CardRetriever, TranscriptWindowContext
+        from operator_autonomy_policy import OperatorAutonomyPolicy
+        from turn_diff_tracker import TurnDiffTracker
+
+        stop_prompt = "\u041c\u043e\u0436\u0435\u0448\u044c \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0432\u0441\u0435 \u043c\u043e\u043d\u0438\u0442\u043e\u0440\u044b? \u0421\u0440\u043e\u0447\u043d\u043e."
+        ranked_ops = [c.card_id for _s, c in CardRetriever.score_cards(stop_prompt, stop_prompt)]
+        self.assertEqual(ranked_ops[0], "operator-autonomy-control")
+
+        mid_api = TranscriptWindowContext(
+            is_fresh_turn_0=False,
+            current_turn_tool_calls=[
+                {"name": "edit_file", "args": {"Path": "/srv/service/app/api.py", "Replacement": "@app.post('/tasks/stop-all')"}}
+            ],
+        )
+        self.assertIn(
+            "operator-autonomy-control",
+            [c.card_id for c in CardRetriever.match_action_triggered_cards(mid_api)],
+        )
+
+        # 1. Raw DB surgery without self-service curl/CLI commands is blocked; with curl commands is allowed
+        raw_db_steps = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Freezing tasks.",
+                "tool_calls": [
+                    {
+                        "name": "run_command",
+                        "args": {"CommandLine": "docker exec worker-app python3 -c \"db.tasks.update_many({}, {'$set': {'active': False}})\""},
+                    }
+                ],
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Stopped all 400 tasks. Snapshot saved in tasks_backup_table.",
+            },
+        ]
+        ops_issue = OperatorAutonomyPolicy.verify(raw_db_steps, TurnDiffTracker(), stop_prompt)
+        self.assertIn("OPERATOR AUTONOMY GATE", ops_issue or "")
+
+        with_curl_steps = raw_db_steps[:-1] + [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Stopped all 400 tasks.\n- Stop: `curl -s -X POST http://127.0.0.1:8080/tasks/stop-all`\n- Start: `curl -s -X POST http://127.0.0.1:8080/tasks/start-all`",
+            }
+        ]
+        self.assertIsNone(OperatorAutonomyPolicy.verify(with_curl_steps, TurnDiffTracker(), stop_prompt))
+
+        # 2. Adding a new HTTP route without updating existing project API docs is blocked until docs are updated
+        gemini_root = os.path.expanduser("~/.gemini")
+        with tempfile.TemporaryDirectory(dir=gemini_root) as proj:
+            docs_dir = os.path.join(proj, "docs")
+            os.makedirs(docs_dir, exist_ok=True)
+            doc_file = os.path.join(docs_dir, "api.md")
+            with open(doc_file, "w", encoding="utf-8") as fh:
+                fh.write("# Service API\n\n```bash\ncurl -s http://127.0.0.1:8080/tasks\n```\n")
+            api_file = os.path.join(proj, "api.py")
+            old_api = "@app.get('/tasks')\ndef list_tasks():\n    return []\n"
+            new_api = old_api + "\n@app.post('/tasks/stop-all')\ndef stop_all():\n    return {'ok': True}\n"
+            with open(api_file, "w", encoding="utf-8") as fh:
+                fh.write(new_api)
+
+            tracker = TurnDiffTracker()
+            tracker.record_file_tool("edit_file", api_file, {"Target": old_api, "Replacement": new_api})
+            route_steps = [{"type": "PLANNER_RESPONSE", "content": "Added /tasks/stop-all endpoint."}]
+            doc_issue = OperatorAutonomyPolicy.verify(route_steps, tracker, "Add bulk stop endpoint")
+            self.assertIn("OPERATOR AUTONOMY & DOC SYNC GATE", doc_issue or "")
+
+            tracker.record_file_tool("edit_file", doc_file, {"Target": "/tasks", "Replacement": "/tasks\ncurl -X POST /tasks/stop-all"})
+            self.assertIsNone(OperatorAutonomyPolicy.verify(route_steps, tracker, "Add bulk stop endpoint"))
+
+        # 3. Premature top-line "everything works / safe to report" before evidence sections is blocked (1 -> 2 -> 3 enforced)
+        premature_ru = (
+            "\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u043b \u0432\u0441\u044e \u0446\u0435\u043f\u043e\u0447\u043a\u0443 - "
+            "**\u043c\u043e\u0436\u0435\u0448\u044c \u0441\u043f\u043e\u043a\u043e\u0439\u043d\u043e "
+            "\u043e\u0442\u0447\u0438\u0442\u044b\u0432\u0430\u0442\u044c\u0441\u044f, \u0432\u0441\u0451 "
+            "\u0438\u0434\u0451\u0442 \u0438\u0434\u0435\u0430\u043b\u044c\u043d\u043e.**\n\n"
+            "### 1. Database\n- New records: 715, empty: 0, errors: 0.\n- All writers verified healthy.\n\n"
+            "### 2. Worker\n- Queue depth: 0, restarts: 0, latency nominal.\n"
+        )
+        ev_issue = DialoguePolicy.verify_evidence_before_verdict([{"type": "PLANNER_RESPONSE", "content": premature_ru}])
+        self.assertIn("EVIDENCE-BEFORE-VERDICT GATE", ev_issue or "")
+
+        inductive_ok = (
+            "### 1. Database\n- New records: 715, empty: 0, errors: 0.\n- All writers verified healthy.\n\n"
+            "### 2. Worker\n- Queue depth: 0, restarts: 0, latency nominal.\n\n"
+            "\u0412\u0441\u044f \u0446\u0435\u043f\u043e\u0447\u043a\u0430 \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442 "
+            "\u0438\u0434\u0435\u0430\u043b\u044c\u043d\u043e - \u043c\u043e\u0436\u0435\u0448\u044c "
+            "\u0441\u043f\u043e\u043a\u043e\u0439\u043d\u043e \u043e\u0442\u0447\u0438\u0442\u044b\u0432\u0430\u0442\u044c\u0441\u044f."
+        )
+        self.assertIsNone(DialoguePolicy.verify_evidence_before_verdict([{"type": "PLANNER_RESPONSE", "content": inductive_ok}]))
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from dialogue_policy import DialoguePolicy
 from evidence_coverage_policy import EvidenceCoveragePolicy
 from hallucination_guard import CitationLinkVerifier
 from infra_security_policy import InfraSecurityPolicy
+from operator_autonomy_policy import OperatorAutonomyPolicy
 from models import (
     has_completed_workflow_finish,
     is_background_worker_agent,
@@ -161,10 +162,12 @@ class TurnCompletionGate:
         checks = [
             None if is_worker else BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(turn_steps, raw_user_input),
             None if is_worker else DialoguePolicy.verify_pending_user_action_visible(turn_steps),
+            None if is_worker else OperatorAutonomyPolicy.verify(turn_steps, state.diff_tracker, raw_user_input),
         ]
         if not soft_dialogue_skip:
             checks.extend((
                 DialoguePolicy.verify_last_response_no_flattery(turn_steps),
+                DialoguePolicy.verify_evidence_before_verdict(turn_steps),
                 DialoguePolicy.verify_disruptive_command_warnings(turn_steps),
                 DialoguePolicy.verify_human_message_drafts(turn_steps, raw_user_input),
                 DialoguePolicy.verify_explanation_clarity(turn_steps),

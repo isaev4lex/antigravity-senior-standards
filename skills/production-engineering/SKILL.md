@@ -27,9 +27,12 @@ Match engineering depth **strictly to the touched subsystem** so tasks finish fa
      - *Conjunctive Scoping, Keep-Data Provenance & All-Channel Self-Recovery:* Scope locks by exact `(host/version AND artifact_digest)` (never `OR` across shared image names onto already-upgraded hosts); pass monotonic pre-upgrade watermarks (`prev_max_id` / cutoff) so keep-data SQLite/log history never poisons new builds; detect recovery across panel updates, external vendor CLI scripts, AND in-place host file rotations (`stat mtime`/digest).
      - *Mandatory Adversarial Audit & 6-Case FP/FN Matrix:* Invoke `principal-auditor` (`Model="inherit"`) on modified guard modules and test expired-not-in-CRL, suspended/untrusted/empty-config, post-update timeout/0-cert stays locked, keep-data upgrade clean, rolling-upgrade isolation, and in-place rotation recovery.
    - Ship broker/socket timeout guards (`socket_timeout` > poll interval like `1s` `BRPOP`, `<` worker timeout) or startup checks inside the reusable module itself rather than only in example `settings.py`.
-4. **Zero-Data-Loss Upgrade & State Continuity:**
+4. **Human-Autonomous Day-2 Control Plane, Boundary-Matched Auth & Synced Docs:**
+   - Every daemon, scheduler, monitor, or worker pipeline MUST be 100% operable by a human without AI assistance, `docker exec`, or raw DB mutations: expose clean, idempotent HTTP/CLI/UI controls for full task/job inventory (`list` + active/stopped counts), single & bulk `stop`/`pause` (cleanly freezing downstream queues), `start`/`resume`, and `health`/`status`.
+   - Enforce strict auth/RLS on public or multi-tenant boundaries, and never invent unrequested `X-API-Key` hurdles on private localhost/internal-LAN operator tools. Sync canonical project docs (`README.md`, `docs/*`, internal wiki) in the same turn with runnable, zero-placeholder copy-paste `curl`/CLI commands.
+5. **Zero-Data-Loss Upgrade & State Continuity:**
    - Preserve existing user data, credentials, active sessions, and in-flight work across upgrades/restarts.
-5. **Lifecycle Closure: Cleanup & Deprecation Lock:**
+6. **Lifecycle Closure: Cleanup & Deprecation Lock:**
    - Prune unreferenced obsolete artifacts once the new version is healthy, block new instances on deprecated versions, keep temp `venv`/test DBs in scratchpad, and remove any stray artifacts (`db.sqlite3`, temp probes) before finishing.
-6. **Targeted Resilience Tests, Deploy & Live Check:**
-   - Run **targeted** unit/concurrency/security tests for the modified modules only (never unscoped full-monolith suites), deploy, and verify live health in seconds.
+7. **Targeted Resilience Tests, Deploy & Live Check (Evidence First, Verdict Last):**
+   - Run **targeted** unit/concurrency/security tests for the modified modules only (never unscoped full-monolith suites), deploy, verify live health, report verified metrics + self-service operator commands FIRST, and place any `"all checks green"` verdict strictly at the very end.
