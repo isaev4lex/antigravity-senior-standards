@@ -201,9 +201,14 @@ def norm_non_temp_path(path: str) -> str:
     if not path:
         return ""
     norm = os.path.abspath(os.path.expanduser(path)).replace("\\", "/").lower()
-    for marker in ("/tmp/", "/private/tmp/", "/appdata/local/temp/", "/scratch/", "/.system_generated/"):
+    for marker in ("/scratch/", "/.system_generated/"):
         if marker in norm:
             return ""
+    home_prefix = os.path.abspath(os.path.expanduser("~")).replace("\\", "/").lower().rstrip("/") + "/"
+    if not norm.startswith(home_prefix):
+        for marker in ("/tmp/", "/private/tmp/", "/appdata/local/temp/"):
+            if marker in norm:
+                return ""
     return norm
 
 

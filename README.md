@@ -31,7 +31,7 @@ flowchart TD
 
 Reproduce locally with `python3 scripts/benchmark.py --check` (`95` labeled prompts: `81` positive across EN/RU/HE, zero-keyword-overlap semantic phrasing, and context-dependent short follow-ups + `14` brittle-keyword traps such as `"continue"`, `"resume"`, `"search"`, `"all"`, `"agent"`, translations, and cold-email questions):
 
-| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v6.0.4` (4-Layer Progressive Cards) | Delta |
+| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v6.0.5` (4-Layer Progressive Cards) | Delta |
 | :--- | :---: | :---: | :---: |
 | Always-on `rules/AGENTS.md` | `23,730 B` (`~6,164` tok) | `5,956 B` (`~1,547` tok) | **-74.9%** |
 | End-of-chat rule tokens (`20-turn` Trivial Q&A) | `~15,240` tok | `~1,547` tok | **-89.8%** |
