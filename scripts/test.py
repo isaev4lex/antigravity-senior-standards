@@ -80,7 +80,7 @@ def main() -> None:
     _verify_entry_point_roundtrip()
 
     if not installed_only:
-        print("==> Running 95-prompt retrieval, trap, latency & 20-turn token benchmark...")
+        print("==> Running 99-prompt retrieval, trap, latency & 20-turn token benchmark...")
         bench_proc = subprocess.run(
             [sys.executable, os.path.join(SCRIPTS_DIR, "benchmark.py"), "--check"],
             cwd=REPO_ROOT,

@@ -123,8 +123,9 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"false\s+negatives?|updateguard|integrity\s+(?:guard|lock\w*|fail\w*|check|sweep)|"
         r"(?:shut\s+down|disabled?|blocked?|locked?)\s+(?:every\s+|all\s+)?healthy)\b|"
         r"\b(?:\u043b\u043e\u0436\u043d\w+\s+\u0441\u0440\u0430\u0431\u0430\u0442\w*|\u0444\u043e\u043b\u0441\s+\u043f\u043e\u0437\u0438\u0442\u0438\u0432\w*|"
-        r"\u0431\u0435\u0437\s+\u0443\u043f\u0443\u0449\u0435\u043d\w*|\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\w*|"
-        r"\u043d\u0435\s+\u0431\u043b\u043e\u043a\u0438\u0440\u0443\u0435\u0442|\u0440\u0430\u0437\u0431\u043b\u043e\u043a\u0438\u0440\w*|"
+        r"\u0431\u0435\u0437\s+\u0443\u043f\u0443\u0449\u0435\u043d\w*|"
+        r"(?:\u0441\u0438\u0441\u0442\u0435\u043c\w*|\u0433\u0430\u0440\u0434\w*|\u0441\u0435\u0440\u0442\u0438\u0444\u0438\u043a\w*|\u0438\u043d\u0442\u0435\u0433\u0440\u0438\u0442\u0438)\s+[^\n.!?]{0,30}(?:\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\w*|\u043d\u0435\s+\u0431\u043b\u043e\u043a\u0438\u0440\u0443\u0435\u0442)|"
+        r"(?:\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\w*|\u043d\u0435\s+\u0431\u043b\u043e\u043a\u0438\u0440\u0443\u0435\u0442)\s+(?:[^\n.!?]{0,25}\s+)?(?:\u0437\u0434\u043e\u0440\u043e\u0432\w+|\u0443\u0441\u0442\u0440\u043e\u0439\u0441\u0442\u0432\w*|\u0443\u0437\u043b\w+|\u043d\u043e\u0434\w*|\u0431\u043e\u0440\u0434\w*)|"
         r"\u0438\u043d\u0442\u0435\u0433\u0440\u0438\u0442\u0438|\u043a\u0430\u0440\u0430\u043d\u0442\u0438\u043d\w*)\b)",
         re.IGNORECASE,
     ),
@@ -269,6 +270,20 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"\b\u043d\u0435\s+\u0434\u0435\u043b\u0430\u0439\s+(?:[^\n.!?]{0,20}\s+)?\u0430\u043f\u0438[- ]?\u043a\u043b\u044e\u0447\b|"
         r"\b\u043d\u0435\s+\u043d\u0430\u0448[\u0435\u0451]\u043b\s+(?:[^\n.!?]{0,25}\s+)?\u0432\s+\u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442\u0430\u0446\w*\b|"
         r"\u05dc\u05e2\u05e6\u05d5\u05e8\s+\u05d0\u05ea\s+\u05db\u05dc\s+\u05d4\u05de\u05e9\u05d9\u05de\u05d5\u05ea)",
+        re.IGNORECASE,
+    ),
+    "high_stakes_factual_claim": re.compile(
+        r"(?:\b(?:formal\s+(?:complaint|rebuttal|response|appeal|demand|filing|letter)|"
+        r"legal\s+(?:complaint|rebuttal|response|notice|contract|filing|letter|claim)|"
+        r"demand\s+letter|ombudsman|regulator\w*|banking\s+supervision|compliance\s+(?:disclosure|filing|response)|"
+        r"incident\s+postmortem|official\s+(?:complaint|appeal|rebuttal|filing)|"
+        r"(?:lawyer|attorney|legal\s+counsel)\b[^\n.!?]{0,60}\b(?:reply|respond|letter|claim|wrote))|"
+        r"\b(?:\u0436\u0430\u043b\u043e\u0431\w*|\u043f\u0440\u0435\u0442\u0435\u043d\u0437\w*|\u043e\u043c\u0431\u0443\u0434\u0441\u043c\u0435\u043d\w*|"
+        r"\u0440\u0435\u0433\u0443\u043b\u044f\u0442\u043e\u0440\w*|\u0434\u043e\u0441\u0443\u0434\u0435\u0431\u043d\w*|\u0438\u0441\u043a\u043e\u0432\w*|"
+        r"\u044e\u0440\u0438\u0434\u0438\u0447\u0435\u0441\u043a\w+|\u043e\u0444\u0438\u0446\u0438\u0430\u043b\u044c\u043d\w+\s+(?:\u043e\u0442\u0432\u0435\u0442\w*|\u043e\u0431\u0440\u0430\u0449\u0435\u043d\w*|\u043f\u0438\u0441\u044c\u043c\w*))\b|"
+        r"\b(?:\u044e\u0440\u0438\u0441\u0442\w*|\u0430\u0434\u0432\u043e\u043a\u0430\u0442\w*)\b[\s\S]{0,120}?\b(?:\u043f\u0438\u0441\u044c\u043c\w*|\u043e\u0442\u0432\u0435\u0442\w*|\u0437\u0430\u043a\u043e\u043d\w*|\u043d\u0430\u043f\u0438\u0441\u0430\u043b\w*)|"
+        r"\b\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044c\b[^\n.!?]{0,45}\b\u043f\u0438\u0441\u044c\u043c\w*\b|"
+        r"\u05db\u05ea\u05d1\s+\u05ea\u05dc\u05d5\u05e0\u05d4|\u05e0\u05e6\u05d9\u05d1\u05d5\u05ea\s+(?:\u05ea\u05dc\u05d5\u05e0\u05d5\u05ea|\u05e4\u05e0\u05d9\u05d5\u05ea)|\u05de\u05db\u05ea\u05d1\s+\u05d4\u05ea\u05e8\u05d0\u05d4)",
         re.IGNORECASE,
     ),
 }

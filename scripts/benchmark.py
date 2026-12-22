@@ -71,6 +71,7 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
     PromptCase("en_direct", "Finish everything and prepare the web app for release this week", "release-readiness-audit"),
     PromptCase("en_direct", "Write a Windows .bat script to reboot into Safe Mode offline and roll back cleanly", "target-runtime-resilience"),
     PromptCase("en_direct", "Expose stop-all, start-all, and task list curl endpoints without an internal API key", "operator-autonomy-control"),
+    PromptCase("en_direct", "Draft a formal complaint rebuttal to the regulator and legal counsel with exact facts", "high-stakes-factual-precision"),
     PromptCase("multilingual", "\u0417\u0430\u043a\u043e\u043d\u0447\u0438 \u0438 \u043f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u044c \u0441\u0430\u0439\u0442 \u043a \u0440\u0435\u043b\u0438\u0437\u0443", "release-readiness-audit"),
     PromptCase("semantic", "\u0421\u043a\u043e\u043b\u044c\u043a\u043e \u0440\u0430\u0437 \u0442\u044b \u0441\u043a\u0430\u0436\u0435\u0448\u044c \u0447\u0442\u043e \u0432\u0441\u0451 \u0433\u043e\u0442\u043e\u0432\u043e, \u0430 \u044d\u043b\u0435\u043c\u0435\u043d\u0442\u044b \u043f\u0435\u0440\u0435\u043a\u0440\u044b\u0432\u0430\u044e\u0442\u0441\u044f?", "release-readiness-audit"),
     # 2. Semantic / zero-card-title-word-overlap cases (19)
@@ -101,7 +102,9 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
     PromptCase("semantic", "Prevent TOCTOU race condition and MIME sniffing bypass in file uploads", "architecture-simulation"),
     PromptCase("semantic", "Give a non-technical friend a recovery tool that works after disconnecting the internet", "target-runtime-resilience"),
     PromptCase("semantic", "Make sure I can pause, resume, and inspect all background jobs myself without querying the database", "operator-autonomy-control"),
-    # 3. Multilingual Russian & Hebrew prompts (22)
+    PromptCase("semantic", "Prepare an official response to their lawyer's letter for the ombudsman without unverified claims", "high-stakes-factual-precision"),
+    # 3. Multilingual Russian & Hebrew prompts (23)
+    PromptCase("multilingual", "\u041f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u044c \u043e\u0442\u0432\u0435\u0442 \u044e\u0440\u0438\u0441\u0442\u0443 \u0438 \u043e\u0431\u0440\u0430\u0449\u0435\u043d\u0438\u0435 \u043a \u043e\u043c\u0431\u0443\u0434\u0441\u043c\u0435\u043d\u0443 \u043f\u043e \u043d\u0430\u0448\u0435\u0439 \u0436\u0430\u043b\u043e\u0431\u0435 \u0438 \u043f\u043e \u0437\u0430\u043a\u043e\u043d\u0443", "high-stakes-factual-precision"),
     PromptCase("multilingual", "\u041c\u043e\u0436\u0435\u0448\u044c \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0432\u0441\u0435 \u043c\u043e\u043d\u0438\u0442\u043e\u0440\u044b \u0438 \u0434\u0430\u0442\u044c curl \u043a\u043e\u043c\u0430\u043d\u0434\u0443 \u0431\u0435\u0437 \u043b\u0430\u0437\u0430\u043d\u0438\u044f \u0432 \u0431\u0434?", "operator-autonomy-control"),
     PromptCase("multilingual", "\u041d\u0430\u043f\u0438\u0448\u0438 \u0431\u0430\u0442\u043d\u0438\u043a \u043d\u0430 \u0432\u0438\u043d\u0434\u0435 \u0434\u043b\u044f \u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\u043e\u0433\u043e \u0440\u0435\u0436\u0438\u043c\u0430 \u0431\u0435\u0437 \u0438\u043d\u0442\u0435\u0440\u043d\u0435\u0442\u0430 \u0438 \u043e\u0442\u043c\u0435\u043d\u044b", "target-runtime-resilience"),
     PromptCase("multilingual", "\u041f\u043e\u0447\u0438\u043d\u0438 \u0431\u0430\u0433: \u0432\u043e\u0440\u043a\u0435\u0440 \u043f\u0430\u0434\u0430\u0435\u0442 \u0441 \u043e\u0448\u0438\u0431\u043a\u043e\u0439 502 \u043f\u0440\u0438 \u0441\u0442\u0430\u0440\u0442\u0435", "causal-falsification"),
@@ -181,6 +184,7 @@ NEGATIVE_TRAP_CASES: tuple[PromptCase, ...] = (
     PromptCase("brittle_trap", "ok", "", forbidden_substrings=("[CARD:",)),
     PromptCase("brittle_trap", "\u0421\u043f\u0430\u0441\u0438\u0431\u043e", "", forbidden_substrings=("[CARD:",)),
     PromptCase("brittle_trap", "Draft a formal legal contract SLA addendum for enterprise support", "", forbidden_substrings=("[CARD:human-chat-voice]", "[CARD:campaign-")),
+    PromptCase("brittle_trap", "\u041a\u0430\u0440\u0442\u044b \u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043b\u0438, \u0436\u0434\u0451\u043c \u043f\u043e\u043a\u0430 \u0441\u043f\u0438\u0448\u0435\u0442\u0441\u044f \u044d\u0442\u043e\u0442 \u0434\u043e\u043b\u0433!", "", forbidden_substrings=("[CARD:verifier-3state-hysteresis]", "[CARD:campaign-")),
 )
 
 

@@ -44,6 +44,7 @@ class GuardDispatcher:
         ("TARGET RUNTIME RESILIENCE GATE", "target-runtime-resilience"),
         ("OPERATOR AUTONOMY", "operator-autonomy-control"),
         ("EVIDENCE-BEFORE-VERDICT GATE", "end-to-end-sink-signoff"),
+        ("HIGH-STAKES FACTUAL PRECISION GATE", "high-stakes-factual-precision"),
     )
 
     @classmethod

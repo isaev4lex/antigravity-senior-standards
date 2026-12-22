@@ -13,6 +13,7 @@ from campaign_policy import CampaignExecutionPolicy
 from codebase_scale_policy import CodebaseScalePolicy
 from dialogue_policy import DialoguePolicy
 from evidence_coverage_policy import EvidenceCoveragePolicy
+from factual_precision_policy import FactualPrecisionPolicy
 from hallucination_guard import CitationLinkVerifier
 from infra_security_policy import InfraSecurityPolicy
 from operator_autonomy_policy import OperatorAutonomyPolicy
@@ -163,6 +164,7 @@ class TurnCompletionGate:
             None if is_worker else BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(turn_steps, raw_user_input),
             None if is_worker else DialoguePolicy.verify_pending_user_action_visible(turn_steps),
             None if is_worker else OperatorAutonomyPolicy.verify(turn_steps, state.diff_tracker, raw_user_input),
+            None if is_worker else FactualPrecisionPolicy.verify(turn_steps, raw_user_input, expanded),
         ]
         if not soft_dialogue_skip:
             checks.extend((

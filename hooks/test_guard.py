@@ -59,6 +59,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "dialogue_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "human_voice_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "evidence_coverage_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "factual_precision_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "signature_verifier.py"),
             os.path.join(PLUGIN_DIR, "hooks", "hallucination_guard.py"),
             os.path.join(PLUGIN_DIR, "hooks", "shell_policy.py"),
@@ -805,8 +806,8 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         from root_cause_policy import RootCausePolicy
 
         cards = load_all_cards()
-        self.assertEqual(len(cards), 19)
-        self.assertEqual(len({c.card_id for c in cards}), 19)
+        self.assertEqual(len(cards), 20)
+        self.assertEqual(len({c.card_id for c in cards}), 20)
 
         semantic_pairs = (
             ("Our collector gets blocked after fifty requests by login walls", "pool-scheduling-antiban"),
@@ -1455,6 +1456,52 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
             "\u0441\u043f\u043e\u043a\u043e\u0439\u043d\u043e \u043e\u0442\u0447\u0438\u0442\u044b\u0432\u0430\u0442\u044c\u0441\u044f."
         )
         self.assertIsNone(DialoguePolicy.verify_evidence_before_verdict([{"type": "PLANNER_RESPONSE", "content": inductive_ok}]))
+
+    def test_high_stakes_factual_precision_and_non_technical_block_trap_resistance(self) -> None:
+        from factual_precision_policy import FactualPrecisionPolicy
+        from root_cause_policy import RootCausePolicy
+
+        legal_ru = (
+            "\u041f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u044c \u043e\u0442\u0432\u0435\u0442 "
+            "\u044e\u0440\u0438\u0441\u0442\u0443 \u0438 \u043e\u0431\u0440\u0430\u0449\u0435\u043d\u0438\u0435 "
+            "\u043a \u043e\u043c\u0431\u0443\u0434\u0441\u043c\u0435\u043d\u0443 \u0438 "
+            "\u0440\u0435\u0433\u0443\u043b\u044f\u0442\u043e\u0440\u0443 \u043f\u043e \u043d\u0430\u0448\u0435\u0439 "
+            "\u0436\u0430\u043b\u043e\u0431\u0435 (\u0432 \u0442\u0435\u0447\u0435\u043d\u0438\u0435 3 \u0434\u043d\u0435\u0439 "
+            "\u0434\u043e\u043b\u0433 \u043f\u043e\u0433\u0430\u0441\u044f\u0442)."
+        )
+        out_legal = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": legal_ru})
+        msg_legal = out_legal["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("[CARD:high-stakes-factual-precision]", msg_legal)
+        self.assertNotIn("[CARD:human-chat-voice]", msg_legal)
+
+        # Everyday non-technical "cards were blocked" must NEVER misfire X.509 verifier-3state-hysteresis
+        card_blocked_ru = (
+            "\u041a\u0430\u0440\u0442\u044b \u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043b\u0438, "
+            "\u0436\u0434\u0451\u043c \u043f\u043e\u043a\u0430 \u0441\u043f\u0438\u0448\u0435\u0442\u0441\u044f \u044d\u0442\u043e\u0442 \u0434\u043e\u043b\u0433!"
+        )
+        out_card = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": card_blocked_ru})
+        msg_card = out_card["injectSteps"][0]["systemMessage"]["systemMessage"] if out_card.get("injectSteps") else ""
+        self.assertNotIn("[CARD:verifier-3state-hysteresis]", msg_card)
+
+        # Confabulated blanket denial in Russian or Hebrew is blocked on Stop when user never asserted it
+        confab_reply = (
+            "Drafted response (" + ("x" * 260) + "):\n"
+            "\u05d1\u05d7\u05e9\u05d1\u05d5\u05df \u05d0\u05d9\u05df \u05d5\u05dc\u05d0 \u05d4\u05d9\u05d5 \u05e9\u05d5\u05dd \u05d4\u05dc\u05d5\u05d5\u05d0\u05d5\u05ea.\n"
+            "\u041d\u0430 \u0441\u0447\u0451\u0442\u0435 \u043d\u0435\u0442 \u0438 \u043d\u0438\u043a\u043e\u0433\u0434\u0430 "
+            "\u043d\u0435 \u0431\u044b\u043b\u043e \u043d\u0438\u043a\u0430\u043a\u0438\u0445 \u043a\u0440\u0435\u0434\u0438\u0442\u043e\u0432."
+        )
+        fp_issue = FactualPrecisionPolicy.verify([{"type": "PLANNER_RESPONSE", "content": confab_reply}], legal_ru)
+        self.assertIn("HIGH-STAKES FACTUAL PRECISION GATE", fp_issue or "")
+
+        # Precise disambiguated statement passes; user-dictated blanket denial also passes
+        precise_reply = (
+            "Drafted response (" + ("x" * 260) + "): The account carries no bank loan, only a pending card "
+            "settlement request of 99.66 units covered 40x over by the positive checking balance."
+        )
+        self.assertIsNone(FactualPrecisionPolicy.verify([{"type": "PLANNER_RESPONSE", "content": precise_reply}], legal_ru))
+
+        user_explicit_denial = legal_ru + " \u0423 \u043d\u0430\u0441 \u043d\u0435\u0442 \u0438 \u043d\u0438\u043a\u043e\u0433\u0434\u0430 \u043d\u0435 \u0431\u044b\u043b\u043e \u043a\u0440\u0435\u0434\u0438\u0442\u043e\u0432."
+        self.assertIsNone(FactualPrecisionPolicy.verify([{"type": "PLANNER_RESPONSE", "content": confab_reply}], user_explicit_denial))
 
 
 if __name__ == "__main__":
