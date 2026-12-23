@@ -78,15 +78,11 @@ def is_background_worker_agent(raw_user_input: str = "", transcript_path: str = 
     if not transcript_path:
         return False
     expanded = os.path.expanduser(transcript_path)
-    first = _read_first_json_step(expanded)
+    full_path = os.path.join(os.path.dirname(expanded), "transcript_full.jsonl")
+    first = _read_first_json_step(full_path) or _read_first_json_step(expanded)
     if not first:
         return False
     if first.get("type") == "USER_INPUT":
-        if "content" in parse_truncated_fields(first.get("truncated_fields")):
-            full_path = os.path.join(os.path.dirname(expanded), "transcript_full.jsonl")
-            full_first = _read_first_json_step(full_path)
-            if full_first and full_first.get("type") == "USER_INPUT":
-                first = full_first
         return WORKFLOW_FINISH_PROMPT_MARKER in str(first.get("content") or "")
     if first.get("type") == "SYSTEM_MESSAGE":
         return bool(SUBAGENT_SENDER_RE.search(str(first.get("content") or "")))

@@ -37,6 +37,7 @@ class GuardDispatcher:
     STOP_GATE_TO_CARD: tuple[tuple[str, str], ...] = (
         ("VISUAL QA GATE", "ui-preserve-proportions-qa"),
         ("EVIDENCE COVERAGE GATE", "release-readiness-audit"),
+        ("ADVERSARIAL SUBAGENT AUDIT GATE", "autonomous-orchestration"),
         ("CRITICAL GUARD ADVERSARIAL AUDIT GATE", "verifier-3state-hysteresis"),
         ("UI SEARCH EXHAUSTION GATE", "browser-live-verification"),
         ("POST-SUBMIT VERIFICATION GATE", "web-form-combobox-phone"),

@@ -132,11 +132,18 @@ class RootCausePolicy:
         if not last_user or not ctx.is_fresh_turn_0:
             return {}
 
-        vault_block = ""
+        vault_chunks: list[str] = []
+        if not ctx.has_parent_session_vault:
+            p_vault = CompactionMemoryVault.build_parent_session_vault(transcript_path)
+            if p_vault:
+                vault_chunks.append(p_vault)
         if ctx.last_checkpoint_step_idx >= 0 and not ctx.has_vault_for_last_checkpoint:
-            vault_block = CompactionMemoryVault.build_recovery_vault(
+            c_vault = CompactionMemoryVault.build_recovery_vault(
                 transcript_path, ctx.last_checkpoint_step_idx
             )
+            if c_vault:
+                vault_chunks.append(c_vault)
+        vault_block = "\n\n".join(vault_chunks)
 
         if PURE_TRANSLATE_OR_EXPLAIN_RE.search(last_user) or PAUSE_OR_READONLY_PROMPT_RE.search(last_user):
             return cls._wrap_injected_blocks([vault_block]) if vault_block else {}

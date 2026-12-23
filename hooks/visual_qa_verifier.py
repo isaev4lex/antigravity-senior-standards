@@ -7,6 +7,9 @@ import struct
 from typing import Any
 
 from browser_workflow_policy import BrowserWorkflowPolicy
+from models import resolve_tool_path, unwrap_transcript_args
+from root_cause_policy import RootCausePolicy
+from slash_command_router import PURE_TRANSLATE_OR_EXPLAIN_RE
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MIN_DESKTOP_PNG_WIDTH = 1100
@@ -43,7 +46,12 @@ HUMAN_WAIT_OR_BLOCKER_RE = re.compile(
     r"let\s+me\s+know|waiting\s+for\s+your|need(?:s)?\s+your\s+(?:click|approval|confirmation|input|login|password|token)|"
     r"ready\s+when\s+you\s+are|captcha|2fa|otp)\b|"
     r"(?:\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438\w*|\u0443\u0442\u043e\u0447\u043d\u0438\w*|"
-    r"\u0436\u0434\u0443\s+\u0442\u0432\u043e[\u0435\u0451]\w*|\u043d\u0443\u0436(?:\u0435\u043d|\u043d\u0430|\u043d\u043e)\s+\u0442\u0432\u043e\w*|"
+    r"\u0436\u0434\u0443\s+(?:\u0442\u0432\u043e[\u0435\u0451]\w*|\u043e\u0442\u043c\u0430\u0448\u043a\w*|\u043a\u043e\u043c\u0430\u043d\u0434\w*|\u0430\u043f\u0440\u0443\u0432\w*)|"
+    r"\u0434\u0430\u0439\s+(?:\u0437\u043d\u0430\u0442\u044c|\u043e\u0442\u043c\u0430\u0448\u043a\w*|\u043a\u043e\u043c\u0430\u043d\u0434\w*)|"
+    r"\u0441\u043a\u0430\u0436\u0438\b|\u043c\u0430\u044f\u043a\u043d\u0438\w*|"
+    r"\u043f\u043e\u0441\u043b\u0435\s+(?:\u0442\u0432\u043e\u0435\u0433\u043e|\u0432\u0430\u0448\u0435\u0433\u043e|\u0430\u043f\u0440\u0443\u0432\w*|\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043d\w*)|"
+    r"\u043f\u043e\s+(?:\u0442\u0432\u043e\u0435\u0439|\u0432\u0430\u0448\u0435\u0439)\s+\u043a\u043e\u043c\u0430\u043d\u0434\u0435|"
+    r"\u043d\u0443\u0436(?:\u0435\u043d|\u043d\u0430|\u043d\u043e)\s+\u0442\u0432\u043e\w*|"
     r"\u043a\u0430\u043f\u0447\w*|\u0432\u043e\u0439\u0434\u0438\w*\s+\u0432|\u0432\u0432\u0435\u0434\u0438\w*\s+(?:\u043f\u0430\u0440\u043e\u043b\u044c|\u043a\u043e\u0434|\u0442\u043e\u043a\u0435\u043d)|"
     r"\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439|\u043c\u043e\u0436\u0435\u0448\u044c\s+\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0442\u044c)|"
     r"\u05ea\u05d0\u05e9\u05e8|\u05de\u05de\u05ea\u05d9\u05df\s+\u05dc\u05d0\u05d9\u05e9\u05d5\u05e8)",
@@ -78,6 +86,16 @@ RU_ACTION_VERBS = (
     r"\u043a\u043e\u043c\u043c\u0438\u0447\u0443|\u0437\u0430\u043a\u043e\u043c\u043c\u0438\u0447\u0443|"
     r"\u043f\u0443\u0448\u0443|\u0437\u0430\u043f\u0443\u0448\u0443|\u0441\u0442\u0430\u0432\u043b\u044e|\u043f\u043e\u0441\u0442\u0430\u0432\u043b\u044e|"
     r"\u043d\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u044e|\u043d\u0430\u0441\u0442\u0440\u043e\u044e|"
+    r"\u0440\u0430\u0441\u043a\u0440\u044b\u0432\u0430\u044e|\u0440\u0430\u0441\u043a\u0440\u043e\u044e|"
+    r"\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044f\u044e|\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044e|"
+    r"\u043f\u0435\u0440\u0435\u0447\u0438\u0442\u044b\u0432\u0430\u044e|\u043f\u0435\u0440\u0435\u0447\u0438\u0442\u0430\u044e|\u0434\u043e\u0447\u0438\u0442\u044b\u0432\u0430\u044e|\u0434\u043e\u0447\u0438\u0442\u0430\u044e|"
+    r"\u0437\u0430\u0433\u0440\u0443\u0436\u0430\u044e|\u0437\u0430\u0433\u0440\u0443\u0436\u0443|\u0441\u043a\u0430\u0447\u0438\u0432\u0430\u044e|\u0441\u043a\u0430\u0447\u0430\u044e|"
+    r"\u0432\u044b\u043f\u043e\u043b\u043d\u044f\u044e|\u0432\u044b\u043f\u043e\u043b\u043d\u044e|\u0432\u044b\u0437\u044b\u0432\u0430\u044e|\u0432\u044b\u0437\u043e\u0432\u0443|"
+    r"\u043a\u043b\u0438\u043a\u0430\u044e|\u043a\u043b\u0438\u043a\u043d\u0443|\u043d\u0430\u0436\u0438\u043c\u0430\u044e|\u043d\u0430\u0436\u043c\u0443|"
+    r"\u0432\u0432\u043e\u0436\u0443|\u0432\u0432\u0435\u0434\u0443|\u0437\u0430\u043f\u043e\u043b\u043d\u044f\u044e|\u0437\u0430\u043f\u043e\u043b\u043d\u044e|"
+    r"\u043f\u0435\u0440\u0435\u0445\u043e\u0436\u0443|\u043f\u0435\u0440\u0435\u0439\u0434\u0443|\u0437\u0430\u0445\u043e\u0436\u0443|\u0437\u0430\u0439\u0434\u0443|"
+    r"\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u044e|\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0443|\u0437\u0430\u0432\u0435\u0440\u0448\u0430\u044e|\u0437\u0430\u0432\u0435\u0440\u0448\u0443|"
+    r"\u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0430\u044e|\u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0443|\u043e\u0442\u0441\u043e\u0435\u0434\u0438\u043d\u044f\u044e|\u043e\u0442\u0441\u043e\u0435\u0434\u0438\u043d\u044e|"
     r"\u043d\u0430\u0447\u0438\u043d\u0430\u044e|\u043f\u0440\u0438\u0441\u0442\u0443\u043f\u0430\u044e"
 )
 RU_STALLED_ACTION_RE = re.compile(
@@ -86,6 +104,23 @@ RU_STALLED_ACTION_RE = re.compile(
     r"\u0434\u0430\u043b\u0435\u0435|\u0434\u0430\u043b\u044c\u0448\u0435|\u0434\u0430\u0432\u0430\u0439|"
     r"\u0449\u0430\u0441|\u043e\u043a,|\u043f\u043e\u043d\u044f\u043b,)\s+){0,2}"
     r"(?:\u044f\s+)?(?:" + RU_ACTION_VERBS + r")\b",
+    re.IGNORECASE,
+)
+RU_COORDINATED_STALLED_RE = re.compile(
+    r"\b(?:\u0438|\u0430\s+\u0442\u0430\u043a\u0436\u0435|\u0437\u0430\u0442\u0435\u043c|\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c\u043d\u043e)\s+"
+    r"(?:(?:\u0441\u0435\u0439\u0447\u0430\u0441|\u0441\u0440\u0430\u0437\u0443|\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c\u043d\u043e)\s+)?"
+    r"(?:" + RU_ACTION_VERBS + r")\b",
+    re.IGNORECASE,
+)
+RU_HABITUAL_OR_CONDITIONAL_RE = re.compile(
+    r"\b(?:\u043e\u0431\u044b\u0447\u043d\u043e|\u0432\u0441\u0435\u0433\u0434\u0430|\u0435\u0441\u043b\u0438|\u043a\u043e\u0433\u0434\u0430|"
+    r"\u043a\u0430\u043a\s+\u0442\u043e\u043b\u044c\u043a\u043e|\u0447\u0442\u043e\u0431\u044b\s+\u044f|"
+    r"\u0432\u0435\u0447\u0435\u0440\u043e\u043c|\u0437\u0430\u0432\u0442\u0440\u0430|\u043f\u043e\u0437\u0436\u0435)\b",
+    re.IGNORECASE,
+)
+RU_DATIVE_NOUN_CLAUSE_RE = re.compile(
+    r"\b(?:\u043a|\u043a\u043e|\u043f\u043e)\s+(?:[\u0430-\u044f\u0451_-]+[,\s]+){0,3}\u0438\s+"
+    r"(?:\u0434\u0435\u043f\u043b\u043e\u044e|\u043f\u0443\u0448\u0443|\u043d\u0430\u0441\u0442\u0440\u043e\u044e)\b",
     re.IGNORECASE,
 )
 EN_STALLED_EXPLICIT_RE = re.compile(
@@ -103,7 +138,8 @@ EN_STALLED_EXPLICIT_RE = re.compile(
 EN_STALLED_GERUND_RE = re.compile(
     r"^(?:(?:now|first|next)\s+)?(?:checking|inspecting|reading|looking\s+(?:at|into)|running|"
     r"testing|fixing|patching|updating|editing|writing|applying|deploying|building|searching|"
-    r"verifying|investigating|auditing|analyzing|debugging|opening|fetching|restarting|"
+    r"verifying|investigating|auditing|analyzing|debugging|opening|expanding|clicking|uploading|"
+    r"downloading|re-reading|cross-checking|comparing|fetching|restarting|"
     r"starting|creating|refactoring|diagnosing|scanning)\b",
     re.IGNORECASE,
 )
@@ -146,7 +182,9 @@ class VisualAndReplyVerifier:
         )
 
     @classmethod
-    def verify_non_empty_final_reply(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+    def verify_non_empty_final_reply(
+        cls, turn_steps: list[dict[str, Any]], raw_user_input: str = ""
+    ) -> str | None:
         planner_steps = [s for s in turn_steps if s.get("type") == "PLANNER_RESPONSE"]
         if not planner_steps:
             return None
@@ -163,6 +201,11 @@ class VisualAndReplyVerifier:
                 "execution, which causes the UI to collapse your earlier updates into the hidden steps drawer and render "
                 "a blank turn! Output a clear, visible summary of your current progress or complete final answer now."
             )
+        if raw_user_input and (
+            PURE_TRANSLATE_OR_EXPLAIN_RE.search(raw_user_input)
+            or RootCausePolicy.is_human_message_draft_prompt(raw_user_input)
+        ):
+            return None
         return cls.verify_no_stalled_action_promise(turn_steps, final_text)
 
     @classmethod
@@ -213,6 +256,13 @@ class VisualAndReplyVerifier:
     def _is_stalled_action_segment(segment: str) -> bool:
         if RU_STALLED_ACTION_RE.search(segment) or HE_STALLED_ACTION_RE.search(segment):
             return True
+        cleaned_coord = RU_DATIVE_NOUN_CLAUSE_RE.sub(" ", segment)
+        if (
+            len(cleaned_coord) <= 220
+            and RU_COORDINATED_STALLED_RE.search(cleaned_coord)
+            and not RU_HABITUAL_OR_CONDITIONAL_RE.search(cleaned_coord)
+        ):
+            return True
         if EN_STALLED_EXPLICIT_RE.search(segment):
             return True
         if EN_STALLED_GERUND_RE.search(segment):
@@ -239,6 +289,8 @@ class VisualAndReplyVerifier:
         cls,
         turn_steps: list[dict[str, Any]],
         last_ui_edit_idx: int | None,
+        *,
+        cwd: str = "",
     ) -> str | None:
         if last_ui_edit_idx is None:
             return None
@@ -273,7 +325,7 @@ class VisualAndReplyVerifier:
                 if not isinstance(tc, dict):
                     continue
                 tname = str(tc.get("name") or "")
-                targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                targs = unwrap_transcript_args(tc.get("args"))
                 extracted = BrowserWorkflowPolicy.extract_chrome_call(tname, targs)
                 if extracted is not None:
                     used_chrome_after_edit = True
@@ -281,14 +333,14 @@ class VisualAndReplyVerifier:
                     if c_tool == "chrome_screenshot":
                         sp = cls._clean_path(c_args.get("savePath"))
                         if sp.lower().endswith(".png"):
-                            captured_png_paths.append(sp)
+                            captured_png_paths.append(resolve_tool_path(sp, cwd))
                     continue
                 if tname == "read_file":
                     rp = cls._clean_path(targs.get("Path"))
                     if rp.lower().endswith(".png"):
-                        read_png_paths.append(rp)
+                        read_png_paths.append(resolve_tool_path(rp, cwd))
 
-        read_dims = cls._collect_unique_png_dims(read_png_paths)
+        read_dims = cls._collect_unique_png_dims(read_png_paths, cwd=cwd)
         if used_chrome_after_edit and not read_dims:
             unread = ", ".join(os.path.basename(p) for p in captured_png_paths[:6]) or "none"
             return (
@@ -341,11 +393,11 @@ class VisualAndReplyVerifier:
         return None
 
     @classmethod
-    def _collect_unique_png_dims(cls, paths: list[str]) -> list[tuple[int, int]]:
+    def _collect_unique_png_dims(cls, paths: list[str], *, cwd: str = "") -> list[tuple[int, int]]:
         dims: list[tuple[int, int]] = []
         seen_paths: set[str] = set()
         for candidate in paths:
-            norm = os.path.abspath(os.path.expanduser(candidate))
+            norm = resolve_tool_path(candidate, cwd)
             if norm in seen_paths:
                 continue
             seen_paths.add(norm)

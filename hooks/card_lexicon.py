@@ -290,6 +290,23 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"\u05db\u05ea\u05d1\s+\u05ea\u05dc\u05d5\u05e0\u05d4|\u05e0\u05e6\u05d9\u05d1\u05d5\u05ea\s+(?:\u05ea\u05dc\u05d5\u05e0\u05d5\u05ea|\u05e4\u05e0\u05d9\u05d5\u05ea)|\u05de\u05db\u05ea\u05d1\s+\u05d4\u05ea\u05e8\u05d0\u05d4)",
         re.IGNORECASE,
     ),
+    "autonomous_orchestration": re.compile(
+        r"(?:\b(?:(?:make|get|bring|prepare|finish|build|ship)\b[^\n.!?]{0,60}\b(?:production[- ]?ready|ready\s+for\s+prod(?:uction)?)|"
+        r"ship\s+(?:it\s+|this\s+|everything\s+|the\s+\w+\s+)?to\s+prod(?:uction)?|"
+        r"you\s+haven'?t\s+thought\s+through|think\s+through\s+(?:every|all)\b|"
+        r"parallel\s+(?:sub)?agents|spawn\s+(?:parallel\s+)?(?:sub)?agents|orchestrat\w+\s+(?:sub)?agents|"
+        r"payout\w*\s+(?:flow|system|pipeline|approval|to\s+prod|and\s+kyc)|withdrawal\w*\s+(?:flow|system|approval|wallet|edge)|"
+        r"wallet\s+binding|kyc\s+(?:flow|verification|provider|tier))\b|"
+        r"\b(?:\u0433\u043e\u0442\u043e\u0432\w*\s+\u043f\u043e\u0434\s+\u043f\u0440\u043e\u0434|"
+        r"(?:\u0441\u0434\u0435\u043b\u0430\u0439|\u0434\u043e\u0432\u0435\u0434\u0438|\u0434\u043e\u0434\u0435\u043b\u0430\u0439|\u0432\u044b\u0432\u0435\u0434\u0438)\b[^\n.!?]{0,65}\b(?:\u043f\u043e\u0434\s+\u043f\u0440\u043e\u0434|\u0432\s+\u043f\u0440\u043e\u0434\b|\u043f\u043e\u0434\s+\u043a\u043b\u044e\u0447)|"
+        r"\u0442\u044b\s+[^\n.!?]{0,25}\u043d\u0435\s+\u043f\u0440\u043e\u0434\u0443\u043c\u0430\u043b\w*|\u043f\u0440\u043e\u0434\u0443\u043c\u0430\u0439\w*\s+\u0432\u0441[\u0435\u0451]|"
+        r"\u0432\u044b\u0432\u043e\u0434\w*\s+(?:\u0441\u0440\u0435\u0434\u0441\u0442\u0432|\u0434\u0435\u043d\u0435\u0433|\u043d\u0430\s+\u043a\u043e\u0448\u0435\u043b\w*)|"
+        r"\u043f\u0440\u0438\u0432\u044f\u0437\u043a\w+\s+\u043a\u043e\u0448\u0435\u043b\w*|"
+        r"\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c\u043d\w+\s+(?:\u0441\u0443\u0431)?\u0430\u0433\u0435\u043d\u0442\w*|"
+        r"\u0437\u0430\u043f\u0443\u0441\u043a\u0430\w*\s+(?:\u0441\u0443\u0431)?\u0430\u0433\u0435\u043d\u0442\w*)\b|"
+        r"(?:\u05ea\u05e2\u05e9\u05d4|\u05ea\u05d1\u05e0\u05d4|\u05ea\u05db\u05d9\u05df)[^\n.!?]{0,40}\u05de\u05d5\u05db\u05df\s+\u05dc\u05e4\u05e8\u05d5\u05d3\u05e7\u05e9\u05df)",
+        re.IGNORECASE,
+    ),
 }
 
 # Cross-encoder style pairwise concept interaction boosts: (concept_a, concept_b, target_card_id, boost)
@@ -305,4 +322,6 @@ CROSS_CONCEPT_INTERACTIONS: tuple[tuple[str, str, str, float], ...] = (
     ("dashboard_ia", "ui_viewport_hig", "ui-preserve-proportions-qa", 0.35),
     ("web_form_combobox", "browser_live_tabs", "web-form-combobox-phone", 0.45),
     ("recurring_bug", "causal_bug", "recurring-failure-ssot", 0.55),
+    ("autonomous_orchestration", "architecture", "autonomous-orchestration", 0.45),
+    ("autonomous_orchestration", "defensive_appsec", "autonomous-orchestration", 0.45),
 )

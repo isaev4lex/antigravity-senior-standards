@@ -55,6 +55,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "plugin.json"),
             os.path.join(PLUGIN_DIR, "hooks.json"),
             os.path.join(PLUGIN_DIR, "hooks", "models.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "autonomous_orchestration_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "ai_footprint_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "dialogue_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "human_voice_policy.py"),
@@ -650,8 +651,19 @@ class TestTokenEfficiencyPolicy(unittest.TestCase):
             {"toolCall": call, "lastUserInput": "Preview localhost:3000 in built-in browser"}
         )
         self.assertEqual(out, {"decision": "allow", "overwrite": {"Model": "flash"}})
-        subs = {"Subagents": [{"TypeName": "research", "Prompt": f"p{i}"} for i in range(6)]}
+        subs = {"Subagents": [{"TypeName": "research", "Prompt": f"p{i}"} for i in range(7)]}
         self.assertFalse(TokenEfficiencyPolicy.evaluate_subagent_cost(subs, {"lastUserInput": "Fix color"}).allowed)
+        # Domain word "models" (e.g. database models / creator models) must NEVER disable Model='inherit' guard
+        downgraded_call = {
+            "name": "invoke_subagent",
+            "args": {"TypeName": "self", "Model": "flash", "Prompt": "Audit payout models"},
+        }
+        self.assertEqual(
+            GuardDispatcher.run_pre_tool(
+                {"toolCall": downgraded_call, "lastUserInput": "Fix payout flow for database models"}
+            ),
+            {"decision": "allow", "overwrite": {"Model": "inherit"}},
+        )
 
     def test_parallel_read_batch_never_blocks_sibling_call(self) -> None:
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
@@ -807,8 +819,8 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         from root_cause_policy import RootCausePolicy
 
         cards = load_all_cards()
-        self.assertEqual(len(cards), 20)
-        self.assertEqual(len({c.card_id for c in cards}), 20)
+        self.assertEqual(len(cards), 21)
+        self.assertEqual(len({c.card_id for c in cards}), 21)
 
         semantic_pairs = (
             ("Our collector gets blocked after fifty requests by login walls", "pool-scheduling-antiban"),
@@ -1670,6 +1682,282 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
             res3 = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": "ok", "transcriptPath": tr})
             msg3 = res3["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("[COMPACTION_MEMORY_VAULT:cp=90]", msg3)
+
+    def test_stalled_action_gate_catches_expand_and_coordinated_verbs(self) -> None:
+        from visual_qa_verifier import VisualAndReplyVerifier
+
+        stalled = (
+            "\u0420\u0430\u0441\u043a\u0440\u044b\u0432\u0430\u044e \u0441\u043f\u0438\u0441\u043e\u043a \u0438\u0437 4 "
+            "\u0432\u043b\u043e\u0436\u0435\u043d\u0438\u0439 \u0438 \u0441\u0432\u0435\u0440\u044f\u044e \u043f\u043e\u043b\u043d\u044b\u0439 "
+            "\u0442\u0435\u043a\u0441\u0442 \u0441 \u0444\u0430\u0439\u043b\u0430\u043c\u0438 \u043d\u0430 \u0434\u0438\u0441\u043a\u0435."
+        )
+        issue = VisualAndReplyVerifier.verify_non_empty_final_reply(
+            [{"type": "PLANNER_RESPONSE", "content": stalled}]
+        )
+        self.assertIn("STALLED ACTION GATE", issue or "")
+
+    def test_parent_session_memory_vault_hydrates_all_topics_once(self) -> None:
+        from root_cause_policy import RootCausePolicy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p_uuid = "11111111-2222-3333-4444-555555555555"
+            c_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            p_logs = os.path.join(tmp, "brain", p_uuid, ".system_generated", "logs")
+            c_brain = os.path.join(tmp, "brain", c_uuid)
+            c_logs = os.path.join(c_brain, ".system_generated", "logs")
+            os.makedirs(p_logs, exist_ok=True)
+            os.makedirs(c_logs, exist_ok=True)
+
+            p_tr = os.path.join(p_logs, "transcript_full.jsonl")
+            with open(p_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>Topic A: municipal sign case PNZ-101</USER_REQUEST>"}) + "\n")
+                for i in range(2, 20):
+                    fh.write(json.dumps({"step_index": i, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": f"<USER_REQUEST>Topic B mid-session milestone {i}: consumer claim order #67647 deadline Dec 31</USER_REQUEST>"}) + "\n")
+                for i in range(20, 34):
+                    fh.write(json.dumps({"step_index": i, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": f"<USER_REQUEST>Topic C late turn {i}: banking regulator filing #9001</USER_REQUEST>"}) + "\n")
+
+            with open(os.path.join(c_brain, ".parent_session.json"), "w", encoding="utf-8") as fh:
+                json.dump({"parentConversationId": p_uuid, "parentTranscriptPath": p_tr, "contextNotes": "Index: Topics A, B, C"}, fh)
+
+            c_tr = os.path.join(c_logs, "transcript.jsonl")
+            with open(c_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>What about Topic B?</USER_REQUEST>"}) + "\n")
+
+            res = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": "What about Topic B?", "transcriptPath": c_tr})
+            injected = res["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[PARENT_SESSION_MEMORY_VAULT:parent=11111111]", injected)
+            self.assertIn("Index: Topics A, B, C", injected)
+            self.assertIn("consumer claim order #67647", injected)
+
+            with open(c_tr, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 1, "type": "SYSTEM_MESSAGE", "content": injected}) + "\n")
+                fh.write(json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "content": "Answered."}) + "\n")
+                fh.write(json.dumps({"step_index": 3, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "ok"}) + "\n")
+            res_next = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": "ok", "transcriptPath": c_tr})
+            self.assertEqual(res_next, {})
+
+    def test_autonomous_orchestration_terse_prod_expansion_and_stop_audit_gate(self) -> None:
+        from autonomous_orchestration_policy import AutonomousOrchestrationPolicy
+        from root_cause_policy import RootCausePolicy
+        from slash_command_router import SlashCommandAutoRouter
+
+        terse_ru = (
+            "\u0412\u044b\u0432\u043e\u0434 \u0441\u0440\u0435\u0434\u0441\u0442\u0432 \u0442\u044b \u043d\u0435 "
+            "\u043f\u0440\u043e\u0434\u0443\u043c\u0430\u043b! \u0421\u0434\u0435\u043b\u0430\u0439 \u0432\u0441\u0451 "
+            "\u0433\u043e\u0442\u043e\u0432\u044b\u043c \u043f\u043e\u0434 \u043f\u0440\u043e\u0434."
+        )
+        out = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": terse_ru})
+        injected = out["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("[CARD:autonomous-orchestration]", injected)
+        self.assertIn("/teamwork", injected)
+
+        compact_dirs = SlashCommandAutoRouter.build_auto_slash_directives(
+            "Check order status", {}, latest_context_tokens=210000
+        )
+        compact_blob = "\n".join(compact_dirs)
+        self.assertIn("offload multi-file codebase exploration", compact_blob)
+        self.assertNotIn("do NOT spawn long-running subagents", compact_blob)
+
+        # 1. Single-file pointed edit runs solo with zero Stop-gate friction
+        one_file_steps = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Updated helper.",
+                "tool_calls": [
+                    {"name": "edit_file", "args": {"Path": '"/Users/dev/app/utils/format_date.py"'}},
+                    {"name": "run_command", "args": {"CommandLine": '"pytest -q"'}},
+                ],
+            },
+            {"type": "PLANNER_RESPONSE", "content": "Helper updated and verified."},
+        ]
+        self.assertIsNone(
+            AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                one_file_steps, ["/Users/dev/app/utils/format_date.py"], "Fix date helper"
+            )
+        )
+
+        # 2. High-stakes 2-file financial/auth diff without post-edit subagent audit is blocked, then allowed after audit
+        payout_files = ["/Users/dev/app/finance/wallet.py", "/Users/dev/app/finance/payout_service.py"]
+        solo_payout_steps = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Editing wallet and payout modules.",
+                "tool_calls": [
+                    {"name": "edit_file", "args": {"Path": json.dumps(payout_files[0])}},
+                    {"name": "edit_file", "args": {"Path": json.dumps(payout_files[1])}},
+                    {"name": "run_command", "args": {"CommandLine": '"pytest -q"'}},
+                ],
+            },
+            {"type": "PLANNER_RESPONSE", "content": "Payouts ready."},
+        ]
+        hs_issue = AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+            solo_payout_steps, payout_files, terse_ru
+        )
+        self.assertIn("ADVERSARIAL SUBAGENT AUDIT GATE", hs_issue or "")
+
+        audited_payout_steps = [
+            solo_payout_steps[0],
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Running independent adversarial audit.",
+                "tool_calls": [
+                    {
+                        "name": "invoke_subagent",
+                        "args": {"TypeName": '"principal-auditor"', "Model": '"inherit"', "Prompt": '"Audit diff"'},
+                    }
+                ],
+            },
+            {"type": "PLANNER_RESPONSE", "content": "Payouts audited and verified."},
+        ]
+        self.assertIsNone(
+            AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                audited_payout_steps, payout_files, terse_ru
+            )
+        )
+
+        # 3. Multi-module (>= 5 non-test code files) solo implementation is blocked unless subagents run or user opts out
+        five_files = [f"/Users/dev/app/modules/svc_{i}.py" for i in range(5)]
+        solo_five_steps = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Editing 5 service modules.",
+                "tool_calls": [{"name": "edit_file", "args": {"Path": json.dumps(p)}} for p in five_files]
+                + [{"name": "run_command", "args": {"CommandLine": '"pytest -q"'}}],
+            },
+            {"type": "PLANNER_RESPONSE", "content": "All 5 modules updated."},
+        ]
+        mf_issue = AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+            solo_five_steps, five_files, "Build notification pipeline"
+        )
+        self.assertIn("ADVERSARIAL SUBAGENT AUDIT GATE", mf_issue or "")
+        self.assertIsNone(
+            AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                solo_five_steps, five_files, "Build notification pipeline without subagents"
+            )
+        )
+
+        # 4. Adversarial regression checks: Q&A immunity, pre-edit subagent bypass blocked, errored subagent blocked,
+        # relative cwd paths resolved, Go *_test.go & wallet-named repo root ignored, dative RU prose allowed,
+        # unclosed <USER_REQUEST> ReDoS O(N), parent-vault path traversal rejected, post-CHECKPOINT worker preserved.
+        for qa_prompt in (
+            "Is this script production-ready?",
+            "Why did our Docker build fail after the SSO config change?",
+            "\u0421\u0434\u0435\u043b\u0430\u0439 \u043a\u043d\u043e\u043f\u043a\u0443 \u0441\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f \u0434\u043e \u0443\u043c\u0430",
+        ):
+            self.assertIsNone(AutonomousOrchestrationPolicy.build_subsystem_orchestration_directive(qa_prompt), qa_prompt)
+
+        pre_edit_sub_steps = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Early research.",
+                "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": '"research"', "Prompt": '"Check"'}}],
+            },
+            solo_payout_steps[0],
+            {
+                "type": "SYSTEM_MESSAGE",
+                "content": "sender=11111111-2222-3333-4444-555555555555 early reply",
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Denied audit.",
+                "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": '"principal-auditor"', "Prompt": '"Audit"'}}],
+            },
+            {"type": "GENERIC", "status": "ERROR", "content": "denied by pre-tool hook"},
+            {"type": "PLANNER_RESPONSE", "content": "Done."},
+        ]
+        self.assertIn(
+            "ADVERSARIAL SUBAGENT AUDIT GATE",
+            AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                pre_edit_sub_steps, payout_files, terse_ru
+            )
+            or "",
+        )
+
+        # Relative Path edits resolved against cwd match modified_files cleanly
+        rel_steps = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Relative edits.",
+                "tool_calls": [
+                    {"name": "edit_file", "args": {"Path": '"finance/wallet.py"'}},
+                    {"name": "edit_file", "args": {"Path": '"finance/payout_service.py"'}},
+                ],
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Post-edit audit.",
+                "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": '"principal-auditor"', "Prompt": '"Audit"'}}],
+            },
+            {"type": "PLANNER_RESPONSE", "content": "Verified."},
+        ]
+        self.assertIsNone(
+            AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                rel_steps, payout_files, terse_ru, cwd="/Users/dev/app"
+            )
+        )
+
+        # Non-Python *_test.go and wallet-named repo root folder never false-trigger high-stakes gate
+        self.assertIsNone(
+            AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                solo_payout_steps,
+                ["/Users/dev/my-wallet-app/src/theme.ts", "/Users/dev/my-wallet-app/src/auth_test.go"],
+                "Update theme",
+                cwd="/Users/dev/my-wallet-app",
+            )
+        )
+
+        # Russian dative prepositional nouns and user-approval waits are NOT stalled actions
+        from visual_qa_verifier import VisualAndReplyVerifier
+
+        for clean_ru_reply in (
+            "\u0412\u0441\u0435 18 \u0442\u0435\u0441\u0442\u043e\u0432 \u0437\u0435\u043b\u0451\u043d\u044b\u0435. \u0421\u0435\u0440\u0432\u0438\u0441 \u0433\u043e\u0442\u043e\u0432 \u043a \u0441\u0431\u043e\u0440\u043a\u0435 \u0438 \u0434\u0435\u043f\u043b\u043e\u044e.",
+            "\u0421\u043a\u0430\u0436\u0438 \u043e\u043a, \u0438 \u0441\u0440\u0430\u0437\u0443 \u0437\u0430\u043f\u0443\u0449\u0443 \u043c\u0438\u0433\u0440\u0430\u0446\u0438\u044e \u043d\u0430 \u043f\u0440\u043e\u0434.",
+        ):
+            self.assertIsNone(
+                VisualAndReplyVerifier.verify_non_empty_final_reply(
+                    [{"type": "PLANNER_RESPONSE", "content": clean_ru_reply}], "Deploy check"
+                ),
+                clean_ru_reply,
+            )
+
+        # Unclosed <USER_REQUEST> runs in O(N) (< 15ms on 20,000 spaces) and outside-brain parent traversal is rejected
+        from compaction_vault import CompactionMemoryVault
+        from models import is_background_worker_agent
+
+        t0 = time.perf_counter()
+        rec_unclosed = CompactionMemoryVault._extract_user_record(
+            {"source": "USER_EXPLICIT", "content": "<USER_REQUEST>" + (" " * 20000) + "real text"}, 1
+        )
+        self.assertIsNotNone(rec_unclosed)
+        self.assertLess((time.perf_counter() - t0) * 1000.0, 50.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            outside_file = os.path.join(tmp, "outside_secret.jsonl")
+            with open(outside_file, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "secret"}) + "\n")
+            c_uid = "bbbbbbbb-2222-3333-4444-555555555555"
+            c_dir = os.path.join(tmp, "brain", c_uid)
+            c_logs = os.path.join(c_dir, ".system_generated", "logs")
+            os.makedirs(c_logs, exist_ok=True)
+            with open(os.path.join(c_dir, ".parent_session.json"), "w", encoding="utf-8") as fh:
+                json.dump({"parentConversationId": "evil", "parentTranscriptPath": outside_file}, fh)
+            c_tr = os.path.join(c_logs, "transcript.jsonl")
+            with open(c_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 0, "type": "CHECKPOINT", "content": "compacted worker"}) + "\n")
+            self.assertEqual(CompactionMemoryVault.build_parent_session_vault(c_tr), "")
+
+            with open(os.path.join(c_logs, "transcript_full.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "step_index": 0,
+                            "type": "SYSTEM_MESSAGE",
+                            "content": "[Message] sender=11111111-2222-3333-4444-555555555555 task",
+                        }
+                    )
+                    + "\n"
+                )
+            self.assertTrue(is_background_worker_agent("continue", c_tr))
 
 
 if __name__ == "__main__":

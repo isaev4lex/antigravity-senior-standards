@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Reproducible retrieval accuracy, brittle-trap resistance, latency, and 20-turn
-context token benchmark for Senior Standards v5.0 progressive rule cards.
+context token benchmark for Senior Standards v6.2.0 progressive rule cards.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class PromptCase:
 
 
 POSITIVE_CASES: tuple[PromptCase, ...] = (
-    # 1. Direct & architectural English cases across all 15 domain cards (25)
+    # 1. Direct & architectural English cases across all 20 domain cards (32)
     PromptCase("en_direct", "Fix this 500 traceback when concurrent requests hit /api/orders", "causal-falsification"),
     PromptCase("en_direct", "Service crashes on startup with a key mismatch error", "causal-falsification"),
     PromptCase("en_direct", "We fixed this race 3 times already and the same bug keeps failing", "recurring-failure-ssot"),
@@ -71,7 +71,12 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
     PromptCase("en_direct", "Finish everything and prepare the web app for release this week", "release-readiness-audit"),
     PromptCase("en_direct", "Write a Windows .bat script to reboot into Safe Mode offline and roll back cleanly", "target-runtime-resilience"),
     PromptCase("en_direct", "Expose stop-all, start-all, and task list curl endpoints without an internal API key", "operator-autonomy-control"),
-    PromptCase("en_direct", "Draft a formal complaint rebuttal to the regulator and legal counsel with exact facts", "high-stakes-factual-precision"),
+        PromptCase("en_direct", "Draft a formal complaint rebuttal to the regulator and legal counsel with exact facts", "high-stakes-factual-precision"),
+        PromptCase("en_direct", "Make the payouts and KYC flow production-ready with admin approval", "autonomous-orchestration"),
+        PromptCase("en_direct", "Spawn parallel subagents to map the codebase, vendor API docs, and threat model", "autonomous-orchestration"),
+        PromptCase("semantic", "You haven't thought through wallet binding and withdrawal edge cases - ship everything to prod", "autonomous-orchestration"),
+        PromptCase("multilingual", "\u0412\u044b\u0432\u043e\u0434 \u0441\u0440\u0435\u0434\u0441\u0442\u0432 \u0442\u044b \u043d\u0435 \u043f\u0440\u043e\u0434\u0443\u043c\u0430\u043b! \u0421\u0434\u0435\u043b\u0430\u0439 \u0432\u0441\u0451 \u0433\u043e\u0442\u043e\u0432\u044b\u043c \u043f\u043e\u0434 \u043f\u0440\u043e\u0434.", "autonomous-orchestration"),
+        PromptCase("multilingual", "\u05ea\u05e2\u05e9\u05d4 \u05d0\u05ea \u05d4\u05de\u05e2\u05e8\u05db\u05ea \u05de\u05d5\u05db\u05df \u05dc\u05e4\u05e8\u05d5\u05d3\u05e7\u05e9\u05df", "autonomous-orchestration"),
     PromptCase("multilingual", "\u0417\u0430\u043a\u043e\u043d\u0447\u0438 \u0438 \u043f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u044c \u0441\u0430\u0439\u0442 \u043a \u0440\u0435\u043b\u0438\u0437\u0443", "release-readiness-audit"),
     PromptCase("semantic", "\u0421\u043a\u043e\u043b\u044c\u043a\u043e \u0440\u0430\u0437 \u0442\u044b \u0441\u043a\u0430\u0436\u0435\u0448\u044c \u0447\u0442\u043e \u0432\u0441\u0451 \u0433\u043e\u0442\u043e\u0432\u043e, \u0430 \u044d\u043b\u0435\u043c\u0435\u043d\u0442\u044b \u043f\u0435\u0440\u0435\u043a\u0440\u044b\u0432\u0430\u044e\u0442\u0441\u044f?", "release-readiness-audit"),
     # 2. Semantic / zero-card-title-word-overlap cases (19)
@@ -189,6 +194,9 @@ NEGATIVE_TRAP_CASES: tuple[PromptCase, ...] = (
     PromptCase("brittle_trap", "\u0421\u043f\u0430\u0441\u0438\u0431\u043e", "", forbidden_substrings=("[CARD:",)),
     PromptCase("brittle_trap", "Draft a formal legal contract SLA addendum for enterprise support", "", forbidden_substrings=("[CARD:human-chat-voice]", "[CARD:campaign-")),
     PromptCase("brittle_trap", "\u041a\u0430\u0440\u0442\u044b \u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043b\u0438, \u0436\u0434\u0451\u043c \u043f\u043e\u043a\u0430 \u0441\u043f\u0438\u0448\u0435\u0442\u0441\u044f \u044d\u0442\u043e\u0442 \u0434\u043e\u043b\u0433!", "", forbidden_substrings=("[CARD:verifier-3state-hysteresis]", "[CARD:campaign-")),
+    PromptCase("brittle_trap", "Translate: Make the wallet withdrawal flow production-ready", "", forbidden_substrings=("[CARD:",)),
+    PromptCase("brittle_trap", "Only explain what KYC means in fintech", "", forbidden_substrings=("[CARD:autonomous-orchestration]", "[CARD:campaign-")),
+    PromptCase("brittle_trap", "Is this script production-ready?", "", forbidden_substrings=("[CARD:autonomous-orchestration]", "CHIEF-ARCHITECT PARALLEL SUBAGENTS")),
 )
 
 
@@ -399,7 +407,7 @@ def main() -> None:
     cov = evaluate_action_and_stop_coverage()
     tok = simulate_20_turn_sessions()
 
-    print("=== Senior Standards v5.0 Retrieval & Token Benchmark ===")
+    print("=== Senior Standards v6.2.0 Retrieval & Token Benchmark ===")
     print(
         f"Always-on rules/AGENTS.md: {tok['v493_agents_md_bytes']} B (~{tok['v493_agents_md_tokens']} tok) "
         f"-> {tok['v500_agents_md_bytes']} B (~{tok['v500_agents_md_tokens']} tok) across {tok['card_count']} cards"

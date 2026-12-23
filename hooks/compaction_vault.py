@@ -17,15 +17,22 @@ from typing import Any
 from models import is_user_turn_boundary, unwrap_transcript_args
 
 VAULT_TAG_PREFIX = "[COMPACTION_MEMORY_VAULT:cp="
+PARENT_VAULT_TAG_PREFIX = "[PARENT_SESSION_MEMORY_VAULT:parent="
+BRAIN_UUID_RE = re.compile(r"/brain/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:/|$)")
 MAX_VAULT_UTF8_BYTES = 24000
+MAX_PARENT_VAULT_UTF8_BYTES = 18000
 FILES_BUDGET_BYTES = 2500
 CONSTRAINTS_BUDGET_BYTES = 4000
 LEDGER_BUDGET_BYTES = 13800
 SNAPSHOT_BUDGET_BYTES = 2800
 MAX_SINGLE_TURN_BYTES = 1150
 
-USER_REQ_RE = re.compile(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>")
-UPLOADED_MEDIA_RE = re.compile(r"-\s+(/[^\n]+/\.user_uploaded/([^\s\n/]+))")
+USER_REQ_RE = re.compile(r"<USER_REQUEST>([\s\S]*?)</USER_REQUEST>")
+UPLOADED_MEDIA_RE = re.compile(
+    r"(?m)^\s*-\s+((?:/|[A-Za-z]:[\\/])[^\r\n]*?[\\/]\.user_uploaded[\\/]([^\s\r\n\\/]+))"
+)
+MAX_PARENT_META_BYTES = 65536
+MAX_PARENT_NOTES_BYTES = 3200
 CONTINUITY_HEADER_RE = re.compile(r"^\[CONTINUITY HANDOFF\b", re.IGNORECASE)
 WHITESPACE_RUN_RE = re.compile(r"[ \t]{2,}")
 BLANK_LINES_RE = re.compile(r"\n{3,}")
@@ -104,6 +111,99 @@ class CompactionMemoryVault:
     def vault_marker(checkpoint_step_idx: int) -> str:
         return f"{VAULT_TAG_PREFIX}{checkpoint_step_idx}]"
 
+    @staticmethod
+    def parent_vault_marker(parent_id: str) -> str:
+        return f"{PARENT_VAULT_TAG_PREFIX}{parent_id[:8]}]"
+
+    @classmethod
+    def resolve_parent_session(cls, child_transcript_path: str) -> tuple[str, str, str]:
+        """Return (parent_id, parent_transcript_path, context_notes) if child continues a parent chat."""
+        if not child_transcript_path:
+            return ("", "", "")
+        expanded = os.path.abspath(os.path.expanduser(child_transcript_path))
+        norm_exp = expanded.replace("\\", "/")
+        m_self = BRAIN_UUID_RE.search(norm_exp)
+        self_uuid = m_self.group(1) if m_self else ""
+        brain_root = norm_exp.split("/brain/")[0] + "/brain" if "/brain/" in norm_exp else ""
+        child_brain_dir = os.path.join(brain_root, self_uuid) if (brain_root and self_uuid) else ""
+
+        if child_brain_dir and cls._is_owned_regular_file(os.path.join(child_brain_dir, ".parent_session.json")):
+            meta_file = os.path.join(child_brain_dir, ".parent_session.json")
+            try:
+                if os.path.getsize(meta_file) <= MAX_PARENT_META_BYTES:
+                    with open(meta_file, "r", encoding="utf-8") as fh:
+                        meta = json.loads(fh.read(MAX_PARENT_META_BYTES))
+                else:
+                    meta = None
+            except (OSError, ValueError):
+                meta = None
+            if isinstance(meta, dict):
+                p_tr = cls._resolve_safe_parent_transcript(
+                    str(meta.get("parentTranscriptPath") or ""), brain_root, self_uuid
+                )
+                if p_tr:
+                    m_p = BRAIN_UUID_RE.search(p_tr.replace("\\", "/"))
+                    p_id = str(meta.get("parentConversationId") or (m_p.group(1) if m_p else "parent"))
+                    raw_notes = str(meta.get("contextNotes") or "").strip()
+                    notes = _clip_utf8_head_tail(raw_notes, MAX_PARENT_NOTES_BYTES) if raw_notes else ""
+                    return (p_id, p_tr, notes)
+
+        if not cls._is_owned_regular_file(expanded) or not brain_root:
+            return ("", "", "")
+        try:
+            with open(expanded, "rb") as fh:
+                first_line = fh.readline(131072).decode("utf-8", errors="replace")
+        except OSError:
+            return ("", "", "")
+        norm_first = first_line.replace("\\\\", "/").replace("\\", "/")
+        for cand_uuid in BRAIN_UUID_RE.findall(norm_first):
+            if cand_uuid != self_uuid:
+                cand_tr = cls._resolve_safe_parent_transcript(
+                    os.path.join(brain_root, cand_uuid, ".system_generated", "logs", "transcript.jsonl"),
+                    brain_root,
+                    self_uuid,
+                )
+                if cand_tr:
+                    return (cand_uuid, cand_tr, "")
+        return ("", "", "")
+
+    @classmethod
+    def build_parent_session_vault(cls, child_transcript_path: str) -> str:
+        parent_id, parent_source, notes = cls.resolve_parent_session(child_transcript_path)
+        if not parent_id or not parent_source:
+            return ""
+        user_turns, modified_files, read_files, recent_deliverables = cls._scan_pre_checkpoint_history(
+            parent_source, 10**9
+        )
+        if not user_turns and not modified_files and not read_files and not notes:
+            return ""
+        marker = cls.parent_vault_marker(parent_id)
+        sections: list[str] = [
+            f"{marker} LOSS-FREE PARENT CONVERSATION MEMORY LEDGER (inherited from parent session "
+            f"`{parent_id}` across ALL topics discussed there - treat every case, file path, constraint, "
+            "and chronological turn below as active ground truth):"
+        ]
+        if notes:
+            sections.append("0. PARENT MULTI-TOPIC DOSSIER:\n" + notes)
+        for sec in (
+            cls._format_files_section(modified_files, read_files),
+            cls._format_constraints_section(user_turns),
+            cls._format_chronological_user_ledger(user_turns, parent_source),
+            cls._format_deliverables_snapshot(recent_deliverables),
+        ):
+            if sec:
+                sections.append(sec)
+        sections.append(
+            f"PARENT VERBATIM RECALL INDEX: Full untruncated JSON records for every `[step=N]` above live at "
+            f"`{parent_source}` (read specific `step_index` records or listed files whenever full detail is needed)."
+        )
+        assembled = "\n\n".join(sections)
+        if _utf8_len(assembled) > MAX_PARENT_VAULT_UTF8_BYTES:
+            assembled = _clip_utf8_head_tail(
+                assembled, MAX_PARENT_VAULT_UTF8_BYTES, f"[see {parent_source}]"
+            )
+        return assembled
+
     @classmethod
     def build_recovery_vault(cls, transcript_path: str, checkpoint_step_idx: int) -> str:
         if not transcript_path or checkpoint_step_idx < 0:
@@ -147,11 +247,44 @@ class CompactionMemoryVault:
         return assembled
 
     @staticmethod
-    def _resolve_best_transcript(transcript_path: str) -> str:
+    def _is_owned_regular_file(path: str) -> bool:
+        try:
+            if not path or os.path.islink(path):
+                return False
+            st = os.lstat(path)
+            getuid = getattr(os, "getuid", None)
+            same_owner = True if getuid is None else (st.st_uid == getuid())
+            return os.path.isfile(path) and same_owner
+        except OSError:
+            return False
+
+    @classmethod
+    def _resolve_safe_parent_transcript(cls, raw_path: str, brain_root: str, self_uuid: str) -> str:
+        if not raw_path or not brain_root:
+            return ""
+        best = cls._resolve_best_transcript(raw_path)
+        if not best or not cls._is_owned_regular_file(best):
+            return ""
+        real_best = os.path.realpath(best)
+        real_root = os.path.realpath(brain_root).rstrip("\\/")
+        if not os.path.normcase(real_best).startswith(os.path.normcase(real_root) + os.sep):
+            return ""
+        norm_rel = real_best.replace("\\", "/")
+        m_uuid = BRAIN_UUID_RE.search(norm_rel)
+        if not m_uuid or m_uuid.group(1) == self_uuid:
+            return ""
+        if not norm_rel.endswith(("/.system_generated/logs/transcript_full.jsonl", "/.system_generated/logs/transcript.jsonl")):
+            return ""
+        return real_best
+
+    @classmethod
+    def _resolve_best_transcript(cls, transcript_path: str) -> str:
+        if not transcript_path:
+            return ""
         expanded = os.path.abspath(os.path.expanduser(transcript_path))
         full_cand = os.path.join(os.path.dirname(expanded), "transcript_full.jsonl")
         for cand in (full_cand, expanded):
-            if os.path.isfile(cand) and not os.path.islink(cand):
+            if cls._is_owned_regular_file(cand):
                 return cand
         return ""
 
@@ -195,9 +328,9 @@ class CompactionMemoryVault:
         raw = str(obj.get("content") or "").strip()
         if not raw:
             return None
-        m_req = USER_REQ_RE.search(raw)
+        m_req = USER_REQ_RE.search(raw) if "<USER_REQUEST>" in raw and "</USER_REQUEST>" in raw else None
         body = m_req.group(1).strip() if m_req else raw
-        uploads = [m.group(2) for m in UPLOADED_MEDIA_RE.finditer(raw)]
+        uploads = [m.group(2) for m in UPLOADED_MEDIA_RE.finditer(raw)] if ".user_uploaded" in raw else []
         if not body and not uploads:
             return None
         if not uploads and len(body) <= 24 and TRIVIAL_NOISE_TURN_RE.match(body):
@@ -328,9 +461,25 @@ class CompactionMemoryVault:
         used = 0
         for idx, line in formatted[:2]:
             cost = _utf8_len(line) + 1
-            if used + cost <= budget // 3:
+            if used + cost <= budget // 4:
                 chosen_indices.add(idx)
                 used += cost
+
+        # Reserve ~28% of ledger budget for stratified mid-session substantive turns
+        # so multi-topic chats never lose an entire middle topic between head and tail.
+        mid_candidates = [
+            idx
+            for idx in range(2, max(2, len(formatted) - 10))
+            if len(user_turns[idx].text) >= 45 and not user_turns[idx].was_compacted
+        ]
+        if mid_candidates:
+            mid_budget = int(budget * 0.28)
+            stride = max(1, len(mid_candidates) // 10)
+            for idx in mid_candidates[::stride]:
+                cost = _utf8_len(formatted[idx][1]) + 1
+                if used + cost <= (budget // 4) + mid_budget:
+                    chosen_indices.add(idx)
+                    used += cost
 
         for idx, line in reversed(formatted):
             if idx not in chosen_indices and used + _utf8_len(line) + 1 <= budget:

@@ -6,7 +6,9 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
+import zipfile
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOKS_DIR = os.path.join(REPO_ROOT, "hooks")
@@ -60,9 +62,26 @@ def _verify_release_packager() -> None:
         artifacts = package_release.build_release_artifacts(out_dir=tmp_out)
         if len(artifacts) != 3:
             raise AssertionError(f"Expected 3 release artifacts, got {artifacts}")
+        required_members = (
+            "cards/autonomous-orchestration.md",
+            "hooks/autonomous_orchestration_policy.py",
+            "hooks/compaction_vault.py",
+        )
         for art in artifacts:
             if not os.path.isfile(art) or os.path.getsize(art) <= 0:
                 raise AssertionError(f"Empty or missing release artifact: {art}")
+            if art.endswith(".zip"):
+                with zipfile.ZipFile(art, "r") as zf:
+                    names = zf.namelist()
+                    for req in required_members:
+                        if not any(n.endswith("/" + req) or n == req for n in names):
+                            raise AssertionError(f"Missing {req} in {art}")
+            elif art.endswith(".tar.gz"):
+                with tarfile.open(art, "r:gz") as tf:
+                    names = tf.getnames()
+                    for req in required_members:
+                        if not any(n.endswith("/" + req) or n == req for n in names):
+                            raise AssertionError(f"Missing {req} in {art}")
 
 
 def main() -> None:
@@ -80,7 +99,7 @@ def main() -> None:
     _verify_entry_point_roundtrip()
 
     if not installed_only:
-        print("==> Running 99-prompt retrieval, trap, latency & 20-turn token benchmark...")
+        print("==> Running 111-prompt retrieval, trap, latency & 20-turn token benchmark...")
         bench_proc = subprocess.run(
             [sys.executable, os.path.join(SCRIPTS_DIR, "benchmark.py"), "--check"],
             cwd=REPO_ROOT,

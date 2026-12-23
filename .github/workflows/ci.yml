@@ -53,6 +53,9 @@ jobs:
           test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/hooks.json"
           test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/rules/AGENTS.md"
           test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/cards/core-kernel.md"
+          test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/cards/autonomous-orchestration.md"
+          test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/hooks/autonomous_orchestration_policy.py"
+          test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/hooks/compaction_vault.py"
           test -f "${FAKE_HOME}/.gemini/config/plugins/senior-standards/scripts/guard.py"
           HOME="${FAKE_HOME}" ./uninstall.sh
           test ! -d "${FAKE_HOME}/.gemini/config/plugins/senior-standards"
@@ -74,6 +77,9 @@ jobs:
               (Join-Path $PluginDir "hooks.json"),
               (Join-Path $PluginDir "rules\AGENTS.md"),
               (Join-Path $PluginDir "cards\core-kernel.md"),
+              (Join-Path $PluginDir "cards\autonomous-orchestration.md"),
+              (Join-Path $PluginDir "hooks\autonomous_orchestration_policy.py"),
+              (Join-Path $PluginDir "hooks\compaction_vault.py"),
               (Join-Path $PluginDir "scripts\guard.py")
             )) {
               if (-not (Test-Path $f)) { throw "Missing installed file: $f" }

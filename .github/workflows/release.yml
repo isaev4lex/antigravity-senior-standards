@@ -21,6 +21,10 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Verify release tag matches plugin.json version
+        run: |
+          python -c "import json, os, sys; expected = 'v' + json.load(open('plugin.json'))['version']; actual = os.environ.get('GITHUB_REF_NAME', ''); sys.exit(0 if actual == expected else f'Tag {actual} != {expected}')"
+
       - name: Run full verification suite
         run: python scripts/test.py
 

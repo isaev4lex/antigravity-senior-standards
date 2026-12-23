@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from autonomous_orchestration_policy import AutonomousOrchestrationPolicy
 from browser_workflow_policy import (
     BrowserWorkflowPolicy, COMBOBOX_TREE_LINE_RE, ON_PAGE_SEARCH_CONTROL_RE, OPTION_TREE_LINE_RE, UI_ABSENCE_CLAIM_RE,
 )
@@ -222,12 +223,24 @@ class TurnCompletionGate:
                 return cls._continue_preserving_reply(
                     VisualAndReplyVerifier.visual_qa_gate_reason(state.last_edited_ui_file), turn_steps
                 )
-            dual_issue = VisualAndReplyVerifier.verify_dual_viewport_qa(turn_steps, state.last_ui_edit_idx)
+            dual_issue = VisualAndReplyVerifier.verify_dual_viewport_qa(
+                turn_steps, state.last_ui_edit_idx, cwd=cwd
+            )
             if dual_issue:
                 return cls._continue_preserving_reply(dual_issue, turn_steps)
         coverage_issue = None if (skip_verification or is_worker) else EvidenceCoveragePolicy.verify(turn_steps)
         if coverage_issue:
             return cls._continue_preserving_reply(coverage_issue, turn_steps)
+
+        subagent_audit_issue = (
+            None
+            if skip_verification
+            else AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                turn_steps, state.modified_files, raw_user_input, is_worker=is_worker, cwd=cwd
+            )
+        )
+        if subagent_audit_issue:
+            return cls._continue_preserving_reply(subagent_audit_issue, turn_steps)
 
         allow_persistent_daemon = any(p in last_user_input for p in cls.KEEP_DAEMON_OPT_IN_PHRASES)
         if not allow_persistent_daemon and state.last_daemon_start_idx is not None:
@@ -303,7 +316,11 @@ class TurnCompletionGate:
                 turn_steps,
             )
 
-        empty_reply_issue = None if is_worker else VisualAndReplyVerifier.verify_non_empty_final_reply(turn_steps)
+        empty_reply_issue = (
+            None
+            if is_worker
+            else VisualAndReplyVerifier.verify_non_empty_final_reply(turn_steps, raw_user_input)
+        )
         if empty_reply_issue:
             return {"decision": "continue", "reason": empty_reply_issue}
         swallowed_issue = None if is_worker else cls._swallowed_answer_issue(turn_steps)
@@ -459,6 +476,7 @@ class TurnCompletionGate:
             or "[CARD:" in content
             or "AUTO-SLASH [" in content
             or "[COMPACTION_MEMORY_VAULT:" in content
+            or "[PARENT_SESSION_MEMORY_VAULT:" in content
         ):
             return False
         return "Stop hook blocked termination:" in content or "SENIOR-STANDARDS" in content

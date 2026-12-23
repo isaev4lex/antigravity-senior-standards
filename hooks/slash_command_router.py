@@ -13,6 +13,11 @@ import os
 import re
 from typing import Any
 
+from autonomous_orchestration_policy import (
+    BROAD_MULTI_DOMAIN_MISSION_RE,
+    WORKFLOW_OR_TEAMWORK_RE,
+    AutonomousOrchestrationPolicy,
+)
 from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE
 from codebase_scale_policy import CodebaseScalePolicy
 
@@ -149,20 +154,6 @@ GRILL_ME_EXPLICIT_RE = re.compile(
     re.IGNORECASE,
 )
 
-WORKFLOW_OR_TEAMWORK_RE = re.compile(
-    r"(?:\b(?:run_workflow|multi[- ]agent\s+workflow|team\s+of\s+agents|as\s+many\s+agents\s+as|fan\s+out\s+(?:subagents|agents)\s+across\s+all)\b|"
-    r"\b(?:\u043a\u043e\u043c\u0430\u043d\u0434\u043e\u0439\s+\u0430\u0433\u0435\u043d\u0442\u043e\u0432|\u0441\u043a\u043e\u043b\u044c\u043a\u043e\s+(?:\u0445\u043e\u0447\u0435\u0448\u044c|\u0443\u0433\u043e\u0434\u043d\u043e|\u043d\u0443\u0436\u043d\u043e)\s+\u0430\u0433\u0435\u043d\u0442\u043e\u0432|\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c\u043d\u043e\s+(?:\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u044b\u043c\u0438\u0441?\s+)?\u0430\u0433\u0435\u043d\u0442\u0430\u043c\u0438\s+\u043f\u043e\s+\u0432\u0441\u0435\u043c)\b)",
-    re.IGNORECASE,
-)
-BROAD_MULTI_DOMAIN_MISSION_RE = re.compile(
-    r"(?:\b(?:prepare\b[^\n.!?]{0,65}\bfor\s+(?:release|launch|production|go[- ]?live)|(?:release|production|launch|go[- ]?live)\s+readiness|"
-    r"(?:audit|verify|check|fix|harden|review)\s+(?:all|every)\s+(?:the\s+)?(?:services|microservices|modules|subsystems|endpoints|pages|screens|flows|pipelines))\b|"
-    r"\b(?:(?:\u043f\u043e\u0434\u0433\u043e\u0442[\u043e\u0430]\u0432\w*|\u0433\u043e\u0442\u043e\u0432\w*)\b[^\n.!?]{0,85}\b\u043a\s+(?:\u0440\u0435\u043b\u0438\u0437\w*|\u0437\u0430\u043f\u0443\u0441\u043a\w*|\u043f\u0440\u043e\u0434\w*|\u0432\u044b\u043a\u0430\u0442\w*)|"
-    r"(?:\u043f\u0440\u043e\u0432\u0435\u0440\w*|\u043f\u0440\u043e\u0430\u0443\u0434\u0438\u0440\u0443\w*|\u043f\u043e\u0447\u0438\u043d\w*|\u043f\u0440\u043e\u0439\u0434\w+\s+\u043f\u043e)\s+\u0432\u0441(?:\u0435|\u0451|\u0435\u0445|\u0435\u043c)\s+"
-    r"(?:\u0441\u0435\u0440\u0432\u0438\u0441\w*|\u043c\u0438\u043a\u0440\u043e\u0441\u0435\u0440\u0432\u0438\u0441\w*|\u043c\u043e\u0434\u0443\u043b\w*|\u043f\u043e\u0434\u0441\u0438\u0441\u0442\u0435\u043c\w*|\u044d\u043d\u0434\u043f\u043e\u0438\u043d\u0442\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*|\u0440\u0430\u0437\u0434\u0435\u043b\w*|\u0444\u043b\u043e\u0443))\b)",
-    re.IGNORECASE,
-)
-
 SCHEDULE_OR_AUTOMATION_RE = re.compile(
     r"(?:\b(?:every\s+(?:morning|evening|night|hour|monday|tuesday|wednesday|thursday|friday|day\s+at)|recurring\s+(?:schedule|cron|automation)|cron\s+job|set\s+a\s+(?:timer|reminder)\s+(?:for|in)\s+\d+)\b|"
     r"\b(?:\u043a\u0430\u0436\u0434\u043e\u0435\s+\u0443\u0442\u0440\u043e|\u043a\u0430\u0436\u0434\u044b\u0439\s+(?:\u043f\u043e\u043d\u0435\u0434\u0435\u043b\u044c\u043d\u0438\u043a|\u0434\u0435\u043d\u044c\s+\u0432|\u0447\u0430\u0441\s+\u043f\u043e\s+\u0440\u0430\u0441\u043f\u0438\u0441\u0430\u043d\u0438\u044e)|\u043f\u043e\u0441\u0442\u0430\u0432\u044c\s+\u0442\u0430\u0439\u043c\u0435\u0440\s+\u043d\u0430\s+\d+|\u043d\u0430\u0441\u0442\u0440\u043e\u0439\s+(?:\u0440\u0435\u0433\u0443\u043b\u044f\u0440\u043d\u043e\u0435\s+)?\u0440\u0430\u0441\u043f\u0438\u0441\u0430\u043d\u0438\u0435)\b)",
@@ -264,11 +255,11 @@ class SlashCommandAutoRouter:
             "compact" in explicit_cmds or "/compact" in (active_skill_tags or set())
         ):
             directives.append(
-                "AUTO-SLASH [/compact CONTEXT DISCIPLINE]: Context usage exceeds 165K tokens. Keep the active "
-                "window lean via targeted line ranges on large files, concise command output, and zero redundant "
-                "re-reads (do NOT spawn long-running subagents for 1-3 file edits, which leaves the parent prompt "
-                "cache idle until eviction) while built-in auto-compaction runs silently - NEVER ask the user to "
-                "run '/compact' or any '/slash' command!"
+                "AUTO-SLASH [/compact CONTEXT DISCIPLINE]: Context usage exceeds 165K tokens. Keep this parent "
+                "window lean: handle pointed 1-2 file micro-edits inline, but offload multi-file codebase "
+                "exploration, external vendor doc research, and adversarial diff audits to clean-context parallel "
+                "subagents (Model='inherit') so raw file dumps do not bloat this parent window into compaction - "
+                "NEVER ask the user to run '/compact' or any '/slash' command!"
             )
 
         return directives
@@ -387,6 +378,10 @@ class SlashCommandAutoRouter:
                 "domains (<= 4,000 lines & <= 22 files per subagent, ALWAYS keeping Model='inherit'), synthesize "
                 "findings, extract shared SSOT helpers/tokens once, and coordinate disjoint fixes without races."
             )
+        elif not ({'run-workflow', 'teamwork', 'swarm'} & explicit_cmds) and not is_career_search:
+            subsys_dir = AutonomousOrchestrationPolicy.build_subsystem_orchestration_directive(user_input)
+            if subsys_dir:
+                directives.append(subsys_dir)
 
         if not ({"schedule", "automation"} & explicit_cmds) and SCHEDULE_OR_AUTOMATION_RE.search(user_input):
             auto_md = os.path.expanduser("~/.gemini/antigravity/builtin/skills/automation/SKILL.md")

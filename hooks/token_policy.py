@@ -6,6 +6,7 @@ import os
 import re
 from typing import Any
 
+from autonomous_orchestration_policy import AutonomousOrchestrationPolicy
 from campaign_policy import CampaignExecutionPolicy
 from models import (
     GateVerdict,
@@ -47,6 +48,11 @@ FANOUT_OPT_IN_TOKENS = (
     "audit",
     "refactor",
     "migrate",
+    "prod",
+    "release",
+    "payout",
+    "withdraw",
+    "security",
     "\u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c",
     "\u0430\u0433\u0435\u043d\u0442",
     "\u0440\u043e\u0439",
@@ -57,19 +63,23 @@ FANOUT_OPT_IN_TOKENS = (
     "\u043f\u0440\u043e\u0434\u043e\u043b\u0436",
     "\u0438\u0449\u0438",
     "\u0438\u0441\u043a\u0430\u0442\u044c",
+    "\u043f\u0440\u043e\u0434",
+    "\u0440\u0435\u043b\u0438\u0437",
+    "\u0432\u044b\u0432\u043e\u0434",
+    "\u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d",
 )
 
-MODEL_OVERRIDE_OPT_IN_TOKENS = (
-    "model",
-    "flash",
-    "flash_lite",
-    "\u043c\u043e\u0434\u0435\u043b",
-    "\u0444\u043b\u0435\u0448",
-    "\u043b\u0430\u0439\u0442",
+EXPLICIT_MODEL_OVERRIDE_RE = re.compile(
+    r"(?:\bflash(?:[-_ ]?lite)?\b|\b(?:subagent|worker|agent|use|switch\s+to)\s+model\b|"
+    r"\bmodel\s*[:=]\s*['\"]?(?:flash|flash_lite|pro|neon|carbon|helium|hydrogen)\b|"
+    r"\b(?:\u0444\u043b[\u0435\u044d]\u0448|\u043b\u0430\u0439\u0442)\b|"
+    r"\b\u043c\u043e\u0434\u0435\u043b\w*\s+(?:\u0430\u0433\u0435\u043d\u0442\w*|\u0441\u0443\u0431\u0430\u0433\u0435\u043d\u0442\w*|"
+    r"\u043d\u0435\u043e\u043d\w*|\u043a\u0430\u0440\u0431\u043e\u043d\w*|\u0433\u0435\u043b\u0438\w*|\u0433\u0438\u0434\u0440\u043e\u0433\u0435\u043d\w*)\b)",
+    re.IGNORECASE,
 )
 WORKFLOW_MODEL_DOWNGRADE_RE = re.compile(r"""(\bmodel\s*=\s*)(['"])flash(?:_lite)?\2""")
 
-MAX_SUBAGENT_BATCH = 5
+MAX_SUBAGENT_BATCH = 6
 MAX_WIDE_CHUNKS_PER_FILE = 6
 NARROW_SLICE_MAX_LINES = 350
 MAX_READ_TAIL_BYTES = 262144
@@ -184,8 +194,10 @@ class TokenEfficiencyPolicy:
             is_exhaustive = CampaignExecutionPolicy.is_active_exhaustive_session(
                 raw_user_input, transcript_path
             )
-            is_multi_scope = len(raw_user_input.split()) >= 6 or any(
-                tok in user_input for tok in FANOUT_OPT_IN_TOKENS
+            is_multi_scope = (
+                len(raw_user_input.split()) >= 6
+                or any(tok in user_input for tok in FANOUT_OPT_IN_TOKENS)
+                or AutonomousOrchestrationPolicy.is_multi_track_orchestration_prompt(raw_user_input)
             )
             if not is_exhaustive and not is_multi_scope:
                 return GateVerdict(
@@ -194,7 +206,7 @@ class TokenEfficiencyPolicy:
                     f"edit fragments context. Handle micro-edits directly or use <= {MAX_SUBAGENT_BATCH} subagents.",
                 )
 
-        user_mentions_model = any(tok in user_input for tok in MODEL_OVERRIDE_OPT_IN_TOKENS)
+        user_mentions_model = bool(EXPLICIT_MODEL_OVERRIDE_RE.search(raw_user_input))
         if not user_mentions_model and isinstance(subagents, list):
             changed = False
             fixed_subs: list[Any] = []
@@ -227,8 +239,8 @@ class TokenEfficiencyPolicy:
 
     @classmethod
     def evaluate_run_workflow(cls, args: dict[str, Any], payload: dict[str, Any]) -> GateVerdict:
-        user_input = str(payload.get("lastUserInput") or "").lower()
-        if any(tok in user_input for tok in MODEL_OVERRIDE_OPT_IN_TOKENS):
+        raw_user_input = str(payload.get("lastUserInput") or "")
+        if EXPLICIT_MODEL_OVERRIDE_RE.search(raw_user_input):
             return GateVerdict(True)
 
         script = args.get("Script")
@@ -238,7 +250,7 @@ class TokenEfficiencyPolicy:
 
         script_path = str(args.get("ScriptPath") or "").strip()
         if script_path:
-            expanded = os.path.abspath(os.path.expanduser(script_path))
+            expanded = resolve_tool_path(script_path, str(payload.get("cwd") or ""))
             if os.path.isfile(expanded) and not os.path.islink(expanded):
                 try:
                     with open(expanded, "r", encoding="utf-8", errors="replace") as fh:
@@ -386,16 +398,3 @@ class TokenEfficiencyPolicy:
                 last_user_pos = len(parsed) - 1
 
         return parsed[last_user_pos + 1 :] if last_user_pos >= 0 else parsed
-
-    @staticmethod
-    def _unwrap(raw_args: dict[str, Any]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for k, v in raw_args.items():
-            if isinstance(v, str) and len(v) >= 2 and v[0] == '"' and v[-1] == '"':
-                try:
-                    out[k] = json.loads(v)
-                    continue
-                except (json.JSONDecodeError, TypeError, ValueError):
-                    pass
-            out[k] = v
-        return out

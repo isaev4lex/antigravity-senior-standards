@@ -17,7 +17,7 @@
 
 | Version | Supported | Platforms |
 | :--- | :--- | :--- |
-| `4.0.x` | Yes | macOS, Linux, Windows (Python 3.9+) |
+| `6.2.x` | Yes | macOS, Linux, Windows (Python 3.9+) |
 
 ## Reporting a Vulnerability
 

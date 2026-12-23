@@ -54,6 +54,7 @@ class TranscriptWindowContext:
     has_prior_checkpoint: bool = False
     last_checkpoint_step_idx: int = -1
     has_vault_for_last_checkpoint: bool = False
+    has_parent_session_vault: bool = False
     latest_tokens: int = 0
     active_card_ids: set[str] = field(default_factory=set)
     active_skill_tags: set[str] = field(default_factory=set)
@@ -219,8 +220,12 @@ class CardRetriever:
                 tok = int(obj.get("input_tokens") or 0) + int(obj.get("cache_read_tokens") or 0)
                 if tok > 0:
                     ctx.latest_tokens = tok
-            elif stype == "SYSTEM_MESSAGE" and vault_tag and vault_tag in str(obj.get("content") or ""):
-                ctx.has_vault_for_last_checkpoint = True
+            elif stype == "SYSTEM_MESSAGE":
+                sys_txt = str(obj.get("content") or "")
+                if vault_tag and vault_tag in sys_txt:
+                    ctx.has_vault_for_last_checkpoint = True
+                if "[PARENT_SESSION_MEMORY_VAULT:parent=" in sys_txt:
+                    ctx.has_parent_session_vault = True
             if is_user_turn_boundary(obj):
                 user_indices.append(idx)
 
