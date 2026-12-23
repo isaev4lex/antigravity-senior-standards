@@ -76,6 +76,8 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
         PromptCase("en_direct", "Spawn parallel subagents to map the codebase, vendor API docs, and threat model", "autonomous-orchestration"),
         PromptCase("semantic", "You haven't thought through wallet binding and withdrawal edge cases - ship everything to prod", "autonomous-orchestration"),
         PromptCase("en_direct", "Build an interactive study portal engineered with cognitive psychology and active recall", "autonomous-orchestration"),
+        PromptCase("en_direct", "Audit our flashcards and quiz prompts for pre-reveal answer spoilers and Leitner spaced repetition math", "cognitive-product-psychology"),
+        PromptCase("semantic", "Quiz stems leak the target answer before reveal and synthesis steps use passive 1-click completion", "cognitive-product-psychology"),
     PromptCase("multilingual", "\u0421\u043e\u0437\u0434\u0430\u0439 \u0441\u0430\u0439\u0442-\u0443\u0447\u0435\u0431\u043d\u0438\u043a \u043f\u043e \u0432\u0441\u0435\u043c \u043f\u0443\u043d\u043a\u0442\u0430\u043c \u043f\u0441\u0438\u0445\u043e\u043b\u043e\u0433\u0438\u0438 \u0447\u0442\u043e\u0431\u044b \u0438\u0434\u0435\u0430\u043b\u044c\u043d\u043e \u0437\u0430\u043f\u043e\u043c\u043d\u0438\u0442\u044c \u043c\u0430\u0442\u0435\u0440\u0438\u0430\u043b", "autonomous-orchestration"),
     PromptCase("multilingual", "\u0412\u044b\u0432\u043e\u0434 \u0441\u0440\u0435\u0434\u0441\u0442\u0432 \u0442\u044b \u043d\u0435 \u043f\u0440\u043e\u0434\u0443\u043c\u0430\u043b! \u0421\u0434\u0435\u043b\u0430\u0439 \u0432\u0441\u0451 \u0433\u043e\u0442\u043e\u0432\u044b\u043c \u043f\u043e\u0434 \u043f\u0440\u043e\u0434.", "autonomous-orchestration"),
         PromptCase("multilingual", "\u05ea\u05e2\u05e9\u05d4 \u05d0\u05ea \u05d4\u05de\u05e2\u05e8\u05db\u05ea \u05de\u05d5\u05db\u05df \u05dc\u05e4\u05e8\u05d5\u05d3\u05e7\u05e9\u05df", "autonomous-orchestration"),
@@ -173,6 +175,13 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
         "causal-falsification",
         last_error="Traceback (most recent call last):\n  RuntimeError: worker crash 502",
     ),
+    PromptCase("multilingual", "\u041f\u0440\u043e\u0432\u0435\u0440\u044c \u0444\u043b\u0435\u0448-\u043a\u0430\u0440\u0442\u043e\u0447\u043a\u0438 \u043f\u043e \u043a\u043e\u0433\u043d\u0438\u0442\u0438\u0432\u043d\u043e\u0439 \u043f\u0441\u0438\u0445\u043e\u043b\u043e\u0433\u0438\u0438 \u0438 \u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b\u044c\u043d\u043e\u043c\u0443 \u043f\u043e\u0432\u0442\u043e\u0440\u0435\u043d\u0438\u044e \u0431\u0435\u0437 \u0441\u043f\u043e\u0439\u043b\u0435\u0440\u043e\u0432 \u043e\u0442\u0432\u0435\u0442\u043e\u0432", "cognitive-product-psychology"),
+    PromptCase(
+        "context_followup",
+        "Let's do the report in English and the study site in Russian",
+        "autonomous-orchestration",
+        prev_user="1. Write the security architecture report.\n2. Build an interactive study website using cognitive psychology and active recall. How do you like this idea?",
+    ),
     PromptCase(
         "context_followup",
         "Make the numbers add up",
@@ -200,6 +209,8 @@ NEGATIVE_TRAP_CASES: tuple[PromptCase, ...] = (
     PromptCase("brittle_trap", "Translate: Make the wallet withdrawal flow production-ready", "", forbidden_substrings=("[CARD:",)),
     PromptCase("brittle_trap", "Only explain what KYC means in fintech", "", forbidden_substrings=("[CARD:autonomous-orchestration]", "[CARD:campaign-")),
     PromptCase("brittle_trap", "Is this script production-ready?", "", forbidden_substrings=("[CARD:autonomous-orchestration]", "CHIEF-ARCHITECT PARALLEL SUBAGENTS")),
+    PromptCase("brittle_trap", "\u0422\u0430\u043a. \u041e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0441\u044c.", "", forbidden_substrings=("[CARD:",)),
+    PromptCase("brittle_trap", "\u041f\u043e\u043d\u044f\u043b", "", forbidden_substrings=("[CARD:",)),
 )
 
 
@@ -291,6 +302,7 @@ def evaluate_action_and_stop_coverage() -> dict[str, Any]:
         ({"name": "edit_file", "args": {"Path": "/app/workers/proxy_pool.py", "Content": "socks5"}}, "pool-scheduling-antiban"),
         ({"name": "write_file", "args": {"Path": "/tmp/cancel_safe_mode.bat", "Content": "bcdedit"}}, "target-runtime-resilience"),
         ({"name": "edit_file", "args": {"Path": "/srv/service/api.py", "Content": "APIRouter"}}, "operator-autonomy-control"),
+        ({"name": "write_file", "args": {"Path": "/app/study/trainer.js", "Content": "spacedRepetition"}}, "cognitive-product-psychology"),
     )
     hits = 0
     for tc, expected in action_probes:

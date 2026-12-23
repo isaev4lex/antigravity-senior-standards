@@ -1,6 +1,6 @@
 """
 Context-aware PreInvocation cognitive router (v5.0):
-- Uses hybrid BM25 + 22-D dense concept & cross-pair retrieval over modular cards (`cards/*.md`).
+- Uses hybrid BM25 + 28-D dense concept & cross-pair retrieval over modular cards (`cards/*.md`).
 - Deduplicates active cards and preloaded skills across the post-compaction transcript window
   so context is never polluted with stacked duplicate copies.
 - Fires mid-turn action-triggered cards (`invocationNum >= 1`) when a tool call touches a new
@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE
+from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, is_pause_or_readonly_prompt
 from card_retriever import CONCEPT_PATTERNS, INLINE_NEGATED_POLL_RE, CardRetriever, load_all_cards
 from codebase_scale_policy import CodebaseScalePolicy
 from compaction_vault import CompactionMemoryVault
@@ -145,18 +145,19 @@ class RootCausePolicy:
                 vault_chunks.append(c_vault)
         vault_block = "\n\n".join(vault_chunks)
 
-        if PURE_TRANSLATE_OR_EXPLAIN_RE.search(last_user) or PAUSE_OR_READONLY_PROMPT_RE.search(last_user):
+        if PURE_TRANSLATE_OR_EXPLAIN_RE.search(last_user) or is_pause_or_readonly_prompt(last_user):
             return cls._wrap_injected_blocks([vault_block]) if vault_block else {}
         if META_QUOTED_PROMPT_RE.search(last_user):
             return cls._wrap_injected_blocks([vault_block]) if vault_block else {}
-        if len(last_user) <= 20 and TRIVIAL_ACK_RE.match(last_user):
+        effective_user = CardRetriever.synthesize_proposal_followup_input(last_user, ctx)
+        if effective_user == last_user and len(last_user) <= 20 and TRIVIAL_ACK_RE.match(last_user):
             if not CampaignExecutionPolicy.is_active_exhaustive_session(last_user, transcript_path):
                 return cls._wrap_injected_blocks([vault_block]) if vault_block else {}
 
-        formal_opt_in = bool(FORMAL_DOC_OPT_IN_RE.search(last_user))
-        factual_challenge = bool(FACTUAL_OR_MEMORY_CHALLENGE_RE.search(last_user))
+        formal_opt_in = bool(FORMAL_DOC_OPT_IN_RE.search(effective_user))
+        factual_challenge = bool(FACTUAL_OR_MEMORY_CHALLENGE_RE.search(effective_user))
         picked_cards = CardRetriever.retrieve_for_turn_start(
-            last_user, ctx, formal_doc_opt_in=formal_opt_in
+            effective_user, ctx, formal_doc_opt_in=formal_opt_in
         )
         picked_ids = {c.card_id for c in picked_cards}
 
@@ -172,7 +173,7 @@ class RootCausePolicy:
                     break
 
         if (
-            CodebaseScalePolicy.is_whole_codebase_mission(last_user)
+            CodebaseScalePolicy.is_whole_codebase_mission(effective_user)
             and "ui-preserve-proportions-qa" not in picked_ids
             and "ui-preserve-proportions-qa" not in ctx.active_card_ids
         ):
@@ -207,9 +208,9 @@ class RootCausePolicy:
         ):
             blocks.append(campaign_block)
 
-        is_recurring = cls.is_recurring_failure_prompt(last_user)
+        is_recurring = cls.is_recurring_failure_prompt(effective_user)
         for slash_block in SlashCommandAutoRouter.build_auto_slash_directives(
-            last_user,
+            effective_user,
             payload,
             latest_context_tokens=ctx.latest_tokens,
             recurring_bug=is_recurring,

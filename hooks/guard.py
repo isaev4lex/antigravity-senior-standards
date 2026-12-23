@@ -19,6 +19,7 @@ if HOOKS_DIR not in sys.path:
 
 from ai_footprint_policy import AiFootprintPolicy
 from ast_security_scanner import AstAndVulnerabilityScanner
+from autonomous_orchestration_policy import AutonomousOrchestrationPolicy
 from browser_workflow_policy import BrowserAndWorkspacePolicy
 from card_retriever import CardRetriever
 from dialogue_policy import DialoguePolicy
@@ -29,6 +30,7 @@ from root_cause_policy import RootCausePolicy
 from shell_policy import ShellCommandPolicy, SubagentRoutingPolicy
 from stop_gate import TurnCompletionGate
 from token_policy import TokenEfficiencyPolicy
+from workspace_canon_policy import WorkspaceCanonPolicy
 
 
 class GuardDispatcher:
@@ -73,7 +75,7 @@ class GuardDispatcher:
             cmd = str(args.get("CommandLine") or "")
             verdict = ShellCommandPolicy.evaluate(cmd, last_user, args=args, cwd=cwd)
         elif name == "write_file":
-            verdict = cls._evaluate_write_file(args, last_user, cwd)
+            verdict = cls._evaluate_write_file(args, payload, last_user, cwd)
         elif name == "edit_file":
             verdict = cls._evaluate_edit_file(args, payload, last_user, cwd)
         elif name == "call_mcp_tool" or name.startswith("mcp_chrome-bridge_local_chrome_"):
@@ -96,8 +98,16 @@ class GuardDispatcher:
         return {"decision": "allow"}
 
     @classmethod
-    def _evaluate_write_file(cls, args: dict[str, Any], last_user: str, cwd: str = "") -> GateVerdict:
+    def _evaluate_write_file(
+        cls, args: dict[str, Any], payload: dict[str, Any], last_user: str, cwd: str = ""
+    ) -> GateVerdict:
         path = resolve_tool_path(str(args.get("Path") or ""), cwd)
+        canon_verdict = WorkspaceCanonPolicy.evaluate_pre_tool_ui_canon(path, payload)
+        if not canon_verdict.allowed:
+            return canon_verdict
+        solo_verdict = AutonomousOrchestrationPolicy.evaluate_pre_tool_multi_file_solo(path, payload)
+        if not solo_verdict.allowed:
+            return solo_verdict
         content = str(args.get("Content") or "")
         is_append = args.get("Append") is True or str(args.get("Append") or "").lower() == "true"
         verdict = AiFootprintPolicy.evaluate_file_write(path, content, last_user)
@@ -126,6 +136,12 @@ class GuardDispatcher:
         cls, args: dict[str, Any], payload: dict[str, Any], last_user: str, cwd: str = ""
     ) -> GateVerdict:
         path = resolve_tool_path(str(args.get("Path") or ""), cwd)
+        canon_verdict = WorkspaceCanonPolicy.evaluate_pre_tool_ui_canon(path, payload)
+        if not canon_verdict.allowed:
+            return canon_verdict
+        solo_verdict = AutonomousOrchestrationPolicy.evaluate_pre_tool_multi_file_solo(path, payload)
+        if not solo_verdict.allowed:
+            return solo_verdict
         verdict = LongFileReadGuard.evaluate_edit(path, payload)
         if not verdict.allowed:
             return verdict

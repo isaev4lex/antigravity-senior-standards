@@ -6,7 +6,7 @@
 
 Progressive rule-card routing and deterministic code/UI verification hooks for **Google Antigravity** (`macOS`, `Linux`, `Windows`), implemented entirely in the Python 3.10+ standard library (`0` third-party packages, `0` network calls).
 
-Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating injected reminders across multi-turn chats, `v6.3.0` splits engineering standards across four layers so rules cost tokens only when relevant or violated, while scoping `PreToolUse` and `Stop` checks strictly to newly authored diffs.
+Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating injected reminders across multi-turn chats, `v6.4.0` splits engineering standards across four layers so rules cost tokens only when relevant or violated, while scoping `PreToolUse` and `Stop` checks strictly to newly authored diffs.
 
 ---
 
@@ -15,33 +15,33 @@ Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating 
 ```mermaid
 flowchart TD
   L1["Every turn (System prompt)\nrules/AGENTS.md: ~1.5k-token cached core + 1-line card index"] --> L2
-  L2["Before reasoning (PreInvocation, invocationNum == 0)\nBM25 + 27-D concept & cross-pair retriever over cards/*.md\nEnriched with recent files & last error; deduplicated across sticky turns"] --> L3
-  L3["Tool execution & mid-turn (PreToolUse + invocationNum >= 1)\nDeterministic code checks (0 tokens until broken)\n+ action-triggered cards matched on {tool, path, code}"] --> L4
-  L4["Before finishing (Stop hook)\nAST call-signature, OWASP, async/transaction & DOM geometry checks\nRule text surfaced only on failure + optional miss audit log"]
+  L2["Before reasoning (PreInvocation, invocationNum == 0)\nBM25 + 28-D concept & cross-pair retriever over cards/*.md\n2-turn proposal continuity + workspace DESIGN.md/ARCHITECTURE.md preload"] --> L3
+  L3["Tool execution & mid-turn (PreToolUse + invocationNum >= 1)\nDeterministic code, DESIGN.md canon & 5th-file multi-agent gates\n+ action-triggered cards matched on {tool, path, code}"] --> L4
+  L4["Before finishing (Stop hook)\nAST call-signature, OWASP, Wave-2 critic & DOM geometry checks\nRule text surfaced only on failure + optional miss audit log"]
 ```
 
-1. **Compact Cached Prefix (`rules/AGENTS.md` - `5,974` bytes / `~1,552` tokens):** Holds only invariants that apply to every turn (verify before guessing & post-compaction monotonic `t1 < t2 < t3` factual precision, Chief-Architect implicit spec expansion, right-sized `Model="inherit"` subagent fleet & domain-specific adversarial critics, full equivalence-class fixes, target-runtime simulation & live preview preservation, human operator autonomy without AI babysitting, inductive evidence-before-verdict reporting, Act-vs-Confirm autonomy boundary, modular English-only code hygiene, OWASP baseline) plus a 1-line index of all domain cards (`cards/<id>.md`) so the model can also read any card directly on demand.
-2. **Context-Aware Retriever & Loss-Free Compaction / Parent-Session Memory Vault (`PreInvocation`):** Builds a query from `lastUserInput`, `prev_user_input` (for short follow-ups like `"fix it"`), `recent_files`, and `last_error`. Scores domain cards in `< 2ms` using subword-aware `BM25` + a 27-dimensional multilingual (`EN/RU/HE`) concept vector + pairwise cross-concept interaction boosts (matching `"collector blocked after fifty requests"` to `pool-scheduling-antiban` with zero shared keywords). Tracks `[CARD:<id>]` and preloaded `SKILL.md` tags across the post-compaction window (`STICKY_USER_TURNS = 8`) so active cards are never stacked twice. Right after any `~512K`-token `CHECKPOINT` compaction (or on Turn 1 of a spun-off child chat linked via `.parent_session.json`), `CompactionMemoryVault` recovers a single cached, byte-bounded ledger of modified/read file paths, pinned hard constraints, stratified chronological user turns (`t1 < t2 < ...`), and the last deliverable snapshot directly from uncompacted `transcript_full.jsonl` on disk.
-3. **Zero-Token Code Checks & Mid-Turn Action Triggers (`PreToolUse` + `invocationNum >= 1`):** Rules checkable in code (blocking sync I/O inside `async def`, network/sleep inside `transaction.atomic()`, missing HTTP `timeout=`, `shell=True`/`eval`/SQLi/XSS, narrow upload whitelists omitting `.heic`, duplicate unchanged file reads, unrequested lockfile dumps) cost **0 prompt tokens** until broken. When an allowed tool enters a new domain mid-turn (e.g. `edit_file` on `.css` or `attestation.py`, or `chrome_select_option`), the matching card is injected once before the next model step.
-4. **Stop Verification, Claim-vs-Evidence & Miss Auditing (`Stop`):** Reads the turn with truncated fields restored from `transcript_full.jsonl`. `EVIDENCE COVERAGE GATE` blocks replies claiming "verified live" or "release-ready" when browser evidence covers fewer routes and interactions than the edited UI surface, unless the reply lists what is not verified. `BACKGROUND TASK WATCHDOG GATE` requires a task-bound timer once a one-shot task timeout has fired. Verifies Python call signatures, unresolved symbols/imports, `file:///` links, dual-viewport (`1440px` + `390px`) Retina UI QA on touched frontend files, and adversarial `principal-auditor` review on critical auth/cert/auto-lock guards. Setting `SENIOR_STANDARDS_MISS_LOG=/path/to/misses.jsonl` logs any `Stop` violation whose domain card was absent from that turn so new prompts can be added directly to the benchmark.
+1. **Compact Cached Prefix (`rules/AGENTS.md` - `5,978` bytes / `~1,553` tokens):** Holds only invariants that apply to every turn (verify before guessing, project `DESIGN.md`/`ARCHITECTURE.md` canons & post-compaction monotonic `t1 < t2 < t3` factual precision, Chief-Architect implicit spec expansion, right-sized `Model="inherit"` subagent fleet & domain-specific adversarial critics, full equivalence-class fixes, target-runtime simulation & live preview preservation, human operator autonomy without AI babysitting, inductive evidence-before-verdict reporting, Act-vs-Confirm autonomy boundary, modular English-only code hygiene, OWASP baseline) plus a 1-line index of all domain cards (`cards/<id>.md`) so the model can also read any card directly on demand.
+2. **Context-Aware Retriever, 2-Turn Proposal Continuity, Canon Preload & Memory Vault (`PreInvocation`):** Synthesizes unexecuted 2-turn proposal-to-approval flows (`"How do you like this idea?" -> "Go ahead / report in EN, site in RU"`), enriches queries with `recent_files` and `last_error`, and preloads workspace `DESIGN.md` / `ARCHITECTURE.md` canons once per post-compaction window. Scores `22` cards in `< 2ms` using subword-aware `BM25` + a 28-dimensional multilingual (`EN/RU/HE`) concept vector + pairwise cross-concept interaction boosts (matching `"collector blocked after fifty requests"` to `pool-scheduling-antiban` with zero shared keywords). Tracks `[CARD:<id>]` and preloaded `SKILL.md` / canon tags across `STICKY_USER_TURNS = 8` so active cards are never stacked twice. Right after any `~512K`-token `CHECKPOINT` compaction (or on Turn 1 of a spun-off child chat linked via `.parent_session.json`), `CompactionMemoryVault` recovers a single cached, byte-bounded ledger of modified/read file paths, pinned hard constraints, stratified chronological user turns (`t1 < t2 < ...`), and the last deliverable snapshot directly from uncompacted `transcript_full.jsonl` on disk.
+3. **Zero-Token Code Checks, Proactive Multi-Agent Gate & Mid-Turn Action Triggers (`PreToolUse` + `invocationNum >= 1`):** Rules checkable in code (blocking sync I/O inside `async def`, network/sleep inside `transaction.atomic()`, missing HTTP `timeout=`, `shell=True`/`eval`/SQLi/XSS, narrow upload whitelists omitting `.heic`, unread post-compaction `DESIGN.md` on UI edits, solo single-agent grinding onto a `5th` distinct project code/UI file with `0` subagents, duplicate unchanged file reads, unrequested lockfile dumps) cost **0 prompt tokens** until broken. When an allowed tool enters a new domain mid-turn (e.g. `edit_file` on `.css`, `attestation.py`, or `spacedRepetition`, or `chrome_select_option`), the matching card is injected once before the next model step.
+4. **Stop Verification, Wave-2 Critics, Claim-vs-Evidence & Miss Auditing (`Stop`):** Reads the turn with truncated fields restored from `transcript_full.jsonl`. `EVIDENCE COVERAGE GATE` blocks replies claiming "verified live" or "release-ready" when browser evidence covers fewer routes and interactions than the edited UI surface, unless the reply lists what is not verified. `BACKGROUND TASK WATCHDOG GATE` requires a task-bound timer once a one-shot task timeout has fired, while `LIVE PREVIEW SERVER GATE` preserves local preview servers backing open tabs. Verifies Python call signatures, unresolved symbols/imports, `file:///` links, dual-viewport (`1440px` + `390px`) 22-metric Retina UI QA on touched frontend files, and Wave-2 post-build adversarial review (`principal-auditor` + Cognitive/UX Psychology Critic). Setting `SENIOR_STANDARDS_MISS_LOG=/path/to/misses.jsonl` logs any `Stop` violation whose domain card was absent from that turn so new prompts can be added directly to the benchmark.
 
 ---
 
 ## Measured Benchmark (`python3 scripts/benchmark.py`)
 
-Reproduce locally with `python3 scripts/benchmark.py --check` (`114` labeled prompts: `96` positive across EN/RU/HE, zero-keyword-overlap semantic phrasing, and context-dependent short follow-ups + `18` brittle-keyword traps such as `"continue"`, `"resume"`, `"search"`, `"all"`, `"agent"`, pure `"Is this script production-ready?"` Q&A, non-technical `"cards blocked"`, translations, and cold-email questions):
+Reproduce locally with `python3 scripts/benchmark.py --check` (`120` labeled prompts: `100` positive across EN/RU/HE, zero-keyword-overlap semantic phrasing, and 2-turn proposal/context follow-ups + `20` brittle-keyword traps such as `"continue"`, `"resume"`, `"search"`, `"all"`, `"agent"`, standalone `"Stop."`, pure `"Is this script production-ready?"` Q&A, non-technical `"cards blocked"`, translations, and cold-email questions):
 
-| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v6.3.0` (4-Layer Progressive Cards) | Delta |
+| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v6.4.0` (4-Layer Progressive Cards) | Delta |
 | :--- | :---: | :---: | :---: |
-| Always-on `rules/AGENTS.md` | `23,730 B` (`~6,164` tok) | `5,974 B` (`~1,552` tok) | **-74.8%** |
-| End-of-chat rule tokens (`20-turn` Trivial Q&A) | `~15,240` tok | `~1,552` tok | **-89.8%** |
-| End-of-chat rule tokens (`20-turn` Backend Bugfix) | `~24,167` tok | `~4,107` tok | **-83.0%** |
-| End-of-chat rule tokens (`20-turn` Frontend UI Refactor) | `~28,668` tok | `~6,097` tok | **-78.7%** |
-| End-of-chat rule tokens (`20-turn` Scraper & Cert Guard) | `~28,668` tok | `~5,015` tok | **-82.5%** |
-| Cumulative billed rule tokens across 20 turns (4-workflow avg) | `~315,509` tok | `~63,269` tok | **-79.9%** |
-| Retrieval `Recall@1` / `Recall@5` (`96` positive prompts) | Keyword regex | **`96.9%` / `100.0%`** | `100.0%` semantic `@5` |
-| Brittle-keyword trap clean rate (`18` negative traps) | Misfired on `continue` | **`100.0%`** (`18/18` clean) | `0` false triggers |
-| Retriever latency (`p50` / `p95`, cold Python stdlib) | - | **`0.20 ms` / `1.45 ms`** | `< 0.03%` of 5s hook budget |
+| Always-on `rules/AGENTS.md` | `23,730 B` (`~6,164` tok) | `5,978 B` (`~1,553` tok) | **-74.8%** |
+| End-of-chat rule tokens (`20-turn` Trivial Q&A) | `~15,240` tok | `~1,553` tok | **-89.8%** |
+| End-of-chat rule tokens (`20-turn` Backend Bugfix) | `~24,167` tok | `~4,108` tok | **-83.0%** |
+| End-of-chat rule tokens (`20-turn` Frontend UI Refactor) | `~28,668` tok | `~6,098` tok | **-78.7%** |
+| End-of-chat rule tokens (`20-turn` Scraper & Cert Guard) | `~28,668` tok | `~5,016` tok | **-82.5%** |
+| Cumulative billed rule tokens across 20 turns (4-workflow avg) | `~315,509` tok | `~63,290` tok | **-79.9%** |
+| Retrieval `Recall@1` / `Recall@3` / `Recall@5` (`100` positive) | Keyword regex | **`95.0%` / `100.0%` / `100.0%`** | `100.0%` semantic `@5` |
+| Brittle-keyword trap clean rate (`20` negative traps) | Misfired on `continue` | **`100.0%`** (`20/20` clean) | `0` false triggers |
+| Retriever latency (`p50` / `p95`, cold Python stdlib) | - | **`0.22 ms` / `1.42 ms`** | `< 0.03%` of 5s hook budget |
 
 *(Token counts use `bytes / 3.85` across identical 20-turn `transcript.jsonl` simulations in `scripts/benchmark.py`.)*
 
@@ -80,11 +80,11 @@ irm https://raw.githubusercontent.com/isaev4lex/antigravity-senior-standards/mai
 | Path | Role |
 | :--- | :--- |
 | `rules/AGENTS.md` | `~1.5k`-token cached core rules + 1-line domain card index. |
-| `cards/*.md` | `21` modular cards (`core-kernel` + `20` domain cards) with `when`, `concepts`, and `{tools, paths, code}` triggers. |
-| `hooks/*.py` | `CardRetriever`, `AutonomousOrchestrationPolicy`, `CompactionMemoryVault`, `RootCausePolicy`, `AstAndVulnerabilityScanner`, `PythonCallSignatureVerifier`, `TurnCompletionGate`, and action policies. |
+| `cards/*.md` | `22` modular cards (`core-kernel` + `21` domain cards) with `when`, `concepts`, and `{tools, paths, code}` triggers. |
+| `hooks/*.py` | `CardRetriever`, `AutonomousOrchestrationPolicy`, `WorkspaceCanonPolicy`, `CompactionMemoryVault`, `RootCausePolicy`, `AstAndVulnerabilityScanner`, `PythonCallSignatureVerifier`, `TurnCompletionGate`, and action policies. |
 | `skills/*/SKILL.md` | On-demand runbooks: `production-engineering`, `product-ui-ux-qa` (`audit_dom_geometry.js`), `security-review`, `project-guru`. |
 | `agents/principal-auditor.md` | Adversarial line-by-line architecture, concurrency, and security review subagent. |
-| `scripts/benchmark.py` | `114`-prompt retrieval, brittle-trap, latency, and 20-turn session token benchmark (`--check`). |
+| `scripts/benchmark.py` | `120`-prompt retrieval, brittle-trap, latency, and 20-turn session token benchmark (`--check`). |
 
 Run all unit tests, AST/security self-audits, release packaging checks, benchmark assertions, and official schema validation:
 

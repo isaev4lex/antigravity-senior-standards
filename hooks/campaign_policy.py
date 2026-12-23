@@ -36,6 +36,49 @@ PAUSE_OR_READONLY_PROMPT_RE = re.compile(
     re.IGNORECASE,
 )
 
+READONLY_PREFIX_RE = re.compile(
+    r"^[\s.!?]*(?:only\s+(?:explain|answer|describe)|just\s+(?:answer|explain)|"
+    r"\u0442\u043e\u043b\u044c\u043a\u043e\s+(?:\u043e\u0442\u0432\u0435\u0442\u044c|\u043e\u0431\u044a\u044f\u0441\u043d\u0438|\u0440\u0430\u0441\u0441\u043a\u0430\u0436\u0438))\b",
+    re.IGNORECASE,
+)
+LEADING_PAUSE_STRIP_RE = re.compile(
+    r"^[\s.!?]*(?:\u0442\u0430\u043a[\s.!?,:-]+)?(?:stop|pause|wait|hold\s+on|"
+    r"\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0441\u044c|\u0441\u0442\u043e\u043f|\u043f\u043e\u0434\u043e\u0436\u0434\u0438|\u043f\u043e\u0433\u043e\u0434\u0438)\b[\s.!?,:-]*",
+    re.IGNORECASE,
+)
+EXPLICIT_HALT_CLAUSE_RE = re.compile(
+    r"\b(?:before\s+running\s+anything|do\s+not\s+(?:run|execute|edit|touch|start)|"
+    r"don'?t\s+(?:run|execute|edit|touch|start)|wait\s+for\s+my|"
+    r"\u043d\u0438\u0447\u0435\u0433\u043e\s+\u043d\u0435\s+(?:\u0434\u0435\u043b\u0430\u0439|\u0442\u0440\u043e\u0433\u0430\u0439|\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439|\u043c\u0435\u043d\u044f\u0439)|"
+    r"\u043d\u0435\s+(?:\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439|\u0442\u0440\u043e\u0433\u0430\u0439|\u0434\u0435\u043b\u0430\u0439)\s+\u043f\u043e\u043a\u0430)\b",
+    re.IGNORECASE,
+)
+POST_PAUSE_ACTION_CUE_RE = re.compile(
+    r"\b(?:fix|build|create|implement|refactor|redesign|update|edit|write|run|deploy|check|inspect|audit|verify|make|search|apply|add|remove|extract|split|prepare|finish|"
+    r"\u043f\u043e\u0447\u0438\u043d\w*|\u0438\u0441\u043f\u0440\u0430\u0432\w*|\u0441\u0434\u0435\u043b\u0430\w*|\u043f\u0435\u0440\u0435\u0434\u0435\u043b\u0430\w*|"
+    r"\u0441\u043e\u0437\u0434\u0430\w*|\u043f\u0435\u0440\u0435\u043f\u0438\u0448\w*|\u043f\u043e\u0441\u043c\u043e\u0442\u0440\w*|\u043f\u0440\u043e\u0432\u0435\u0440\w*|"
+    r"\u043f\u0440\u043e\u0447\u0438\u0442\u0430\w*|\u0432\u044b\u043d\u0435\u0441\w*|\u0440\u0430\u0437\u0431\u0435\u0439|\u0440\u0430\u0441\u043a\u0438\u0434\u0430\w*|"
+    r"\u0437\u0430\u043f\u0443\u0441\u0442\w*|\u043e\u0431\u043d\u043e\u0432\w*|\u0434\u043e\u0431\u0430\u0432\w*|\u043f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\w*|"
+    r"\u0438\u0449\u0438|\u0438\u0441\u043a\u0430\u0442\u044c)\b",
+    re.IGNORECASE,
+)
+
+
+def is_pause_or_readonly_prompt(user_input: str) -> bool:
+    """Distinguishes true halt/read-only commands from urgent 'Stop. Fix/Rebuild...' instructions."""
+    if not user_input:
+        return False
+    if READONLY_PREFIX_RE.search(user_input):
+        return True
+    if not PAUSE_OR_READONLY_PROMPT_RE.search(user_input):
+        return False
+    rest = LEADING_PAUSE_STRIP_RE.sub("", user_input).strip()
+    if not rest:
+        return True
+    if EXPLICIT_HALT_CLAUSE_RE.search(rest) and len(rest) <= 120:
+        return True
+    return len(rest) <= 55 and not POST_PAUSE_ACTION_CUE_RE.search(rest)
+
 EXHAUSTIVE_EXECUTION_RE = re.compile(
     r"(?:"
     r"\b(?:non[- ]?stop|without\s+(?:a\s+)?(?:break|stopping|pausing)|do\s+not\s+stop|don'?t\s+stop|"
@@ -133,7 +176,7 @@ class CampaignExecutionPolicy:
 
     @staticmethod
     def is_exhaustive_execution_prompt(user_input: str) -> bool:
-        if not user_input or PAUSE_OR_READONLY_PROMPT_RE.search(user_input):
+        if not user_input or is_pause_or_readonly_prompt(user_input):
             return False
         if META_QUOTED_PROMPT_RE.search(user_input):
             return False
@@ -155,7 +198,7 @@ class CampaignExecutionPolicy:
     def resolve_session_flags(
         cls, user_input: str, transcript_path: str = ""
     ) -> tuple[bool, bool, bool]:
-        if not user_input or PAUSE_OR_READONLY_PROMPT_RE.search(user_input) or META_QUOTED_PROMPT_RE.search(user_input):
+        if not user_input or is_pause_or_readonly_prompt(user_input) or META_QUOTED_PROMPT_RE.search(user_input):
             return (False, False, False)
         is_exhaustive = cls.is_exhaustive_execution_prompt(user_input)
         is_constraints = cls.is_multi_constraint_prompt(user_input)

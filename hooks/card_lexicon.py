@@ -311,6 +311,24 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"(?:\u05ea\u05e2\u05e9\u05d4|\u05ea\u05d1\u05e0\u05d4|\u05ea\u05db\u05d9\u05df)[^\n.!?]{0,40}\u05de\u05d5\u05db\u05df\s+\u05dc\u05e4\u05e8\u05d5\u05d3\u05e7\u05e9\u05df)",
         re.IGNORECASE,
     ),
+    "cognitive_psychology": re.compile(
+        r"(?:\b(?:cognitive\s+(?:load|psychology|science|scaffolding)|human\s+psychology|ux\s+psychology|"
+        r"conversion\s+psychology|form\s+psychology|learning\s+science|active\s+recall|spaced\s+repetition|"
+        r"flashcards?|leitner|feynman|interleav\w+|pedagog\w*|memoriz\w+\s+(?:the\s+)?material|"
+        r"answer\s+spoilers?|pre[- ]reveal\s+spoilers?|before\s+reveal|leak\w*\s+(?:the\s+)?(?:target\s+)?answer|"
+        r"1[- ]click\s+completion|passive\s+completion|progressive\s+disclosure|quiz\s+(?:stems?|prompts?|cards?)|"
+        r"interactive\s+(?:course|textbook|quiz|flashcards?|onboarding))\b|"
+        r"\b(?:\u043a\u043e\u0433\u043d\u0438\u0442\u0438\u0432\w*|\u043f\u0441\u0438\u0445\u043e\u043b\u043e\u0433\w*|"
+        r"\u043f\u0435\u0434\u0430\u0433\u043e\u0433\w*|\u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b\u044c\u043d\w+\s+\u043f\u043e\u0432\u0442\u043e\u0440\w*|"
+        r"\u0430\u043a\u0442\u0438\u0432\u043d\w+\s+\u043f\u0440\u0438\u043f\u043e\u043c\u0438\u043d\u0430\u043d\w*|"
+        r"\u0444\u043b[\u0435\u044d]\u0448[-\s]?\u043a\u0430\u0440\u0442\u043e\u0447\w*|"
+        r"\u0437\u0430\u043f\u043e\u043c\u043d\u0438\w+\s+\u043c\u0430\u0442\u0435\u0440\u0438\u0430\u043b|"
+        r"\u0443\u0441\u0432\u043e\u0438\w+\s+\u043c\u0430\u0442\u0435\u0440\u0438\u0430\u043b|"
+        r"\u0432\u0443\u043d\u0434\u0435\u0440\u043a\u0438\u043d\u0434\w*|\u0441\u0430\u0439\u0442[-\s]+\u0443\u0447\u0435\u0431\u043d\u0438\u043a|"
+        r"\u0441\u043f\u043e\u0439\u043b\u0435\u0440\w*\s+\u043e\u0442\u0432\u0435\u0442\w*)\b|"
+        r"(?:\u05e4\u05e1\u05d9\u05db\u05d5\u05dc\u05d5\u05d2\u05d9\w*|\u05e7\u05d5\u05d2\u05e0\u05d9\u05d8\u05d9\u05d1\u05d9\w*|\u05e9\u05d9\u05e0\u05d5\u05df))",
+        re.IGNORECASE,
+    ),
 }
 
 # Cross-encoder style pairwise concept interaction boosts: (concept_a, concept_b, target_card_id, boost)
@@ -330,4 +348,7 @@ CROSS_CONCEPT_INTERACTIONS: tuple[tuple[str, str, str, float], ...] = (
     ("autonomous_orchestration", "defensive_appsec", "autonomous-orchestration", 0.45),
     ("autonomous_orchestration", "ui_viewport_hig", "autonomous-orchestration", 0.40),
     ("autonomous_orchestration", "dashboard_ia", "autonomous-orchestration", 0.40),
+    ("autonomous_orchestration", "cognitive_psychology", "autonomous-orchestration", 0.48),
+    ("cognitive_psychology", "ui_viewport_hig", "cognitive-product-psychology", 0.45),
+    ("cognitive_psychology", "autonomous_orchestration", "cognitive-product-psychology", 0.40),
 )

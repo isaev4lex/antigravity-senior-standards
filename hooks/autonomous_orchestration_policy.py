@@ -13,15 +13,30 @@ import os
 import re
 from typing import Any
 
-from campaign_policy import META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE
+from campaign_policy import META_QUOTED_PROMPT_RE, is_pause_or_readonly_prompt
+from card_retriever import CardRetriever
 from codebase_scale_policy import CodebaseScalePolicy
-from models import resolve_tool_path, unwrap_transcript_args
-from turn_diff_tracker import is_project_executable_code, is_project_ui_file
+from models import GateVerdict, is_background_worker_agent, resolve_tool_path, unwrap_transcript_args
+from turn_diff_tracker import (
+    is_project_executable_code,
+    is_project_ui_file,
+    is_safe_regular_file,
+    read_current_turn_steps,
+)
 
+MIN_PRETOOL_SOLO_PROJECT_FILES = 5
 MIN_SOLO_MULTI_FILE_CODE_EDITS = 5
 MIN_SOLO_APP_OR_MISSION_FILES = 4
 MIN_GREENFIELD_FULL_WRITES = 2
 MIN_SOLO_HIGH_STAKES_CODE_EDITS = 2
+CRITIC_ROLE_RE = re.compile(
+    r"\b(?:auditor|critic|review\w*|verifier|adversarial|psychology\s+qa)\b",
+    re.IGNORECASE,
+)
+CRITIC_MSG_OR_SCRIPT_RE = re.compile(
+    r"\b(?:principal-auditor|auditor|critic\w*|adversarial|cold[- ]eyes|psychology\s+qa)\b",
+    re.IGNORECASE,
+)
 
 WORKFLOW_OR_TEAMWORK_RE = re.compile(
     r"(?:\b(?:run_workflow|multi[- ]agent\s+(?:workflow|orchestration)|team\s+of\s+agents|"
@@ -155,7 +170,7 @@ class AutonomousOrchestrationPolicy:
 
     @classmethod
     def _is_eligible_orchestration_prompt(cls, user_input: str) -> bool:
-        if not user_input or PAUSE_OR_READONLY_PROMPT_RE.search(user_input) or META_QUOTED_PROMPT_RE.search(user_input):
+        if not user_input or is_pause_or_readonly_prompt(user_input) or META_QUOTED_PROMPT_RE.search(user_input):
             return False
         if SOLO_OPT_OUT_RE.search(user_input) or UI_MICRO_TWEAK_RE.search(user_input):
             return False
@@ -216,6 +231,127 @@ class AutonomousOrchestrationPolicy:
         )
 
     @classmethod
+    def evaluate_pre_tool_multi_file_solo(cls, path: str, payload: dict[str, Any]) -> GateVerdict:
+        """Blocks solo single-agent grinding on a 5th distinct project code/UI file when 0 subagents ran."""
+        if not path:
+            return GateVerdict(True)
+        transcript_raw = str(payload.get("transcriptPath") or "").strip()
+        if not transcript_raw:
+            return GateVerdict(True)
+        expanded_tr = os.path.expanduser(transcript_raw)
+        if not is_safe_regular_file(expanded_tr):
+            return GateVerdict(True)
+
+        raw_user_input = str(payload.get("lastUserInput") or "")
+        if is_background_worker_agent(raw_user_input, expanded_tr):
+            return GateVerdict(True)
+
+        cwd = str(payload.get("cwd") or "")
+        _, target_apps, _ = cls._classify_modified_files([path], cwd=cwd)
+        if not target_apps:
+            return GateVerdict(True)
+        target_low = target_apps[0].lower()
+
+        ctx = CardRetriever.inspect_transcript_window(expanded_tr)
+        effective_user = CardRetriever.synthesize_proposal_followup_input(raw_user_input, ctx)
+        if SOLO_OPT_OUT_RE.search(effective_user or ""):
+            return GateVerdict(True)
+
+        turn_steps = read_current_turn_steps(expanded_tr)
+        if not turn_steps:
+            return GateVerdict(True)
+
+        prior_distinct, used_subagent = cls._collect_pre_tool_solo_progress(turn_steps, target_low, cwd=cwd)
+        if used_subagent or any(p.lower() == target_low for p in prior_distinct):
+            return GateVerdict(True)
+        if len(prior_distinct) < MIN_PRETOOL_SOLO_PROJECT_FILES - 1:
+            return GateVerdict(True)
+
+        preview = ", ".join(os.path.basename(p) for p in prior_distinct[:4])
+        base = os.path.basename(target_apps[0])
+        return GateVerdict(
+            False,
+            f"SENIOR-STANDARDS PROACTIVE MULTI-AGENT ORCHESTRATION GATE: You already modified "
+            f"{len(prior_distinct)} distinct project code/UI files ({preview}) solo in this turn and are "
+            f"attempting a {len(prior_distinct) + 1}th ('{base}') with 0 subagents invoked! Do NOT grind "
+            "5+ project files serially in a single thread: dispatch 2-6 parallel specialist subagents "
+            "(`invoke_subagent(TypeName='self', Model='inherit', Role=..., Prompt=...)` or `run_workflow` "
+            "with `model='inherit'`) with strictly disjoint file ownership across the remaining modules, "
+            "then run Wave-2 cold-eyes adversarial review (`principal-auditor` + Cognitive/UX Psychology "
+            "Critic) before finishing.",
+        )
+
+    @classmethod
+    def _collect_pre_tool_solo_progress(
+        cls, turn_steps: list[dict[str, Any]], target_low: str, *, cwd: str = ""
+    ) -> tuple[list[str], bool]:
+        prior_distinct: list[str] = []
+        seen_low: set[str] = set()
+
+        for idx, step in enumerate(turn_steps):
+            if step.get("type") != "PLANNER_RESPONSE":
+                continue
+            tcs = step.get("tool_calls")
+            if not isinstance(tcs, list):
+                continue
+            results: list[dict[str, Any]] = []
+            probe = idx + 1
+            while probe < len(turn_steps) and turn_steps[probe].get("type") == "GENERIC":
+                results.append(turn_steps[probe])
+                probe += 1
+            is_in_progress_step = len(results) < len(tcs)
+
+            for pos, tc in enumerate(tcs):
+                if not isinstance(tc, dict):
+                    continue
+                if pos < len(results) and str(results[pos].get("status") or "").upper() == "ERROR":
+                    continue
+                if cls._is_non_browser_subagent_call(tc):
+                    return (prior_distinct, True)
+
+            for pos, tc in enumerate(tcs):
+                if not isinstance(tc, dict):
+                    continue
+                if pos < len(results) and str(results[pos].get("status") or "").upper() == "ERROR":
+                    continue
+                tname = str(tc.get("name") or "")
+                if tname not in ("write_file", "edit_file"):
+                    continue
+                targs = unwrap_transcript_args(tc.get("args"))
+                raw_p = str(targs.get("Path") or "").strip('"')
+                if not raw_p:
+                    continue
+                _, cand_apps, _ = cls._classify_modified_files([raw_p], cwd=cwd)
+                if not cand_apps:
+                    continue
+                cand_low = cand_apps[0].lower()
+                if is_in_progress_step and pos >= len(results) and cand_low == target_low:
+                    break
+                if cand_low not in seen_low:
+                    seen_low.add(cand_low)
+                    prior_distinct.append(cand_apps[0])
+        return (prior_distinct, False)
+
+    @staticmethod
+    def _is_non_browser_subagent_call(tc: dict[str, Any]) -> bool:
+        tname = str(tc.get("name") or "")
+        targs = unwrap_transcript_args(tc.get("args"))
+        if tname == "invoke_subagent":
+            sub_types = [str(targs.get("TypeName") or "").strip('"').lower()]
+            batch = targs.get("Subagents")
+            if isinstance(batch, list):
+                sub_types.extend(
+                    str(item.get("TypeName") or "").strip('"').lower()
+                    for item in batch
+                    if isinstance(item, dict)
+                )
+            return any(st and st != "browser" for st in sub_types)
+        if tname == "run_workflow":
+            script_src = str(targs.get("Script") or "")
+            return bool("agent(" in script_src or targs.get("ScriptPath"))
+        return bool(tname == "send_message" and targs.get("Recipient"))
+
+    @classmethod
     def verify_subagent_audit_on_stop(
         cls,
         turn_steps: list[dict[str, Any]],
@@ -224,29 +360,36 @@ class AutonomousOrchestrationPolicy:
         *,
         is_worker: bool = False,
         cwd: str = "",
+        transcript_path: str = "",
     ) -> str | None:
-        if is_worker or not modified_files or SOLO_OPT_OUT_RE.search(raw_user_input or ""):
+        effective_input = raw_user_input or ""
+        if transcript_path:
+            ctx = CardRetriever.inspect_transcript_window(transcript_path)
+            effective_input = CardRetriever.synthesize_proposal_followup_input(effective_input, ctx)
+        if is_worker or not modified_files or SOLO_OPT_OUT_RE.search(effective_input):
             return None
         if CodebaseScalePolicy.has_pending_async_work(turn_steps):
             return None
 
         prod_code_files, prod_app_files, high_stakes_files = cls._classify_modified_files(modified_files, cwd=cwd)
-        used_any_subagent, audited_after_edit, full_write_app_count = cls._inspect_subagent_activity(
-            turn_steps,
-            prod_app_files,
-            high_stakes_files if len(high_stakes_files) >= MIN_SOLO_HIGH_STAKES_CODE_EDITS else [],
-            cwd=cwd,
+        used_any_subagent, audited_after_hs, audited_after_app_build, full_write_app_count = (
+            cls._inspect_subagent_activity(
+                turn_steps,
+                prod_app_files,
+                high_stakes_files if len(high_stakes_files) >= MIN_SOLO_HIGH_STAKES_CODE_EDITS else [],
+                cwd=cwd,
+            )
         )
         needs_high_stakes_audit = len(high_stakes_files) >= MIN_SOLO_HIGH_STAKES_CODE_EDITS
         needs_multi_file_orchestration = len(prod_code_files) >= MIN_SOLO_MULTI_FILE_CODE_EDITS
-        is_mission = cls.is_multi_track_orchestration_prompt(raw_user_input or "")
+        is_mission = cls.is_multi_track_orchestration_prompt(effective_input)
         needs_app_critic = len(prod_app_files) >= MIN_SOLO_APP_OR_MISSION_FILES and (
             full_write_app_count >= MIN_GREENFIELD_FULL_WRITES or is_mission
         )
         if not (needs_high_stakes_audit or needs_multi_file_orchestration or needs_app_critic):
             return None
 
-        if needs_high_stakes_audit and not audited_after_edit:
+        if needs_high_stakes_audit and not audited_after_hs:
             preview = ", ".join(os.path.basename(p) for p in high_stakes_files[:5])
             return (
                 f"SENIOR-STANDARDS ADVERSARIAL SUBAGENT AUDIT GATE: You modified {len(high_stakes_files)} "
@@ -257,11 +400,11 @@ class AutonomousOrchestrationPolicy:
                 "double-spend races, ambiguous network-timeout fail-closed handling, and sibling caller drift, fix "
                 "any findings, and re-verify tests before reporting done."
             )
-        if (needs_multi_file_orchestration or needs_app_critic) and not used_any_subagent:
+        if (needs_multi_file_orchestration or needs_app_critic) and not audited_after_app_build:
             target_list = prod_app_files if needs_app_critic else prod_code_files
             preview = ", ".join(os.path.basename(p) for p in target_list[:6])
             has_ui_or_psych = any(is_project_ui_file(p) for p in prod_app_files) or bool(
-                HUMAN_PSYCHOLOGY_OR_PEDAGOGY_CUE_RE.search(raw_user_input or "")
+                HUMAN_PSYCHOLOGY_OR_PEDAGOGY_CUE_RE.search(effective_input)
             )
             psych_clause = (
                 " AND dispatch an independent Product & Cognitive Psychology Critic (`invoke_subagent(TypeName='self', "
@@ -271,9 +414,14 @@ class AutonomousOrchestrationPolicy:
                 if has_ui_or_psych
                 else ""
             )
+            gap_desc = (
+                "completely solo (0 subagents invoked in this turn)"
+                if not used_any_subagent
+                else "without a Wave-2 post-build adversarial critic audit after assembling the files"
+            )
             return (
                 f"SENIOR-STANDARDS ADVERSARIAL SUBAGENT AUDIT GATE: You built/modified {len(target_list)} project "
-                f"files ({preview}) completely solo (0 subagents invoked in this turn). Never ship multi-file builds "
+                f"files ({preview}) {gap_desc}. Never ship multi-file builds "
                 "with single-author tunnel vision: invoke 'principal-auditor' (Model='inherit') to audit 100% of "
                 f"cross-file/cross-document logical consistency, state-machine edge cases, and OWASP security{psych_clause}, "
                 "fix every defect found, and re-verify before reporting done."
@@ -329,13 +477,14 @@ class AutonomousOrchestrationPolicy:
         high_stakes_files: list[str],
         *,
         cwd: str = "",
-    ) -> tuple[bool, bool, int]:
+    ) -> tuple[bool, bool, bool, int]:
         app_set = {p.lower() for p in prod_app_files}
         hs_set = {p.lower() for p in high_stakes_files}
         first_touch_app: dict[str, int] = {}
         first_touch_hs: dict[str, int] = {}
-        full_write_apps: set[str] = set()
+        full_write_app_first: dict[str, int] = {}
         subagent_call_indices: list[int] = []
+        critic_call_indices: list[int] = []
 
         for idx, step in enumerate(turn_steps):
             if step.get("type") != "PLANNER_RESPONSE":
@@ -357,22 +506,48 @@ class AutonomousOrchestrationPolicy:
                 if res is not None and str(res.get("status") or "").upper() == "ERROR":
                     continue
                 cls._record_step_tool(
-                    idx, tc, cwd, app_set, hs_set, first_touch_app, first_touch_hs, full_write_apps, subagent_call_indices
+                    idx,
+                    tc,
+                    cwd,
+                    app_set,
+                    hs_set,
+                    first_touch_app,
+                    first_touch_hs,
+                    full_write_app_first,
+                    subagent_call_indices,
+                    critic_call_indices,
                 )
 
         used_any = bool(subagent_call_indices)
-        fw_count = len(full_write_apps)
+        fw_count = len(full_write_app_first)
         if not subagent_call_indices:
-            return (False, False, fw_count)
-        if hs_set:
-            if not first_touch_hs:
-                return (used_any, False, fw_count)
-            required_after = max(first_touch_hs.values())
-        elif first_touch_app:
-            required_after = min(first_touch_app.values())
-        else:
-            return (used_any, False, fw_count)
-        return (used_any, any(call_idx > required_after for call_idx in subagent_call_indices), fw_count)
+            return (False, False, False, fw_count)
+        audited_hs = False
+        if first_touch_hs and critic_call_indices:
+            max_hs_first = max(first_touch_hs.values())
+            audited_hs = any(c_idx > max_hs_first for c_idx in critic_call_indices) or any(
+                sum(1 for t_idx in first_touch_hs.values() if t_idx < c_idx) >= MIN_SOLO_HIGH_STAKES_CODE_EDITS
+                for c_idx in critic_call_indices
+            )
+        audited_app = False
+        if first_touch_app and critic_call_indices:
+            max_app_first = max(first_touch_app.values())
+            audited_app = any(c_idx > max_app_first for c_idx in critic_call_indices)
+            if not audited_app:
+                last_critic = max(critic_call_indices)
+                post_critic_full_writes = sum(
+                    1 for fw_idx in full_write_app_first.values() if fw_idx > last_critic
+                )
+                if post_critic_full_writes < MIN_SOLO_APP_OR_MISSION_FILES:
+                    audited_app = any(
+                        (sum(1 for t_idx in first_touch_app.values() if t_idx < c_idx) >= MIN_SOLO_APP_OR_MISSION_FILES)
+                        or (
+                            any(w_idx < c_idx for w_idx in subagent_call_indices)
+                            and any(t_idx < c_idx for t_idx in first_touch_app.values())
+                        )
+                        for c_idx in critic_call_indices
+                    )
+        return (used_any, audited_hs, audited_app, fw_count)
 
     @staticmethod
     def _record_step_tool(
@@ -383,8 +558,9 @@ class AutonomousOrchestrationPolicy:
         hs_set: set[str],
         first_touch_app: dict[str, int],
         first_touch_hs: dict[str, int],
-        full_write_apps: set[str],
+        full_write_app_first: dict[str, int],
         subagent_call_indices: list[int],
+        critic_call_indices: list[int],
     ) -> None:
         tname = str(tc.get("name") or "")
         targs = unwrap_transcript_args(tc.get("args"))
@@ -396,25 +572,46 @@ class AutonomousOrchestrationPolicy:
             if norm_p in app_set:
                 if norm_p not in first_touch_app:
                     first_touch_app[norm_p] = idx
-                if tname == "write_file":
-                    full_write_apps.add(norm_p)
+                if tname == "write_file" and norm_p not in full_write_app_first:
+                    full_write_app_first[norm_p] = idx
             if norm_p in hs_set and norm_p not in first_touch_hs:
                 first_touch_hs[norm_p] = idx
             return
         if tname == "invoke_subagent":
-            sub_types = [str(targs.get("TypeName") or "").strip('"').lower()]
+            top_type = str(targs.get("TypeName") or "").strip('"').lower()
+            top_role = str(targs.get("Role") or "").strip('"')
+            sub_items: list[tuple[str, str]] = [(top_type, top_role)]
             batch = targs.get("Subagents")
             if isinstance(batch, list):
-                sub_types.extend(
-                    str(item.get("TypeName") or "").strip('"').lower()
+                sub_items.extend(
+                    (
+                        str(item.get("TypeName") or "").strip('"').lower(),
+                        str(item.get("Role") or "").strip('"'),
+                    )
                     for item in batch
                     if isinstance(item, dict)
                 )
-            if any(st and st != "browser" for st in sub_types):
+            if any(st and st != "browser" for st, _sr in sub_items):
                 subagent_call_indices.append(idx)
+            if any(st == "principal-auditor" or CRITIC_ROLE_RE.search(sr) for st, sr in sub_items if st and st != "browser"):
+                critic_call_indices.append(idx)
         elif tname == "run_workflow":
             script_src = str(targs.get("Script") or "")
-            if "agent(" in script_src or targs.get("ScriptPath"):
+            raw_sp = str(targs.get("ScriptPath") or "").strip('"')
+            if "agent(" in script_src or raw_sp:
                 subagent_call_indices.append(idx)
+                wf_blob = script_src
+                if not wf_blob and raw_sp:
+                    resolved_sp = resolve_tool_path(raw_sp, cwd)
+                    if is_safe_regular_file(resolved_sp):
+                        try:
+                            with open(resolved_sp, "r", encoding="utf-8", errors="replace") as fh:
+                                wf_blob = fh.read(131072)
+                        except OSError:
+                            wf_blob = ""
+                if wf_blob and CRITIC_MSG_OR_SCRIPT_RE.search(wf_blob):
+                    critic_call_indices.append(idx)
         elif tname == "send_message" and targs.get("Recipient"):
             subagent_call_indices.append(idx)
+            if CRITIC_MSG_OR_SCRIPT_RE.search(str(targs.get("Message") or "")):
+                critic_call_indices.append(idx)

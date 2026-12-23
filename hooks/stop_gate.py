@@ -222,7 +222,12 @@ class TurnCompletionGate:
             None
             if skip_verification
             else AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
-                turn_steps, state.modified_files, raw_user_input, is_worker=is_worker, cwd=cwd
+                turn_steps,
+                state.modified_files,
+                raw_user_input,
+                is_worker=is_worker,
+                cwd=cwd,
+                transcript_path=transcript_path,
             )
         )
         if subagent_audit_issue:
@@ -254,26 +259,9 @@ class TurnCompletionGate:
             return cls._continue_preserving_reply(daemon_issue, turn_steps)
 
         human_blocked = cls._last_response_reports_human_blocker(turn_steps)
-        if not skip_verification and state.chrome_filled_form and state.invalid_form_tabs and not human_blocked:
-            return cls._continue_preserving_reply(
-                "SENIOR-STANDARDS FORM VALIDATION GATE: Open form snapshot(s) still contain unresolved validation "
-                "errors ('(invalid)' controls or required-field messages). Fix every invalid combobox, paired "
-                "country-code + local-phone field, and truncated autocomplete input (click [role='option'] items "
-                "directly, omit duplicate '+country_code' from split Phone inputs), re-verify clean state via "
-                "chrome_read_page, and call chrome_detach({}) before finishing.",
-                turn_steps,
-            )
-
-        if not skip_verification and state.unverified_submit_tabs and not human_blocked:
-            tabs_csv = ", ".join(str(t) for t in sorted(state.unverified_submit_tabs))
-            return cls._continue_preserving_reply(
-                f"SENIOR-STANDARDS POST-SUBMIT VERIFICATION GATE: You clicked an action/submit button on filled form "
-                f"tabId(s) [{tabs_csv}] without reading the post-click page state! Call chrome_read_page or "
-                "chrome_get_page_text on each submitted tab to verify 0 '(invalid)' errors remain, complete any "
-                "follow-up Review/Submit/verification-code wizard screen, and confirm an explicit receipt before "
-                "counting the submission as delivered.",
-                turn_steps,
-            )
+        form_issue = cls._verify_chrome_form_gates(state, turn_steps, skip_verification, human_blocked)
+        if form_issue is not None:
+            return form_issue
 
         if not is_worker:
             if not skip_verification and not human_blocked:
@@ -288,21 +276,9 @@ class TurnCompletionGate:
             if campaign_cont is not None:
                 return campaign_cont
 
-        if (
-            not skip_verification
-            and state.chrome_inspected_page
-            and state.page_has_search_ui
-            and not state.chrome_typed_in_page
-            and cls._last_response_claims_ui_absence(turn_steps)
-        ):
-            return cls._continue_preserving_reply(
-                "SENIOR-STANDARDS UI SEARCH EXHAUSTION GATE: You claimed a field, form, or capability is "
-                "absent/unavailable on the inspected website while the page exposes an on-page search bar that you "
-                "NEVER used (0 chrome_type calls). Click the site's search bar and run 2-3 short root-word queries "
-                "in the page's native UI language (plus check Actions/Services menus), then chrome_detach({}) before "
-                "concluding whether it exists.",
-                turn_steps,
-            )
+        search_issue = cls._verify_ui_search_exhaustion_gate(state, turn_steps, skip_verification)
+        if search_issue is not None:
+            return search_issue
 
         if (
             not skip_verification
@@ -332,6 +308,58 @@ class TurnCompletionGate:
             BrowserWorkflowPolicy.auto_detach_turn_tabs(state.active_chrome_tabs, transcript_path)
 
         return {"decision": "allow"}
+
+    @classmethod
+    def _verify_chrome_form_gates(
+        cls,
+        state: TurnAuditState,
+        turn_steps: list[dict[str, Any]],
+        skip_verification: bool,
+        human_blocked: bool,
+    ) -> dict[str, Any] | None:
+        if skip_verification or human_blocked:
+            return None
+        if state.chrome_filled_form and state.invalid_form_tabs:
+            return cls._continue_preserving_reply(
+                "SENIOR-STANDARDS FORM VALIDATION GATE: Open form snapshot(s) still contain unresolved validation "
+                "errors ('(invalid)' controls or required-field messages). Fix every invalid combobox, paired "
+                "country-code + local-phone field, and truncated autocomplete input (click [role='option'] items "
+                "directly, omit duplicate '+country_code' from split Phone inputs), re-verify clean state via "
+                "chrome_read_page, and call chrome_detach({}) before finishing.",
+                turn_steps,
+            )
+        if state.unverified_submit_tabs:
+            tabs_csv = ", ".join(str(t) for t in sorted(state.unverified_submit_tabs))
+            return cls._continue_preserving_reply(
+                f"SENIOR-STANDARDS POST-SUBMIT VERIFICATION GATE: You clicked an action/submit button on filled form "
+                f"tabId(s) [{tabs_csv}] without reading the post-click page state! Call chrome_read_page or "
+                "chrome_get_page_text on each submitted tab to verify 0 '(invalid)' errors remain, complete any "
+                "follow-up Review/Submit/verification-code wizard screen, and confirm an explicit receipt before "
+                "counting the submission as delivered.",
+                turn_steps,
+            )
+        return None
+
+    @classmethod
+    def _verify_ui_search_exhaustion_gate(
+        cls, state: TurnAuditState, turn_steps: list[dict[str, Any]], skip_verification: bool
+    ) -> dict[str, Any] | None:
+        if (
+            not skip_verification
+            and state.chrome_inspected_page
+            and state.page_has_search_ui
+            and not state.chrome_typed_in_page
+            and cls._last_response_claims_ui_absence(turn_steps)
+        ):
+            return cls._continue_preserving_reply(
+                "SENIOR-STANDARDS UI SEARCH EXHAUSTION GATE: You claimed a field, form, or capability is "
+                "absent/unavailable on the inspected website while the page exposes an on-page search bar that you "
+                "NEVER used (0 chrome_type calls). Click the site's search bar and run 2-3 short root-word queries "
+                "in the page's native UI language (plus check Actions/Services menus), then chrome_detach({}) before "
+                "concluding whether it exists.",
+                turn_steps,
+            )
+        return None
 
     @staticmethod
     def _continue_preserving_reply(reason: str, turn_steps: list[dict[str, Any]]) -> dict[str, str]:

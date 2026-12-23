@@ -84,6 +84,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "stop_gate.py"),
             os.path.join(PLUGIN_DIR, "hooks", "task_watchdog_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "visual_qa_verifier.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "workspace_canon_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "guard.py"),
             os.path.join(PLUGIN_DIR, "scripts", "guard.py"),
             os.path.join(PLUGIN_DIR, "scripts", "benchmark.py"),
@@ -819,8 +820,8 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         from root_cause_policy import RootCausePolicy
 
         cards = load_all_cards()
-        self.assertEqual(len(cards), 21)
-        self.assertEqual(len({c.card_id for c in cards}), 21)
+        self.assertEqual(len(cards), 22)
+        self.assertEqual(len({c.card_id for c in cards}), 22)
 
         semantic_pairs = (
             ("Our collector gets blocked after fifty requests by login walls", "pool-scheduling-antiban"),
@@ -2171,6 +2172,320 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
         self.assertIsNone(
             BackgroundTaskWatchdogPolicy.evaluate_daemon_and_preview_lifecycle(reused_tab_and_helper_kill, 3, 6)
         )
+
+        # 7. v6.4.0 Proactive Pre-Execution Intelligence:
+        #    (a) Stop-prefixed active directives fire on Turn 0 while real 'Stop.' stays paused
+        #    (b) 2-turn 'How do you like this idea?' -> 'Do report in EN, site in RU' continuity
+        #    (c) Workspace DESIGN.md auto-preload + post-compaction PreToolUse canon guard
+        #    (d) PreToolUse multi-agent gate on 5th solo project file + Wave-2 post-build critic Stop gate
+        from campaign_policy import is_pause_or_readonly_prompt
+        from workspace_canon_policy import WorkspaceCanonPolicy
+
+        self.assertTrue(is_pause_or_readonly_prompt("\u0422\u0430\u043a. \u041e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0441\u044c."))
+        self.assertTrue(is_pause_or_readonly_prompt("Stop right now and wait before running anything"))
+        self.assertTrue(is_pause_or_readonly_prompt("Only explain how OAuth PKCE works"))
+        stop_active_ru = (
+            "\u0421\u0442\u043e\u043f. \u041f\u043e\u0441\u043c\u043e\u0442\u0440\u0438 \u043d\u0430 \u0432\u0451\u0440\u0441\u0442\u043a\u0443 \u0444\u043e\u0440\u043c: "
+            "\u0438\u043d\u043f\u0443\u0442\u044b \u0440\u0430\u0441\u0442\u044f\u043d\u0443\u0442\u044b \u043d\u0430 \u0432\u0435\u0441\u044c \u044d\u043a\u0440\u0430\u043d. "
+            "\u041f\u0435\u0440\u0435\u0434\u0435\u043b\u0430\u0439 \u0441\u0442\u0440\u0430\u043d\u0438\u0446\u044b \u0438 \u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441 \u043f\u043e\u0434 \u043f\u0440\u043e\u0434."
+        )
+        self.assertFalse(is_pause_or_readonly_prompt(stop_active_ru))
+        out_stop_active = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": stop_active_ru})
+        msg_stop_active = out_stop_active["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("[CARD:ui-preserve-proportions-qa]", msg_stop_active)
+        self.assertIn("[/product-ui-ux-qa ACTIVATED]", msg_stop_active)
+
+        with tempfile.TemporaryDirectory() as ws_tmp:
+            design_md = os.path.join(ws_tmp, "DESIGN.md")
+            with open(design_md, "w", encoding="utf-8") as fh:
+                fh.write("# Design Canon\nForm column max-width: 610px. Zero stretched inputs.\n" + ("Rule line.\n" * 400))
+
+            # 2-turn proposal ('How do you like this idea?') -> short refinement turn triggers full mission + DESIGN.md
+            two_turn_tr = os.path.join(ws_tmp, "two_turn.jsonl")
+            turn_proposal = (
+                "<USER_REQUEST>\n"
+                "1. \u041d\u0430\u043f\u0438\u0448\u0438 \u0430\u0440\u0445\u0438\u0442\u0435\u043a\u0442\u0443\u0440\u043d\u044b\u0439 \u043e\u0442\u0447\u0451\u0442 \u043f\u043e \u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\u043e\u0441\u0442\u0438.\n"
+                "2. \u0421\u043e\u0437\u0434\u0430\u0439 \u0441\u0430\u0439\u0442-\u0443\u0447\u0435\u0431\u043d\u0438\u043a \u043f\u043e \u0432\u0441\u0435\u043c \u043f\u0443\u043d\u043a\u0442\u0430\u043c \u043a\u043e\u0433\u043d\u0438\u0442\u0438\u0432\u043d\u043e\u0439 \u043f\u0441\u0438\u0445\u043e\u043b\u043e\u0433\u0438\u0438 \u0438 \u0430\u043a\u0442\u0438\u0432\u043d\u043e\u0433\u043e \u043f\u0440\u0438\u043f\u043e\u043c\u0438\u043d\u0430\u043d\u0438\u044f.\n"
+                "\u041a\u0430\u043a \u0442\u0435\u0431\u0435 \u0438\u0434\u0435\u044f?\n"
+                "</USER_REQUEST>"
+            )
+            turn_approval = (
+                "\u041b\u0443\u0447\u0448\u0435 \u0441\u0434\u0435\u043b\u0430\u0435\u043c \u043e\u0442\u0447\u0451\u0442 \u043d\u0430 \u0430\u043d\u0433\u043b\u0438\u0439\u0441\u043a\u043e\u043c, "
+                "\u0430 \u0441\u0430\u043c \u0441\u0430\u0439\u0442 \u0434\u043b\u044f \u0438\u0437\u0443\u0447\u0435\u043d\u0438\u044f \u043c\u0430\u0442\u0435\u0440\u0438\u0430\u043b\u0430 \u043d\u0430 \u0440\u0443\u0441\u0441\u043a\u043e\u043c."
+            )
+            with open(two_turn_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": turn_proposal}) + "\n")
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Outline ready - which language?"}) + "\n")
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": turn_approval}) + "\n")
+
+            pre_two_turn = RootCausePolicy.evaluate_pre_invocation(
+                {"lastUserInput": turn_approval, "transcriptPath": two_turn_tr, "cwd": ws_tmp}
+            )
+            two_turn_msg = pre_two_turn["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[CARD:autonomous-orchestration]", two_turn_msg)
+            self.assertIn("[CARD:cognitive-product-psychology]", two_turn_msg)
+            self.assertIn("CHIEF-ARCHITECT FLEET & ADVERSARIAL DOMAIN CRITICS ACTIVATED", two_turn_msg)
+            self.assertIn("WORKSPACE DESIGN CANON PRELOADED", two_turn_msg)
+
+            # Post-compaction PreToolUse blocks blind UI edit until DESIGN.md (>3.2KB) is read via read_file
+            ui_css = os.path.join(ws_tmp, "ui", "forms.css")
+            os.makedirs(os.path.dirname(ui_css), exist_ok=True)
+            cp_canon_tr = os.path.join(ws_tmp, "cp_canon.jsonl")
+            with open(cp_canon_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "CHECKPOINT", "content": "compacted"}) + "\n")
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Update form styles"}) + "\n")
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Updating CSS.", "tool_calls": [{"name": "write_file", "args": {"Path": json.dumps(ui_css)}}]}) + "\n")
+
+            v_canon_block = WorkspaceCanonPolicy.evaluate_pre_tool_ui_canon(
+                ui_css, {"cwd": ws_tmp, "transcriptPath": cp_canon_tr, "lastUserInput": "Update form styles"}
+            )
+            self.assertFalse(v_canon_block.allowed)
+            self.assertIn("WORKSPACE DESIGN CANON GATE", v_canon_block.reason)
+
+            with open(cp_canon_tr, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Reading DESIGN.md.", "tool_calls": [{"name": "read_file", "args": {"Path": json.dumps(design_md)}}]}) + "\n")
+                fh.write(json.dumps({"type": "GENERIC", "status": "DONE", "content": "Showing lines 1-402 of 402"}) + "\n")
+            v_canon_ok = WorkspaceCanonPolicy.evaluate_pre_tool_ui_canon(
+                ui_css, {"cwd": ws_tmp, "transcriptPath": cp_canon_tr, "lastUserInput": "Update form styles"}
+            )
+            self.assertTrue(v_canon_ok.allowed)
+
+            # Proactive PreToolUse Multi-Agent Gate: files 1..4 allowed solo; 5th distinct project file denied with 0 subagents
+            solo_tr = os.path.join(ws_tmp, "solo_grind.jsonl")
+            four_mods = [os.path.join(ws_tmp, "src", f"mod_{i}.py") for i in range(4)]
+            fifth_mod = os.path.join(ws_tmp, "src", "mod_4.py")
+            with open(solo_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Build subsystem"}) + "\n")
+                for m_p in four_mods:
+                    fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Writing.", "tool_calls": [{"name": "write_file", "args": {"Path": json.dumps(m_p)}}]}) + "\n")
+                    fh.write(json.dumps({"type": "GENERIC", "status": "DONE", "content": "Created."}) + "\n")
+
+            # Re-editing mod_1 (already in first 4) is allowed; writing test_mod.py is allowed; writing 5th prod file is BLOCKED
+            self.assertTrue(
+                AutonomousOrchestrationPolicy.evaluate_pre_tool_multi_file_solo(
+                    four_mods[1], {"cwd": ws_tmp, "transcriptPath": solo_tr, "lastUserInput": "Build subsystem"}
+                ).allowed
+            )
+            self.assertTrue(
+                AutonomousOrchestrationPolicy.evaluate_pre_tool_multi_file_solo(
+                    os.path.join(ws_tmp, "tests", "test_mod.py"),
+                    {"cwd": ws_tmp, "transcriptPath": solo_tr, "lastUserInput": "Build subsystem"},
+                ).allowed
+            )
+            v_fifth = AutonomousOrchestrationPolicy.evaluate_pre_tool_multi_file_solo(
+                fifth_mod, {"cwd": ws_tmp, "transcriptPath": solo_tr, "lastUserInput": "Build subsystem"}
+            )
+            self.assertFalse(v_fifth.allowed)
+            self.assertIn("PROACTIVE MULTI-AGENT ORCHESTRATION GATE", v_fifth.reason)
+
+            # Single-step 5-file parallel batch: files 1..4 pass in-progress PreToolUse, file 5 is blocked
+            batch_tr = os.path.join(ws_tmp, "batch_five.jsonl")
+            all_five = four_mods + [fifth_mod]
+            with open(batch_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Build subsystem"}) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "content": "Writing 5 files.",
+                            "tool_calls": [{"name": "write_file", "args": {"Path": json.dumps(p)}} for p in all_five],
+                        }
+                    )
+                    + "\n"
+                )
+            for idx_ok in range(4):
+                self.assertTrue(
+                    AutonomousOrchestrationPolicy.evaluate_pre_tool_multi_file_solo(
+                        all_five[idx_ok], {"cwd": ws_tmp, "transcriptPath": batch_tr, "lastUserInput": "Build subsystem"}
+                    ).allowed
+                )
+            self.assertFalse(
+                AutonomousOrchestrationPolicy.evaluate_pre_tool_multi_file_solo(
+                    all_five[4], {"cwd": ws_tmp, "transcriptPath": batch_tr, "lastUserInput": "Build subsystem"}
+                ).allowed
+            )
+
+            # Once any non-browser subagent is invoked in the turn, file #5 is allowed
+            with open(solo_tr, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Fanning out subagents.", "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": '"self"', "Model": '"inherit"', "Role": '"Track Builder"', "Prompt": '"Build"'}}]}) + "\n")
+                fh.write(json.dumps({"type": "GENERIC", "status": "DONE", "content": "Created subagent."}) + "\n")
+            self.assertTrue(
+                AutonomousOrchestrationPolicy.evaluate_pre_tool_multi_file_solo(
+                    fifth_mod, {"cwd": ws_tmp, "transcriptPath": solo_tr, "lastUserInput": "Build subsystem"}
+                ).allowed
+            )
+
+            # Wave-2 Post-Build Critic Stop Gate: early Turn-1 research subagent before 5 file writes CANNOT bypass post-build audit,
+            # while patching an existing file after principal-auditor runs exits cleanly with zero loop!
+            early_research_only = [
+                {"type": "PLANNER_RESPONSE", "content": "Researching.", "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": '"research"', "Prompt": '"Map"'}}]},
+                {"type": "PLANNER_RESPONSE", "content": "Writing 5 files.", "tool_calls": [{"name": "write_file", "args": {"Path": json.dumps(p)}} for p in (four_mods + [fifth_mod])]},
+                {"type": "PLANNER_RESPONSE", "content": "Done."},
+            ]
+            early_bypass_issue = AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                early_research_only, four_mods + [fifth_mod], "Build subsystem", cwd=ws_tmp
+            )
+            self.assertIn("Wave-2 post-build adversarial critic audit", early_bypass_issue or "")
+
+            post_build_audited_then_patched = [
+                early_research_only[0],
+                early_research_only[1],
+                {"type": "PLANNER_RESPONSE", "content": "Cold-eyes audit.", "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": '"principal-auditor"', "Role": '"Auditor"', "Prompt": '"Audit"'}}]},
+                {"type": "PLANNER_RESPONSE", "content": "Fixing finding in mod_0 and extracting helper.", "tool_calls": [
+                    {"name": "edit_file", "args": {"Path": json.dumps(four_mods[0])}},
+                    {"name": "write_file", "args": {"Path": json.dumps(os.path.join(ws_tmp, "src", "helper_extra.py"))}},
+                ]},
+                {"type": "PLANNER_RESPONSE", "content": "Audited and fixed."},
+            ]
+            self.assertIsNone(
+                AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                    post_build_audited_then_patched,
+                    four_mods + [fifth_mod, os.path.join(ws_tmp, "src", "helper_extra.py")],
+                    "Build subsystem",
+                    cwd=ws_tmp,
+                )
+            )
+
+            # 8. Adversarial audit regressions:
+            #    - Proposal rejection/deferral never merges with rejected proposal; O(N) on 15K whitespace/questions
+            #    - Truncated tool_calls in DESIGN.md read rehydrates from transcript_full.jsonl; empty DESIGN.md never blocks
+            #    - Non-critic research/Track Builder after edits cannot bypass critic gate; worker+critic+fix never loops
+            from card_retriever import CardRetriever, TranscriptWindowContext
+
+            prop_ctx = TranscriptWindowContext(
+                prev_user_input="1. Write security report.\n2. Build study website with psychology. What do you think?"
+            )
+            for rej in (
+                "No, forget that idea.",
+                "Actually, just fix the typo in README.md",
+                "\u041d\u0435 \u043d\u0430\u0434\u043e, \u0437\u0430\u0431\u0443\u0434\u044c \u043f\u0440\u043e \u0441\u0430\u0439\u0442.",
+                "\u041d\u0435\u0442, \u0434\u0430\u0432\u0430\u0439 \u043d\u0435 \u0431\u0443\u0434\u0435\u043c \u044d\u0442\u043e \u0434\u0435\u043b\u0430\u0442\u044c.",
+            ):
+                self.assertEqual(CardRetriever.synthesize_proposal_followup_input(rej, prop_ctx), rej, rej)
+
+            t_redos = time.perf_counter()
+            huge_ws_ctx = TranscriptWindowContext(
+                prev_user_input=(" " * 15000) + ("?" * 8000) + "x Build portal?" + ("?" * 4000)
+            )
+            _ = CardRetriever.synthesize_proposal_followup_input("Go ahead", huge_ws_ctx)
+            self.assertLess((time.perf_counter() - t_redos) * 1000.0, 25.0)
+
+            for pos_go in (
+                "No problem, go ahead!",
+                "No objections, let's build it!",
+                "\u041d\u0435\u0442 \u0432\u043e\u043f\u0440\u043e\u0441\u043e\u0432, \u043f\u043e\u0433\u043d\u0430\u043b\u0438!",
+                "\u041d\u0435\u0442 \u043f\u0440\u043e\u0431\u043b\u0435\u043c, \u0434\u0430\u0432\u0430\u0439!",
+            ):
+                self.assertNotEqual(CardRetriever.synthesize_proposal_followup_input(pos_go, prop_ctx), pos_go, pos_go)
+
+            # Truncated tool_calls rehydration in WorkspaceCanonPolicy + empty DESIGN.md short-circuit
+            trunc_ws = os.path.join(ws_tmp, "trunc_ws")
+            os.makedirs(os.path.join(trunc_ws, "ui"), exist_ok=True)
+            trunc_design = os.path.join(trunc_ws, "DESIGN.md")
+            with open(trunc_design, "w", encoding="utf-8") as fh:
+                fh.write("   \n")
+            empty_tr = os.path.join(trunc_ws, "transcript.jsonl")
+            with open(empty_tr, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "Edit CSS"}) + "\n")
+            self.assertTrue(
+                WorkspaceCanonPolicy.evaluate_pre_tool_ui_canon(
+                    os.path.join(trunc_ws, "ui", "a.css"),
+                    {"cwd": trunc_ws, "transcriptPath": empty_tr, "lastUserInput": "Edit CSS"},
+                ).allowed
+            )
+
+            with open(trunc_design, "w", encoding="utf-8") as fh:
+                fh.write("# Canon\n" + ("Column width 610px.\n" * 300))
+            with open(os.path.join(trunc_ws, "transcript_full.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "step_index": 2,
+                            "type": "PLANNER_RESPONSE",
+                            "tool_calls": [{"name": "read_file", "args": {"Path": json.dumps(trunc_design)}}],
+                        }
+                    )
+                    + "\n"
+                )
+            with open(empty_tr, "a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "step_index": 2,
+                            "type": "PLANNER_RESPONSE",
+                            "tool_calls": "<truncated>",
+                            "truncated_fields": ["tool_calls"],
+                        }
+                    )
+                    + "\n"
+                )
+            self.assertTrue(
+                WorkspaceCanonPolicy.evaluate_pre_tool_ui_canon(
+                    os.path.join(trunc_ws, "ui", "a.css"),
+                    {"cwd": trunc_ws, "transcriptPath": empty_tr, "lastUserInput": "Edit CSS"},
+                ).allowed
+            )
+
+            # Non-critic 'research' or 'Track Builder' after edits CANNOT bypass high-stakes or Wave-2 critic gates
+            hs_research_bypass = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "edit_file", "args": {"Path": json.dumps(payout_files[0])}},
+                        {"name": "edit_file", "args": {"Path": json.dumps(payout_files[1])}},
+                    ],
+                },
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": '"research"', "Prompt": '"Docs"'}}],
+                },
+                {"type": "PLANNER_RESPONSE", "content": "Done."},
+            ]
+            self.assertIn(
+                "ADVERSARIAL SUBAGENT AUDIT GATE",
+                AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                    hs_research_bypass, payout_files, terse_ru
+                )
+                or "",
+            )
+
+            # Wave-1 builder + Wave-2 critic + post-critic coordinator edits on 2 worker-authored files -> NO LOOP
+            wave_arch_files = [os.path.join(ws_tmp, "ui", f"view_{i}.tsx") for i in range(4)]
+            wave_then_critic_then_fix = [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "write_file", "args": {"Path": json.dumps(wave_arch_files[0])}},
+                        {"name": "write_file", "args": {"Path": json.dumps(wave_arch_files[1])}},
+                        {
+                            "name": "invoke_subagent",
+                            "args": {"TypeName": '"self"', "Role": '"Track Builder"', "Prompt": '"Build views 2-3"'},
+                        },
+                    ],
+                },
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {
+                            "name": "invoke_subagent",
+                            "args": {"TypeName": '"self"', "Role": '"Cognitive & UX Psychology Critic"', "Prompt": '"Audit"'},
+                        }
+                    ],
+                },
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "edit_file", "args": {"Path": json.dumps(wave_arch_files[2])}},
+                        {"name": "edit_file", "args": {"Path": json.dumps(wave_arch_files[3])}},
+                    ],
+                },
+                {"type": "PLANNER_RESPONSE", "content": "All fixed."},
+            ]
+            self.assertIsNone(
+                AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                    wave_then_critic_then_fix, wave_arch_files, psych_site_ru, cwd=ws_tmp
+                )
+            )
 
 
 if __name__ == "__main__":

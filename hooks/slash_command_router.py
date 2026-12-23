@@ -13,13 +13,10 @@ import os
 import re
 from typing import Any
 
-from autonomous_orchestration_policy import (
-    BROAD_MULTI_DOMAIN_MISSION_RE,
-    WORKFLOW_OR_TEAMWORK_RE,
-    AutonomousOrchestrationPolicy,
-)
-from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE
+from autonomous_orchestration_policy import BROAD_MULTI_DOMAIN_MISSION_RE, WORKFLOW_OR_TEAMWORK_RE, AutonomousOrchestrationPolicy
+from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, is_pause_or_readonly_prompt
 from codebase_scale_policy import CodebaseScalePolicy
+from workspace_canon_policy import WorkspaceCanonPolicy
 
 MAX_SKILL_FRONTMATTER_BYTES = 2048
 MAX_SKILL_PRELOAD_CHARS = 8800
@@ -227,15 +224,10 @@ class SlashCommandAutoRouter:
 
     @classmethod
     def build_auto_slash_directives(
-        cls,
-        user_input: str,
-        payload: dict[str, Any],
-        latest_context_tokens: int = 0,
-        recurring_bug: bool = False,
-        *,
-        active_skill_tags: set[str] | None = None,
+        cls, user_input: str, payload: dict[str, Any], latest_context_tokens: int = 0,
+        recurring_bug: bool = False, *, active_skill_tags: set[str] | None = None,
     ) -> list[str]:
-        if not user_input or PAUSE_OR_READONLY_PROMPT_RE.search(user_input):
+        if not user_input or is_pause_or_readonly_prompt(user_input):
             return []
         if META_QUOTED_PROMPT_RE.search(user_input) or PURE_TRANSLATE_OR_EXPLAIN_RE.search(user_input):
             return []
@@ -245,11 +237,20 @@ class SlashCommandAutoRouter:
         plugin_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         directives: list[str] = []
 
-        cls._route_engineering_modes(
-            user_input, explicit_cmds, is_career_search, recurring_bug, plugin_root, directives
-        )
+        cls._route_engineering_modes(user_input, explicit_cmds, is_career_search, recurring_bug, plugin_root, directives)
         cls._route_orchestration_modes(user_input, explicit_cmds, is_career_search, payload, directives)
         cls._route_dynamic_installed_skills(user_input, explicit_cmds, payload, directives, active_skill_tags)
+        if not is_career_search:
+            whole_mission = bool(BROAD_MULTI_DOMAIN_MISSION_RE.search(user_input) or CodebaseScalePolicy.is_whole_codebase_mission(user_input))
+            is_multi_track = AutonomousOrchestrationPolicy.is_multi_track_orchestration_prompt(user_input)
+            directives.extend(
+                WorkspaceCanonPolicy.build_pre_invocation_canon_directives(
+                    cls._collect_workspace_paths(payload),
+                    wants_ui_canon=bool(UI_UX_BUILD_RE.search(user_input) or whole_mission or is_multi_track),
+                    wants_arch_canon=bool(PRODUCTION_ENGINEERING_RE.search(user_input) or SECURITY_SENSITIVE_CODE_BUILD_RE.search(user_input) or whole_mission or is_multi_track),
+                    active_skill_tags=active_skill_tags,
+                )
+            )
 
         if latest_context_tokens >= COMPACT_ADVISORY_TOKEN_THRESHOLD and not (
             "compact" in explicit_cmds or "/compact" in (active_skill_tags or set())

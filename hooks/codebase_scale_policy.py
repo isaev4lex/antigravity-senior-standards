@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from campaign_policy import META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE, SESSION_RESUME_PROMPT_RE
+from campaign_policy import META_QUOTED_PROMPT_RE, SESSION_RESUME_PROMPT_RE, is_pause_or_readonly_prompt
 from models import is_user_turn_boundary, unwrap_transcript_args
 
 LINES_PER_SHARD_AGENT = 4000
@@ -128,7 +128,7 @@ class CodebaseScalePolicy:
 
     @staticmethod
     def is_whole_codebase_mission(user_input: str) -> bool:
-        if not user_input or PAUSE_OR_READONLY_PROMPT_RE.search(user_input) or META_QUOTED_PROMPT_RE.search(user_input):
+        if not user_input or is_pause_or_readonly_prompt(user_input) or META_QUOTED_PROMPT_RE.search(user_input):
             return False
         return bool(
             WHOLE_CODEBASE_MISSION_RE.search(user_input)
@@ -137,7 +137,7 @@ class CodebaseScalePolicy:
 
     @classmethod
     def has_active_no_large_files_mandate(cls, user_input: str, transcript_path: str = "") -> bool:
-        if user_input and (PAUSE_OR_READONLY_PROMPT_RE.search(user_input) or META_QUOTED_PROMPT_RE.search(user_input)):
+        if user_input and (is_pause_or_readonly_prompt(user_input) or META_QUOTED_PROMPT_RE.search(user_input)):
             return False
         if user_input and EXPLICIT_NO_LARGE_FILES_MANDATE_RE.search(user_input):
             return True

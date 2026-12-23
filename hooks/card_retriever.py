@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from campaign_policy import is_pause_or_readonly_prompt
 from card_lexicon import (
     CONCEPT_PATTERNS,
     CROSS_CONCEPT_INTERACTIONS,
@@ -29,9 +30,62 @@ RETRIEVAL_SCORE_THRESHOLD = 0.28
 
 CARD_TAG_RE = re.compile(r"\[CARD:([a-z0-9-]+)\]")
 PRELOADED_SKILL_TAG_RE = re.compile(
-    r"AUTO-SLASH \[(/[A-Za-z0-9_-]+) (?:PROJECT SKILL PRELOADED|CONTEXT DISCIPLINE)"
+    r"AUTO-SLASH \[(/[A-Za-z0-9_:-]+) (?:PROJECT SKILL PRELOADED|WORKSPACE [A-Z]+ CANON PRELOADED|CONTEXT DISCIPLINE)"
 )
 WORD_TOKEN_RE = re.compile(r"[A-Za-z0-9_\u0400-\u04FF\u0590-\u05FF]{2,}")
+USER_REQ_BODY_RE = re.compile(r"<USER_REQUEST>([\s\S]*?)</USER_REQUEST>")
+PASSIVE_ONLY_ACK_RE = re.compile(
+    r"^[\s.!?]*(?:ok|okay|k|yes|no|nope|yep|thanks|thank\s+you|thx|lgtm|"
+    r"\u0434\u0430|\u043d\u0435\u0442|\u043d\u0435\s+\u043d\u0430\u0434\u043e|\u043e\u043a|\u043e\u043a\u0435\u0439|"
+    r"\u0430\u0433\u0430|\u0443\u0433\u0443|\u0441\u043f\u0430\u0441\u0438\u0431\u043e|\u0441\u044f\u043f|"
+    r"\u043f\u043e\u043d\u044f\u043b|\u0445\u043e\u0440\u043e\u0448\u043e|\u043d\u043e\u0440\u043c)[\s.!?]*$",
+    re.IGNORECASE,
+)
+EXECUTION_GO_AHEAD_RE = re.compile(
+    r"\b(?:go(?:\s+ahead)?|do\s+it|build\s+it|make\s+it|ship\s+it|start(?:\s+building|\s+coding|\s+now)?|"
+    r"proceed|let'?s\s+(?:do|build|make|implement|go)|implement\s+it|"
+    r"\u0434\u0430\u0432\u0430\u0439|\u0434\u0435\u043b\u0430\u0439|\u0441\u0434\u0435\u043b\u0430\u0435\u043c|"
+    r"\u043f\u043e\u0433\u043d\u0430\u043b\u0438|\u0433\u043e|\u043f\u0440\u0438\u0441\u0442\u0443\u043f\u0430\u0439|"
+    r"\u043d\u0430\u0447\u0438\u043d\u0430\u0439|\u0440\u0435\u0430\u043b\u0438\u0437\u0443\u0439|\u0441\u0442\u0440\u043e\u0439)\b",
+    re.IGNORECASE,
+)
+TRAILING_PROPOSAL_QUESTION_RE = re.compile(
+    r"(?:what\s+do\s+you\s+think|how\s+do\s+you\s+like\s+(?:this|the)\s+idea|"
+    r"how\s+does\s+(?:this|that)\s+sound|shall\s+we(?:\s+do\s+this)?|good\s+idea|"
+    r"\u043a\u0430\u043a\u0430?\u044f?\s*\u0442\u0435\u0431\u0435(?:\s+\u0442\u0430\u043a\u0430\u044f)?\s+\u0438\u0434\u0435\u044f|"
+    r"\u0447\u0442\u043e\s+(?:\u0434\u0443\u043c\u0430\u0435\u0448\u044c|\u0441\u043a\u0430\u0436\u0435\u0448\u044c)|"
+    r"\u043d\u043e\u0440\u043c\s+\u0438\u0434\u0435\u044f|\u0434\u0435\u043b\u0430\u0435\u043c)$",
+    re.IGNORECASE,
+)
+PROPOSAL_REJECTION_OR_DEFER_RE = re.compile(
+    r"(?:^[\s.!?]*(?:(?:no|\u043d\u0435\u0442)(?![,\s]+(?:problem\w*|objection\w*|issue\w*|question\w*|"
+    r"change\w*|doubt\w*|worri\w*|\u043f\u0440\u043e\u0431\u043b\u0435\u043c\w*|\u0432\u043e\u043f\u0440\u043e\u0441\w*|"
+    r"\u0432\u043e\u0437\u0440\u0430\u0436\u0435\u043d\w*|\u0437\u0430\u043c\u0435\u0447\u0430\u043d\w*|"
+    r"\u0438\u0437\u043c\u0435\u043d\u0435\u043d\w*|\u043f\u0440\u0430\u0432\u043e\u043a))\b|nope\b|nah\b|\u043d\u0435\u0430\b)|"
+    r"\b(?:forget\s+(?:that|it|about)|scrap\s+(?:that|it)|skip\s+(?:that|it|the)|"
+    r"cancel\s+(?:that|it)|drop\s+(?:that|it)|not\s+(?:now|yet)|hold\s+off|"
+    r"(?:don'?t|do\s+not)\s+(?:build|make|do|implement|create|start|touch)|"
+    r"actually[\s,]+just\b|instead[\s,]+(?:just|let'?s)\b|"
+    r"\u043d\u0435\s+(?:\u043d\u0430\u0434\u043e|\u043d\u0443\u0436\u043d\u043e|\u0434\u0435\u043b\u0430\u0439|"
+    r"\u0441\u0442\u0440\u043e\u0439|\u0441\u043e\u0437\u0434\u0430\u0432\u0430\u0439|\u0431\u0443\u0434\u0435\u043c|"
+    r"\u0441\u0435\u0439\u0447\u0430\u0441|\u0441\u0442\u043e\u0438\u0442)\b|"
+    r"\u0437\u0430\u0431\u0443\u0434\u044c|\u043e\u0442\u0431\u043e\u0439|\u043e\u0442\u043c\u0435\u043d\u0438|"
+    r"\u043e\u0442\u043b\u043e\u0436\u0438\u043c|\u043f\u043e\u043a\u0430\s+\u043d\u0435\b|"
+    r"\u0434\u0430\u0432\u0430\u0439\s+\u043b\u0443\u0447\u0448\u0435\s+(?:\u043f\u0440\u043e\u0432\u0435\u0440\u0438\u043c|\u043f\u043e\u0441\u043c\u043e\u0442\u0440\u0438\u043c))\b)",
+    re.IGNORECASE,
+)
+PROPOSAL_MISSION_CUE_RE = re.compile(
+    r"(?:(?:^|\n)\s*1[.)]\s+\S[\s\S]{20,900}?\n\s*2[.)]\s+\S|"
+    r"\b(?:build|create|develop|design|architect|implement|refactor|redesign|prepare|website|web\s+app|"
+    r"portal|platform|dashboard|simulator|payout\w*|withdrawal\w*|kyc\b|security\s+audit)|"
+    r"\b(?:\u0441\u043e\u0437\u0434\u0430\w*|\u0440\u0430\u0437\u0440\u0430\u0431\u043e\u0442\u0430\w*|"
+    r"\u0441\u0434\u0435\u043b\u0430\w*|\u0441\u043f\u0440\u043e\u0435\u043a\u0442\u0438\u0440\u0443\w*|"
+    r"\u043f\u0435\u0440\u0435\u0434\u0435\u043b\u0430\w*|\u043f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\w*|"
+    r"\u0441\u0430\u0439\u0442\w*|\u043f\u043e\u0440\u0442\u0430\u043b\w*|\u0434\u0430\u0448\u0431\u043e\u0440\u0434\w*|"
+    r"\u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\w*|\u0442\u0440\u0435\u043d\u0430\u0436[\u0435\u0451]\u0440\w*|"
+    r"\u0443\u0447\u0435\u0431\u043d\u0438\u043a\w*|\u043f\u0441\u0438\u0445\u043e\u043b\u043e\u0433\w*)\b)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -61,6 +115,7 @@ class TranscriptWindowContext:
     recent_files: list[str] = field(default_factory=list)
     last_error: str = ""
     prev_user_input: str = ""
+    prev_turn_had_file_edits: bool = False
     current_turn_tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -153,7 +208,7 @@ def load_all_cards() -> list[RuleCard]:
 
 
 class CardRetriever:
-    """Retrieves deduplicated domain rule cards via BM25 + 22-D concept cosine + action triggers."""
+    """Retrieves deduplicated domain rule cards via BM25 + 28-D concept cosine + action triggers."""
 
     @classmethod
     def inspect_transcript_window(cls, transcript_path: str) -> TranscriptWindowContext:
@@ -235,10 +290,32 @@ class CardRetriever:
 
         last_user_idx = user_indices[-1]
         if len(user_indices) >= 2:
-            ctx.prev_user_input = str(active_steps[user_indices[-2]].get("content") or "")[:500]
+            prev_idx = user_indices[-2]
+            prev_slice = active_steps[prev_idx:last_user_idx]
+            if transcript_path:
+                prev_slice = rehydrate_truncated_steps(
+                    prev_slice, transcript_path, needed_fields=("content", "tool_calls")
+                )
+            raw_prev = str(prev_slice[0].get("content") or "")
+            m_req = USER_REQ_BODY_RE.search(raw_prev) if "<USER_REQUEST>" in raw_prev else None
+            ctx.prev_user_input = (m_req.group(1).strip() if m_req else raw_prev.strip())[:1600]
+            for prev_step in prev_slice[1:]:
+                if prev_step.get("type") != "PLANNER_RESPONSE":
+                    continue
+                for tc in prev_step.get("tool_calls") or ():
+                    if isinstance(tc, dict) and tc.get("name") in ("write_file", "edit_file"):
+                        ctx.prev_turn_had_file_edits = True
+                        break
+                if ctx.prev_turn_had_file_edits:
+                    break
 
         sticky_start = user_indices[-STICKY_USER_TURNS] if len(user_indices) >= STICKY_USER_TURNS else 0
-        for step in active_steps[sticky_start:]:
+        sticky_slice = active_steps[sticky_start:]
+        if transcript_path:
+            sticky_slice = rehydrate_truncated_steps(
+                sticky_slice, transcript_path, needed_fields=("content",)
+            )
+        for step in sticky_slice:
             stype = step.get("type")
             content = str(step.get("content") or "")
             if stype == "SYSTEM_MESSAGE":
@@ -278,9 +355,41 @@ class CardRetriever:
                 ctx.is_fresh_turn_0 = False
 
     @classmethod
+    def synthesize_proposal_followup_input(
+        cls, last_user_input: str, ctx: TranscriptWindowContext
+    ) -> str:
+        """Combines a short approval/refinement turn with an unexecuted prior-turn user proposal."""
+        last_clean = (last_user_input or "").strip()
+        prev_clean = (ctx.prev_user_input or "").strip()
+        if not last_clean or not prev_clean or ctx.prev_turn_had_file_edits:
+            return last_user_input
+        if len(last_clean) > 280 or is_pause_or_readonly_prompt(last_clean):
+            return last_user_input
+        if PASSIVE_ONLY_ACK_RE.match(last_clean) or PROPOSAL_REJECTION_OR_DEFER_RE.search(last_clean):
+            return last_user_input
+        if last_clean.endswith("?") and not EXECUTION_GO_AHEAD_RE.search(last_clean):
+            return last_user_input
+
+        has_go_ahead = bool(EXECUTION_GO_AHEAD_RE.search(last_clean))
+        prev_asked_feedback = prev_clean.endswith("?")
+        if not (has_go_ahead or prev_asked_feedback):
+            return last_user_input
+
+        if prev_asked_feedback:
+            core_prev = prev_clean.rstrip(" \t\r\n?")
+            stripped_prev = TRAILING_PROPOSAL_QUESTION_RE.sub("", core_prev)
+        else:
+            stripped_prev = prev_clean
+        prev_directive = stripped_prev.rstrip(" \t\r\n.!?")
+        if not prev_directive or not PROPOSAL_MISSION_CUE_RE.search(prev_directive):
+            return last_user_input
+        return f"{last_clean}\n{prev_directive}."
+
+    @classmethod
     def build_rich_query(cls, last_user_input: str, ctx: TranscriptWindowContext) -> str:
-        rich_query = last_user_input
-        if len(last_user_input.strip()) <= 48 and ctx.prev_user_input:
+        synthesized = cls.synthesize_proposal_followup_input(last_user_input, ctx)
+        rich_query = synthesized
+        if synthesized == last_user_input and len(last_user_input.strip()) <= 48 and ctx.prev_user_input:
             rich_query = f"{last_user_input}\n{ctx.prev_user_input}"
         if ctx.recent_files:
             rich_query = f"{rich_query}\nFiles: {' '.join(os.path.basename(p) for p in ctx.recent_files)}"
