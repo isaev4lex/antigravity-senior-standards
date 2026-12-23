@@ -91,9 +91,9 @@ class WorkspaceCanonPolicy:
 
     @classmethod
     def evaluate_pre_tool_ui_canon(cls, target_path: str, payload: dict[str, Any]) -> GateVerdict:
-        if not target_path or not is_project_ui_file(target_path):
-            return GateVerdict(True)
         cwd_raw = str(payload.get("cwd") or "").strip()
+        if not target_path or not is_project_ui_file(target_path, cwd=cwd_raw):
+            return GateVerdict(True)
         transcript_raw = str(payload.get("transcriptPath") or "").strip()
         if not cwd_raw or not transcript_raw:
             return GateVerdict(True)

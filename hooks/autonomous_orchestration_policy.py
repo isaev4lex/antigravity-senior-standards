@@ -403,7 +403,7 @@ class AutonomousOrchestrationPolicy:
         if (needs_multi_file_orchestration or needs_app_critic) and not audited_after_app_build:
             target_list = prod_app_files if needs_app_critic else prod_code_files
             preview = ", ".join(os.path.basename(p) for p in target_list[:6])
-            has_ui_or_psych = any(is_project_ui_file(p) for p in prod_app_files) or bool(
+            has_ui_or_psych = any(is_project_ui_file(p, cwd=cwd) for p in prod_app_files) or bool(
                 HUMAN_PSYCHOLOGY_OR_PEDAGOGY_CUE_RE.search(effective_input)
             )
             psych_clause = (
@@ -442,8 +442,8 @@ class AutonomousOrchestrationPolicy:
             if not raw:
                 continue
             resolved = resolve_tool_path(raw, cwd)
-            is_exec = is_project_executable_code(resolved)
-            is_ui = is_project_ui_file(resolved)
+            is_exec = is_project_executable_code(resolved, cwd=cwd)
+            is_ui = is_project_ui_file(resolved, cwd=cwd)
             if not is_exec and not is_ui:
                 continue
             norm = resolved.replace("\\", "/")

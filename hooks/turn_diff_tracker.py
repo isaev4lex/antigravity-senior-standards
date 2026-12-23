@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -197,23 +198,36 @@ def read_current_turn_steps(path: str) -> list[dict[str, Any]]:
     return rehydrate_truncated_steps(turn, path)
 
 
-def norm_non_temp_path(path: str) -> str:
+def norm_non_temp_path(path: str, cwd: str = "") -> str:
     if not path:
         return ""
+    real_norm = os.path.realpath(os.path.expanduser(path)).replace("\\", "/").lower()
     norm = os.path.abspath(os.path.expanduser(path)).replace("\\", "/").lower()
-    for marker in ("/scratch/", "/.system_generated/", "/appdata/local/temp/"):
-        if marker in norm:
+    for marker in ("/scratch/", "/.system_generated/"):
+        if marker in norm or marker in real_norm:
             return ""
-    home_prefix = os.path.abspath(os.path.expanduser("~")).replace("\\", "/").lower().rstrip("/") + "/"
-    if not norm.startswith(home_prefix):
+    if cwd:
+        real_cwd = os.path.realpath(os.path.expanduser(cwd)).replace("\\", "/").lower().rstrip("/")
+        sys_tmp = os.path.realpath(tempfile.gettempdir()).replace("\\", "/").lower().rstrip("/")
+        if (
+            real_cwd
+            and len(real_cwd) > 4
+            and real_cwd not in ("/tmp", "/private/tmp", sys_tmp)
+            and real_norm.startswith(real_cwd + "/")
+        ):
+            return real_norm
+    if "/appdata/local/temp/" in norm or "/appdata/local/temp/" in real_norm:
+        return ""
+    home_prefix = os.path.realpath(os.path.expanduser("~")).replace("\\", "/").lower().rstrip("/") + "/"
+    if not real_norm.startswith(home_prefix):
         for marker in ("/tmp/", "/private/tmp/"):
-            if marker in norm:
+            if marker in norm or marker in real_norm:
                 return ""
     return norm
 
 
-def is_project_ui_file(path: str) -> bool:
-    norm = norm_non_temp_path(path)
+def is_project_ui_file(path: str, cwd: str = "") -> bool:
+    norm = norm_non_temp_path(path, cwd=cwd)
     if not norm:
         return False
     base = os.path.basename(norm)
@@ -229,6 +243,6 @@ def is_project_ui_file(path: str) -> bool:
     )
 
 
-def is_project_executable_code(path: str) -> bool:
-    norm = norm_non_temp_path(path)
+def is_project_executable_code(path: str, cwd: str = "") -> bool:
+    norm = norm_non_temp_path(path, cwd=cwd)
     return bool(norm and os.path.splitext(norm)[1] in EXECUTABLE_CODE_EXTENSIONS)
