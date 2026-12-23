@@ -301,10 +301,10 @@ class SlashCommandAutoRouter:
             auditor_js = os.path.join(plugin_root, "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js")
             directives.append(
                 f"AUTO-SLASH [/product-ui-ux-qa ACTIVATED]: Frontend/UI authoring scope detected. Follow '{ui_md}': "
-                "preserve existing fonts/palette/auth chrome boundaries on refactors, match desktop workspace width "
-                "(no crushed <=600px panels under wide heroes or right-shoved lonely form buttons), hide home-screen "
-                "app-install banners on laptops/desktops, run '{auditor_js}' (all 19 metrics === 0) at 1440px + 390px, "
-                "and critically read EVERY captured PNG with read_file."
+                "preserve existing fonts/palette/flat-surface laws, keep forms/settings in ~540-640px centered columns "
+                "(never >660px stretched inputs, >330px numeric fields, >420px brick CTAs, or >180px divorced right-edge "
+                f"label hints) while multi-pane workspaces use ~880-1152px, run '{auditor_js}' (all 22 metrics === 0) at "
+                "1440px + 390px, and critically read EVERY captured PNG with read_file."
             )
 
         if "production-engineering" not in explicit_cmds and PRODUCTION_ENGINEERING_RE.search(user_input):

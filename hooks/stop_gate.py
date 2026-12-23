@@ -36,7 +36,7 @@ from turn_diff_tracker import (
 )
 from visual_qa_verifier import VisualAndReplyVerifier
 
-MAX_STOP_CONTINUATIONS_PER_TURN = 3
+MAX_STOP_CONTINUATIONS_PER_TURN = 4
 MAX_EXHAUSTIVE_STOP_CONTINUATIONS = 19
 HIGH_CONTEXT_TOKEN_CEILING = 850000
 SOFT_DIALOGUE_LINT_CEILING = 320000
@@ -218,6 +218,16 @@ class TurnCompletionGate:
                     turn_steps,
                 )
 
+        subagent_audit_issue = (
+            None
+            if skip_verification
+            else AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                turn_steps, state.modified_files, raw_user_input, is_worker=is_worker, cwd=cwd
+            )
+        )
+        if subagent_audit_issue:
+            return cls._continue_preserving_reply(subagent_audit_issue, turn_steps)
+
         if not skip_verification and not is_worker and state.last_ui_edit_idx is not None:
             if state.last_visual_inspect_idx is None or state.last_visual_inspect_idx < state.last_ui_edit_idx:
                 return cls._continue_preserving_reply(
@@ -232,25 +242,16 @@ class TurnCompletionGate:
         if coverage_issue:
             return cls._continue_preserving_reply(coverage_issue, turn_steps)
 
-        subagent_audit_issue = (
-            None
-            if skip_verification
-            else AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
-                turn_steps, state.modified_files, raw_user_input, is_worker=is_worker, cwd=cwd
-            )
-        )
-        if subagent_audit_issue:
-            return cls._continue_preserving_reply(subagent_audit_issue, turn_steps)
-
         allow_persistent_daemon = any(p in last_user_input for p in cls.KEEP_DAEMON_OPT_IN_PHRASES)
-        if not allow_persistent_daemon and state.last_daemon_start_idx is not None:
-            if state.last_task_kill_idx is None or state.last_task_kill_idx < state.last_daemon_start_idx:
-                return cls._continue_preserving_reply(
-                    "SENIOR-STANDARDS ZOMBIE TASK GATE: You started an IsDaemon=true background task in this turn and "
-                    "never stopped it. Call manage_task(Action='list') and manage_task(Action='kill') on temporary "
-                    "background tasks before finishing so no zombie process is left running.",
-                    turn_steps,
-                )
+        daemon_issue = BackgroundTaskWatchdogPolicy.evaluate_daemon_and_preview_lifecycle(
+            turn_steps,
+            state.last_daemon_start_idx,
+            state.last_task_kill_idx,
+            allow_persistent_daemon=allow_persistent_daemon,
+            is_worker=is_worker,
+        )
+        if daemon_issue:
+            return cls._continue_preserving_reply(daemon_issue, turn_steps)
 
         human_blocked = cls._last_response_reports_human_blocker(turn_steps)
         if not skip_verification and state.chrome_filled_form and state.invalid_form_tabs and not human_blocked:

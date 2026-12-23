@@ -12,7 +12,28 @@ import os
 import re
 from typing import Any
 
+from browser_workflow_policy import BrowserWorkflowPolicy
 from models import unwrap_transcript_args
+
+LOCALHOST_URL_PORT_RE = re.compile(
+    r"^https?://(?:localhost|127\.0\.0\.1|\[::1\]):(\d{2,5})(?:[/?#]|$)",
+    re.IGNORECASE,
+)
+LOCAL_SERVER_CMD_RE = re.compile(
+    r"\b(?:http\.server|runserver|uvicorn|gunicorn|vite|next\s+(?:dev|start)|"
+    r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|preview|serve)|flask\s+run)\b",
+    re.IGNORECASE,
+)
+CMD_PORT_NUM_RE = re.compile(
+    r"(?:--port[=\s]+|-p\s+|(?:127\.0\.0\.1|localhost|0\.0\.0\.0):|http\.server\s+)(\d{3,5})\b",
+    re.IGNORECASE,
+)
+CHROME_OPEN_TAB_ID_RE = re.compile(r'"tabId"\s*:\s*(\d+)')
+CHROME_TAB_AND_LOCALHOST_RE = re.compile(
+    r'"tabId"\s*:\s*(\d+)[^\n}]{0,220}?https?://(?:localhost|127\.0\.0\.1|\[::1\]):(\d{2,5})\b|'
+    r'https?://(?:localhost|127\.0\.0\.1|\[::1\]):(\d{2,5})\b[^\n}]{0,220}?"tabId"\s*:\s*(\d+)',
+    re.IGNORECASE,
+)
 
 SSH_SURFACE_EXEC_RE = re.compile(
     r"(?:^|(?:&&|\|\||[;|(])(?:\s*\\\n)?|\n|-e\s+\\?[\"'])\s*(?:/usr/bin/)?(?:ssh|scp)\s+"
@@ -196,3 +217,140 @@ class BackgroundTaskWatchdogPolicy:
                 "progress or kill & recover if hung') so it auto-cancels on completion or wakes you."
             ),
         }
+
+    @classmethod
+    def evaluate_daemon_and_preview_lifecycle(
+        cls,
+        turn_steps: list[dict[str, Any]],
+        last_daemon_start_idx: int | None,
+        last_task_kill_idx: int | None,
+        *,
+        allow_persistent_daemon: bool = False,
+        is_worker: bool = False,
+    ) -> str | None:
+        if last_daemon_start_idx is None:
+            return None
+        started_preview_ports: set[int] = set()
+        started_local_server = False
+        open_ports_by_tab: dict[int, int] = {}
+        listed_ports_by_tab: dict[int, int] = {}
+        used_tab_ids: set[int] = set()
+        closed_tab_ids: set[int] = set()
+        pending_ports: list[int | None] = []
+        pending_daemon_kinds: list[str | None] = []
+        preview_task_ids: set[str] = set()
+        other_daemon_task_ids: set[str] = set()
+        killed_task_ids: set[str] = set()
+
+        for step in turn_steps:
+            stype = step.get("type")
+            if stype == "GENERIC":
+                content = str(step.get("content") or "")
+                dkind = pending_daemon_kinds.pop(0) if pending_daemon_kinds else None
+                m_bg = BG_TASK_STARTED_RE.search(content)
+                if m_bg and dkind == "preview":
+                    preview_task_ids.add(m_bg.group(1))
+                elif m_bg and dkind == "other":
+                    other_daemon_task_ids.add(m_bg.group(1))
+                m_can = MANAGE_TASK_CANCELLED_RE.search(content)
+                if m_can:
+                    killed_task_ids.add(m_can.group(1))
+                for tm in CHROME_TAB_AND_LOCALHOST_RE.finditer(content):
+                    tid_s, port_s = (tm.group(1), tm.group(2)) if tm.group(1) else (tm.group(4), tm.group(3))
+                    listed_ports_by_tab[int(tid_s)] = int(port_s)
+                if pending_ports and '"tabId"' in content:
+                    for raw_tid in CHROME_OPEN_TAB_ID_RE.findall(content):
+                        if pending_ports:
+                            slot_p = pending_ports.pop(0)
+                            if slot_p is not None:
+                                open_ports_by_tab[int(raw_tid)] = slot_p
+                continue
+            if stype != "PLANNER_RESPONSE":
+                continue
+            pending_daemon_kinds.clear()
+            for tc in step.get("tool_calls") or []:
+                if not isinstance(tc, dict):
+                    pending_daemon_kinds.append(None)
+                    continue
+                tname = str(tc.get("name") or "")
+                targs = unwrap_transcript_args(tc.get("args"))
+                if tname == "run_command" and (
+                    targs.get("IsDaemon") is True or str(targs.get("IsDaemon") or "").lower() == "true"
+                ):
+                    cmd_str = str(targs.get("CommandLine") or "")
+                    if LOCAL_SERVER_CMD_RE.search(cmd_str):
+                        started_local_server = True
+                        for pm in CMD_PORT_NUM_RE.finditer(cmd_str):
+                            started_preview_ports.add(int(pm.group(1)))
+                        pending_daemon_kinds.append("preview")
+                    else:
+                        pending_daemon_kinds.append("other")
+                    continue
+                pending_daemon_kinds.append(None)
+                if tname == "manage_task" and str(targs.get("Action") or "").strip().lower() == "kill":
+                    ktid = str(targs.get("TaskId") or "").strip().strip('"')
+                    if ktid:
+                        killed_task_ids.add(ktid)
+                    continue
+                extracted = BrowserWorkflowPolicy.extract_chrome_call(tname, targs)
+                if extracted is None:
+                    continue
+                c_tool, c_args = extracted
+                tid = c_args.get("tabId")
+                valid_tid = tid if isinstance(tid, int) and not isinstance(tid, bool) else None
+                if valid_tid is not None and c_tool != "chrome_close_tab":
+                    used_tab_ids.add(valid_tid)
+                if c_tool == "chrome_close_tab" and valid_tid is not None:
+                    closed_tab_ids.add(valid_tid)
+                    open_ports_by_tab.pop(valid_tid, None)
+                elif c_tool == "chrome_navigate" and valid_tid is not None:
+                    url_s = str(c_args.get("url") or "").strip()
+                    m_nav = LOCALHOST_URL_PORT_RE.match(url_s)
+                    if m_nav:
+                        open_ports_by_tab[valid_tid] = int(m_nav.group(1))
+                    elif url_s.lower().startswith(("http://", "https://")):
+                        open_ports_by_tab.pop(valid_tid, None)
+                        listed_ports_by_tab.pop(valid_tid, None)
+                elif c_tool in ("chrome_open_tab", "chrome_open_tabs"):
+                    urls = c_args.get("urls") if c_tool == "chrome_open_tabs" else [c_args.get("url")]
+                    if isinstance(urls, list):
+                        for raw_u in urls:
+                            m_open = LOCALHOST_URL_PORT_RE.match(str(raw_u or "").strip())
+                            pending_ports.append(int(m_open.group(1)) if m_open else None)
+
+        reused_ports = {
+            port for tid, port in listed_ports_by_tab.items() if tid in used_tab_ids and tid not in closed_tab_ids
+        }
+        open_local_ports = set(open_ports_by_tab.values()) | {p for p in pending_ports if p is not None} | reused_ports
+        backed_ports = (
+            (open_local_ports & started_preview_ports)
+            if started_preview_ports
+            else (open_local_ports if started_local_server else set())
+        )
+        has_task_ids = bool(preview_task_ids or other_daemon_task_ids)
+        if has_task_ids:
+            preview_killed = bool(preview_task_ids) and preview_task_ids.issubset(killed_task_ids)
+            unkilled_other = bool(other_daemon_task_ids - killed_task_ids)
+            unkilled_preview = bool(preview_task_ids - killed_task_ids)
+        else:
+            global_killed = last_task_kill_idx is not None and last_task_kill_idx >= last_daemon_start_idx
+            preview_killed = global_killed
+            unkilled_other = not started_local_server and not global_killed
+            unkilled_preview = started_local_server and not global_killed
+
+        if backed_ports and preview_killed and not is_worker:
+            ports_csv = ", ".join(str(p) for p in sorted(backed_ports))
+            return (
+                f"SENIOR-STANDARDS LIVE PREVIEW SERVER GATE: You stopped the local HTTP/dev server on port(s) "
+                f"[{ports_csv}] while leaving Chrome preview tab(s) open on localhost:{ports_csv} (causing "
+                "ERR_CONNECTION_REFUSED when the user clicks or reloads)! Restart the local preview server with "
+                "IsDaemon=true so the delivered preview tab works live (and include 1-line start/stop commands in "
+                "your reply), or close temporary scratch tabs if no live preview is being delivered."
+            )
+        if not allow_persistent_daemon and (unkilled_other or (not backed_ports and unkilled_preview)):
+            return (
+                "SENIOR-STANDARDS ZOMBIE TASK GATE: You started an IsDaemon=true background task in this turn and "
+                "never stopped it. Call manage_task(Action='list') and manage_task(Action='kill') on temporary "
+                "background tasks before finishing so no zombie process is left running."
+            )
+        return None

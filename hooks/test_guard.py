@@ -1959,6 +1959,219 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                 )
             self.assertTrue(is_background_worker_agent("continue", c_tr))
 
+        # 5. Universal Form Psychology DOM Geometry Auditor checks (22 defect metrics, <= 650 lines)
+        import struct
+
+        auditor_js_path = os.path.join(PLUGIN_DIR, "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js")
+        with open(auditor_js_path, "r", encoding="utf-8") as fh:
+            js_src = fh.read()
+        for metric_key in (
+            "oversizedFormControlCount:",
+            "oversizedActionButtonCount:",
+            "divorcedLabelHintCount:",
+        ):
+            self.assertIn(metric_key, js_src)
+        with tempfile.TemporaryDirectory() as png_tmp:
+            desk_png = os.path.join(png_tmp, "desk_1440_2x.png")
+            mob_png = os.path.join(png_tmp, "mob_390_2x.png")
+            for p_file, (pw, ph) in ((desk_png, (2880, 1800)), (mob_png, (780, 1688))):
+                with open(p_file, "wb") as pfh:
+                    pfh.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", pw, ph))
+            dom_defect_step = [
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": '"/app/ui/form.css"'}}]},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {
+                            "name": "call_mcp_tool",
+                            "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'},
+                        },
+                        {"name": "read_file", "args": {"Path": json.dumps(desk_png)}},
+                        {"name": "read_file", "args": {"Path": json.dumps(mob_png)}},
+                    ],
+                },
+                {
+                    "type": "GENERIC",
+                    "content": '<untrusted_webpage_content>{"viewport":{"width":1440,"isMobile":false},"oversizedFormControlCount":4,"oversizedActionButtonCount":2,"divorcedLabelHintCount":5}</untrusted_webpage_content>',
+                },
+            ]
+            geom_issue = VisualAndReplyVerifier.verify_dual_viewport_qa(dom_defect_step, 0)
+        self.assertIn("oversizedFormControlCount=4", geom_issue or "")
+        self.assertIn("oversizedActionButtonCount=2", geom_issue or "")
+        self.assertIn("divorcedLabelHintCount=5", geom_issue or "")
+
+        # 6. v6.3.0: Greenfield/Cognitive-Psychology App Orchestration + Anti-Stub DOM Audit + 390->411 Inflation + Live Preview Server Gate
+        from browser_workflow_policy import BrowserWorkflowPolicy
+        from task_watchdog_policy import BackgroundTaskWatchdogPolicy
+
+        psych_site_ru = (
+            "\u0421\u043e\u0437\u0434\u0430\u0439 \u0441\u0430\u0439\u0442-\u0443\u0447\u0435\u0431\u043d\u0438\u043a "
+            "\u043f\u043e \u0432\u0441\u0435\u043c \u043f\u0443\u043d\u043a\u0442\u0430\u043c "
+            "\u043f\u0441\u0438\u0445\u043e\u043b\u043e\u0433\u0438\u0438 \u0447\u0442\u043e\u0431\u044b "
+            "\u0438\u0434\u0435\u0430\u043b\u044c\u043d\u043e \u0437\u0430\u043f\u043e\u043c\u043d\u0438\u0442\u044c \u043c\u0430\u0442\u0435\u0440\u0438\u0430\u043b"
+        )
+        self.assertTrue(AutonomousOrchestrationPolicy.is_multi_track_orchestration_prompt(psych_site_ru))
+        psych_dir = AutonomousOrchestrationPolicy.build_subsystem_orchestration_directive(psych_site_ru) or ""
+        self.assertIn("Cognitive/Learning & UX Psychology Critic", psych_dir)
+
+        greenfield_files = [
+            "/Users/dev/app/portal/index.html",
+            "/Users/dev/app/portal/styles.css",
+            "/Users/dev/app/portal/app.js",
+            "/Users/dev/app/portal/data.js",
+        ]
+        solo_greenfield_steps = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Building 4-file portal.",
+                "tool_calls": [{"name": "write_file", "args": {"Path": json.dumps(p)}} for p in greenfield_files]
+                + [{"name": "run_command", "args": {"CommandLine": '"node --check app.js"'}}],
+            },
+            {"type": "PLANNER_RESPONSE", "content": "Portal built."},
+        ]
+        gf_issue = AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+            solo_greenfield_steps, greenfield_files, psych_site_ru
+        )
+        self.assertIn("ADVERSARIAL SUBAGENT AUDIT GATE", gf_issue or "")
+        self.assertIn("Cognitive & UX Psychology Critic", gf_issue or "")
+
+        # PreToolUse blocks stubbed/hardcoded audit_dom_geometry.js in chrome_eval while allowing full script
+        stub_eval = BrowserWorkflowPolicy.evaluate_pre_tool(
+            "call_mcp_tool",
+            {
+                "ServerName": "chrome-bridge_local_chrome",
+                "ToolName": "chrome_eval",
+                "Arguments": {"tabId": 1, "expression": "(() => ({ pageHorizontalOverflowPx: 0, squeezedWorkspaceCount: 0 }))()"},
+            },
+            {},
+        )
+        self.assertFalse(stub_eval.allowed)
+        self.assertIn("ANTI-STUB DOM AUDIT GATE", stub_eval.reason)
+
+        real_eval = BrowserWorkflowPolicy.evaluate_pre_tool(
+            "call_mcp_tool",
+            {
+                "ServerName": "chrome-bridge_local_chrome",
+                "ToolName": "chrome_eval",
+                "Arguments": {"tabId": 1, "expression": js_src},
+            },
+            {},
+        )
+        self.assertTrue(real_eval.allowed, real_eval.reason)
+
+        # 390px mobile emulation inflating layout viewport to 411px is caught by verify_dual_viewport_qa
+        with tempfile.TemporaryDirectory() as png_tmp2:
+            d_png = os.path.join(png_tmp2, "d.png")
+            m_png = os.path.join(png_tmp2, "m.png")
+            for p_file, (pw, ph) in ((d_png, (2880, 1800)), (m_png, (780, 1688))):
+                with open(p_file, "wb") as pfh:
+                    pfh.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", pw, ph))
+            inflated_390_steps = [
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": '"/app/ui/base.css"'}}]},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {
+                            "name": "call_mcp_tool",
+                            "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'},
+                        },
+                        {"name": "read_file", "args": {"Path": json.dumps(d_png)}},
+                        {"name": "read_file", "args": {"Path": json.dumps(m_png)}},
+                    ],
+                },
+                {
+                    "type": "GENERIC",
+                    "content": '<untrusted_webpage_content>{"viewport":{"width":411,"isMobile":true},"pageHorizontalOverflowPx":0}</untrusted_webpage_content>',
+                },
+            ]
+            inf_issue = VisualAndReplyVerifier.verify_dual_viewport_qa(inflated_390_steps, 0)
+            self.assertIn("411px", inf_issue or "")
+
+        # Live localhost preview server backing an open Chrome tab: kept alive -> allowed; killed -> LIVE PREVIEW SERVER GATE!
+        preview_turn = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": '"python3 -m http.server 8765"', "IsDaemon": True}},
+                    {
+                        "name": "call_mcp_tool",
+                        "args": {
+                            "ServerName": '"chrome-bridge_local_chrome"',
+                            "ToolName": '"chrome_open_tab"',
+                            "Arguments": '{"url":"http://127.0.0.1:8765/index.html"}',
+                        },
+                    },
+                ],
+            },
+            {"type": "GENERIC", "content": "Daemon started"},
+            {"type": "GENERIC", "content": '{"tabId": 55}'},
+        ]
+        self.assertIsNone(
+            BackgroundTaskWatchdogPolicy.evaluate_daemon_and_preview_lifecycle(preview_turn, 0, None)
+        )
+        dead_preview_issue = BackgroundTaskWatchdogPolicy.evaluate_daemon_and_preview_lifecycle(preview_turn, 0, 3)
+        self.assertIn("LIVE PREVIEW SERVER GATE", dead_preview_issue or "")
+
+        # Adversarial regression checks: minor 2-item CSS list does NOT trigger orchestration; chrome_find matchCount
+        # never clobbers clean 22-metric DOM audit; reused chrome_list_tabs localhost tab & killing a helper daemon pass.
+        minor_list = "Fix two small things:\n1. Change logo margin-left from 12px to 16px in navbar.css\n2. Update year in the footer of the website"
+        self.assertFalse(AutonomousOrchestrationPolicy.is_multi_track_orchestration_prompt(minor_list))
+        self.assertIsNone(AutonomousOrchestrationPolicy.build_subsystem_orchestration_directive(minor_list))
+
+        from visual_qa_verifier import REQUIRED_DOM_AUDIT_METRICS
+
+        full_zero_desk = json.dumps({"viewport": {"width": 1440, "isMobile": False}, **{k: 0 for k in REQUIRED_DOM_AUDIT_METRICS}})
+        full_zero_mob = json.dumps({"viewport": {"width": 390, "isMobile": True}, **{k: 0 for k in REQUIRED_DOM_AUDIT_METRICS}})
+        with tempfile.TemporaryDirectory() as png_tmp3:
+            d_p = os.path.join(png_tmp3, "d.png")
+            m_p = os.path.join(png_tmp3, "m.png")
+            for p_file, (pw, ph) in ((d_p, (2880, 1800)), (m_p, (780, 1688))):
+                with open(p_file, "wb") as pfh:
+                    pfh.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", pw, ph))
+            clean_plus_find = [
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": '"/app/ui/base.css"'}}]},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}},
+                        {"name": "read_file", "args": {"Path": json.dumps(d_p)}},
+                        {"name": "read_file", "args": {"Path": json.dumps(m_p)}},
+                    ],
+                },
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_desk}</untrusted_webpage_content>"},
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_mob}</untrusted_webpage_content>"},
+                {"type": "GENERIC", "content": '<untrusted_webpage_content>{"matchCount": 3, "redirectCount": 0}</untrusted_webpage_content>'},
+            ]
+            self.assertIsNone(VisualAndReplyVerifier.verify_dual_viewport_qa(clean_plus_find, 0))
+
+        reused_tab_and_helper_kill = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": '"python3 -m http.server 8765"', "IsDaemon": True}},
+                    {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_list_tabs"'}},
+                ],
+            },
+            {"type": "GENERIC", "content": "Tool is running as a background task with task id: conv-1/task-10"},
+            {"type": "GENERIC", "content": '[{"tabId": 55, "url": "http://127.0.0.1:8765/index.html"}]'},
+            {
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [
+                    {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_read_page"', "Arguments": '{"tabId": 55}'}},
+                    {"name": "run_command", "args": {"CommandLine": '"tail -f /tmp/app.log"', "IsDaemon": True}},
+                ],
+            },
+            {"type": "GENERIC", "content": "Page read"},
+            {"type": "GENERIC", "content": "Tool is running as a background task with task id: conv-1/task-11"},
+            {
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [{"name": "manage_task", "args": {"Action": '"kill"', "TaskId": '"conv-1/task-11"'}}],
+            },
+        ]
+        self.assertIsNone(
+            BackgroundTaskWatchdogPolicy.evaluate_daemon_and_preview_lifecycle(reused_tab_and_helper_kill, 3, 6)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

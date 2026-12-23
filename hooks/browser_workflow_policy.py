@@ -40,6 +40,29 @@ from models import GateVerdict, is_user_turn_boundary, rehydrate_truncated_steps
 MAX_SERIAL_SINGLE_TAB_DISTINCT_PATHS = 4
 MAX_CONSECUTIVE_SINGLE_TAB_EVALS = 7
 MAX_TRANSCRIPT_SCAN_BYTES = 393216
+DOM_AUDIT_TRIGGER_TOKENS = (
+    "DomGeometryAuditor",
+    "pageHorizontalOverflowPx",
+    "squeezedWorkspaceCount",
+    "orphanedButtonRowCount",
+    "oversizedFormControlCount",
+)
+DOM_AUDIT_REQUIRED_TOKENS = (
+    "class DomGeometryAuditor",
+    "_auditDesktopProportions",
+    "_auditFormActionBalance",
+    "_auditFormControlPsychology",
+    "_auditDivorcedLabelHints",
+    "_auditFonts",
+    "oversizedFormControlCount",
+    "oversizedActionButtonCount",
+    "divorcedLabelHintCount",
+)
+HARDCODED_ZERO_METRIC_RE = re.compile(
+    r"\b(?:squeezedWorkspaceCount|orphanedButtonRowCount|failedFontCount|"
+    r"oversizedFormControlCount|oversizedActionButtonCount|divorcedLabelHintCount|"
+    r"rawListTextareaCount|enumLeakCount|desktopMobilePromptLeakCount)\s*:\s*0\b"
+)
 
 __all__ = [
     "BrowserAndWorkspacePolicy",
@@ -143,6 +166,10 @@ class BrowserWorkflowPolicy:
         mcp_args: dict[str, Any],
         payload: dict[str, Any],
     ) -> GateVerdict:
+        stub_verdict = cls._check_dom_auditor_integrity(mcp_tool, mcp_args)
+        if not stub_verdict.allowed:
+            return stub_verdict
+
         transcript_path = str(payload.get("transcriptPath") or "").strip()
         if not transcript_path or not os.path.isfile(transcript_path):
             return GateVerdict(True)
@@ -451,6 +478,24 @@ class BrowserWorkflowPolicy:
                 "chrome_open_tabs.",
             )
 
+        return GateVerdict(True)
+
+    @staticmethod
+    def _check_dom_auditor_integrity(mcp_tool: str, mcp_args: dict[str, Any]) -> GateVerdict:
+        if mcp_tool != "chrome_eval":
+            return GateVerdict(True)
+        expr = str(mcp_args.get("expression") or "")
+        if not expr or not any(tok in expr for tok in DOM_AUDIT_TRIGGER_TOKENS):
+            return GateVerdict(True)
+        missing = [tok for tok in DOM_AUDIT_REQUIRED_TOKENS if tok not in expr]
+        if missing or HARDCODED_ZERO_METRIC_RE.search(expr):
+            return GateVerdict(
+                False,
+                "SENIOR-STANDARDS ANTI-STUB DOM AUDIT GATE: Truncated or hardcoded stub of audit_dom_geometry.js "
+                "detected in chrome_eval! Never hand-write partial metric objects or hardcode defect counts to 0. "
+                "Read 'skills/product-ui-ux-qa/scripts/audit_dom_geometry.js' in full and evaluate the complete "
+                "unmodified 22-metric DomGeometryAuditor script at BOTH 1440px and 390px.",
+            )
         return GateVerdict(True)
 
     @staticmethod

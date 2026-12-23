@@ -296,7 +296,11 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"you\s+haven'?t\s+thought\s+through|think\s+through\s+(?:every|all)\b|"
         r"parallel\s+(?:sub)?agents|spawn\s+(?:parallel\s+)?(?:sub)?agents|orchestrat\w+\s+(?:sub)?agents|"
         r"payout\w*\s+(?:flow|system|pipeline|approval|to\s+prod|and\s+kyc)|withdrawal\w*\s+(?:flow|system|approval|wallet|edge)|"
-        r"wallet\s+binding|kyc\s+(?:flow|verification|provider|tier))\b|"
+        r"wallet\s+binding|kyc\s+(?:flow|verification|provider|tier)|"
+        r"(?:build|create|develop|design)\s+(?:an?\s+|the\s+)?(?:interactive\s+|complete\s+)?(?:website|web\s+app|study\s+portal|learning\s+platform|simulator|training\s+portal)|"
+        r"cognitive\s+psychology|human\s+psychology|learning\s+science|active\s+recall|spaced\s+repetition)\b|"
+        r"\b(?:\u0441\u043e\u0437\u0434\u0430\w*|\u0440\u0430\u0437\u0440\u0430\u0431\u043e\u0442\u0430\w*|\u0441\u0434\u0435\u043b\u0430\u0439|\u043f\u0440\u043e\u0434\u0443\u043c\u0430\u0439)\b[^\n.!?]{0,55}\b(?:\u0441\u0430\u0439\u0442(?:[-\s]+\u0443\u0447\u0435\u0431\u043d\u0438\u043a)?|\u043f\u043e\u0440\u0442\u0430\u043b\w*|\u043f\u043b\u0430\u0442\u0444\u043e\u0440\u043c\w*|\u0442\u0440\u0435\u043d\u0430\u0436[\u0435\u0451]\u0440\w*|\u0441\u0438\u043c\u0443\u043b\u044f\u0442\u043e\u0440\w*)\b|"
+        r"\b(?:\u043f\u0441\u0438\u0445\u043e\u043b\u043e\u0433\w*|\u043a\u043e\u0433\u043d\u0438\u0442\u0438\u0432\w*|\u043f\u0435\u0434\u0430\u0433\u043e\u0433\w*)\b|"
         r"\b(?:\u0433\u043e\u0442\u043e\u0432\w*\s+\u043f\u043e\u0434\s+\u043f\u0440\u043e\u0434|"
         r"(?:\u0441\u0434\u0435\u043b\u0430\u0439|\u0434\u043e\u0432\u0435\u0434\u0438|\u0434\u043e\u0434\u0435\u043b\u0430\u0439|\u0432\u044b\u0432\u0435\u0434\u0438)\b[^\n.!?]{0,65}\b(?:\u043f\u043e\u0434\s+\u043f\u0440\u043e\u0434|\u0432\s+\u043f\u0440\u043e\u0434\b|\u043f\u043e\u0434\s+\u043a\u043b\u044e\u0447)|"
         r"\u0442\u044b\s+[^\n.!?]{0,25}\u043d\u0435\s+\u043f\u0440\u043e\u0434\u0443\u043c\u0430\u043b\w*|\u043f\u0440\u043e\u0434\u0443\u043c\u0430\u0439\w*\s+\u0432\u0441[\u0435\u0451]|"
@@ -324,4 +328,6 @@ CROSS_CONCEPT_INTERACTIONS: tuple[tuple[str, str, str, float], ...] = (
     ("recurring_bug", "causal_bug", "recurring-failure-ssot", 0.55),
     ("autonomous_orchestration", "architecture", "autonomous-orchestration", 0.45),
     ("autonomous_orchestration", "defensive_appsec", "autonomous-orchestration", 0.45),
+    ("autonomous_orchestration", "ui_viewport_hig", "autonomous-orchestration", 0.40),
+    ("autonomous_orchestration", "dashboard_ia", "autonomous-orchestration", 0.40),
 )

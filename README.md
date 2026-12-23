@@ -6,7 +6,7 @@
 
 Progressive rule-card routing and deterministic code/UI verification hooks for **Google Antigravity** (`macOS`, `Linux`, `Windows`), implemented entirely in the Python 3.10+ standard library (`0` third-party packages, `0` network calls).
 
-Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating injected reminders across multi-turn chats, `v6.2.0` splits engineering standards across four layers so rules cost tokens only when relevant or violated, while scoping `PreToolUse` and `Stop` checks strictly to newly authored diffs.
+Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating injected reminders across multi-turn chats, `v6.3.0` splits engineering standards across four layers so rules cost tokens only when relevant or violated, while scoping `PreToolUse` and `Stop` checks strictly to newly authored diffs.
 
 ---
 
@@ -20,7 +20,7 @@ flowchart TD
   L4["Before finishing (Stop hook)\nAST call-signature, OWASP, async/transaction & DOM geometry checks\nRule text surfaced only on failure + optional miss audit log"]
 ```
 
-1. **Compact Cached Prefix (`rules/AGENTS.md` - `5,947` bytes / `~1,545` tokens):** Holds only invariants that apply to every turn (verify before guessing & post-compaction monotonic `t1 < t2 < t3` factual precision, Chief-Architect implicit spec expansion & right-sized `Model="inherit"` subagent orchestration, full equivalence-class fixes, target-runtime simulation, human operator autonomy without AI babysitting, inductive evidence-before-verdict reporting, Act-vs-Confirm autonomy boundary, modular English-only code hygiene, OWASP baseline) plus a 1-line index of all domain cards (`cards/<id>.md`) so the model can also read any card directly on demand.
+1. **Compact Cached Prefix (`rules/AGENTS.md` - `5,974` bytes / `~1,552` tokens):** Holds only invariants that apply to every turn (verify before guessing & post-compaction monotonic `t1 < t2 < t3` factual precision, Chief-Architect implicit spec expansion, right-sized `Model="inherit"` subagent fleet & domain-specific adversarial critics, full equivalence-class fixes, target-runtime simulation & live preview preservation, human operator autonomy without AI babysitting, inductive evidence-before-verdict reporting, Act-vs-Confirm autonomy boundary, modular English-only code hygiene, OWASP baseline) plus a 1-line index of all domain cards (`cards/<id>.md`) so the model can also read any card directly on demand.
 2. **Context-Aware Retriever & Loss-Free Compaction / Parent-Session Memory Vault (`PreInvocation`):** Builds a query from `lastUserInput`, `prev_user_input` (for short follow-ups like `"fix it"`), `recent_files`, and `last_error`. Scores domain cards in `< 2ms` using subword-aware `BM25` + a 27-dimensional multilingual (`EN/RU/HE`) concept vector + pairwise cross-concept interaction boosts (matching `"collector blocked after fifty requests"` to `pool-scheduling-antiban` with zero shared keywords). Tracks `[CARD:<id>]` and preloaded `SKILL.md` tags across the post-compaction window (`STICKY_USER_TURNS = 8`) so active cards are never stacked twice. Right after any `~512K`-token `CHECKPOINT` compaction (or on Turn 1 of a spun-off child chat linked via `.parent_session.json`), `CompactionMemoryVault` recovers a single cached, byte-bounded ledger of modified/read file paths, pinned hard constraints, stratified chronological user turns (`t1 < t2 < ...`), and the last deliverable snapshot directly from uncompacted `transcript_full.jsonl` on disk.
 3. **Zero-Token Code Checks & Mid-Turn Action Triggers (`PreToolUse` + `invocationNum >= 1`):** Rules checkable in code (blocking sync I/O inside `async def`, network/sleep inside `transaction.atomic()`, missing HTTP `timeout=`, `shell=True`/`eval`/SQLi/XSS, narrow upload whitelists omitting `.heic`, duplicate unchanged file reads, unrequested lockfile dumps) cost **0 prompt tokens** until broken. When an allowed tool enters a new domain mid-turn (e.g. `edit_file` on `.css` or `attestation.py`, or `chrome_select_option`), the matching card is injected once before the next model step.
 4. **Stop Verification, Claim-vs-Evidence & Miss Auditing (`Stop`):** Reads the turn with truncated fields restored from `transcript_full.jsonl`. `EVIDENCE COVERAGE GATE` blocks replies claiming "verified live" or "release-ready" when browser evidence covers fewer routes and interactions than the edited UI surface, unless the reply lists what is not verified. `BACKGROUND TASK WATCHDOG GATE` requires a task-bound timer once a one-shot task timeout has fired. Verifies Python call signatures, unresolved symbols/imports, `file:///` links, dual-viewport (`1440px` + `390px`) Retina UI QA on touched frontend files, and adversarial `principal-auditor` review on critical auth/cert/auto-lock guards. Setting `SENIOR_STANDARDS_MISS_LOG=/path/to/misses.jsonl` logs any `Stop` violation whose domain card was absent from that turn so new prompts can be added directly to the benchmark.
@@ -29,17 +29,17 @@ flowchart TD
 
 ## Measured Benchmark (`python3 scripts/benchmark.py`)
 
-Reproduce locally with `python3 scripts/benchmark.py --check` (`111` labeled prompts: `93` positive across EN/RU/HE, zero-keyword-overlap semantic phrasing, and context-dependent short follow-ups + `18` brittle-keyword traps such as `"continue"`, `"resume"`, `"search"`, `"all"`, `"agent"`, pure `"Is this script production-ready?"` Q&A, non-technical `"cards blocked"`, translations, and cold-email questions):
+Reproduce locally with `python3 scripts/benchmark.py --check` (`114` labeled prompts: `96` positive across EN/RU/HE, zero-keyword-overlap semantic phrasing, and context-dependent short follow-ups + `18` brittle-keyword traps such as `"continue"`, `"resume"`, `"search"`, `"all"`, `"agent"`, pure `"Is this script production-ready?"` Q&A, non-technical `"cards blocked"`, translations, and cold-email questions):
 
-| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v6.2.0` (4-Layer Progressive Cards) | Delta |
+| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v6.3.0` (4-Layer Progressive Cards) | Delta |
 | :--- | :---: | :---: | :---: |
-| Always-on `rules/AGENTS.md` | `23,730 B` (`~6,164` tok) | `5,947 B` (`~1,545` tok) | **-74.9%** |
-| End-of-chat rule tokens (`20-turn` Trivial Q&A) | `~15,240` tok | `~1,545` tok | **-89.9%** |
-| End-of-chat rule tokens (`20-turn` Backend Bugfix) | `~24,167` tok | `~4,057` tok | **-83.2%** |
-| End-of-chat rule tokens (`20-turn` Frontend UI Refactor) | `~28,668` tok | `~5,455` tok | **-81.0%** |
-| End-of-chat rule tokens (`20-turn` Scraper & Cert Guard) | `~28,668` tok | `~4,965` tok | **-82.7%** |
-| Cumulative billed rule tokens across 20 turns (4-workflow avg) | `~315,509` tok | `~60,944` tok | **-80.7%** |
-| Retrieval `Recall@1` / `Recall@5` (`93` positive prompts) | Keyword regex | **`96.8%` / `100.0%`** | `100.0%` semantic `@5` |
+| Always-on `rules/AGENTS.md` | `23,730 B` (`~6,164` tok) | `5,974 B` (`~1,552` tok) | **-74.8%** |
+| End-of-chat rule tokens (`20-turn` Trivial Q&A) | `~15,240` tok | `~1,552` tok | **-89.8%** |
+| End-of-chat rule tokens (`20-turn` Backend Bugfix) | `~24,167` tok | `~4,107` tok | **-83.0%** |
+| End-of-chat rule tokens (`20-turn` Frontend UI Refactor) | `~28,668` tok | `~6,097` tok | **-78.7%** |
+| End-of-chat rule tokens (`20-turn` Scraper & Cert Guard) | `~28,668` tok | `~5,015` tok | **-82.5%** |
+| Cumulative billed rule tokens across 20 turns (4-workflow avg) | `~315,509` tok | `~63,269` tok | **-79.9%** |
+| Retrieval `Recall@1` / `Recall@5` (`96` positive prompts) | Keyword regex | **`96.9%` / `100.0%`** | `100.0%` semantic `@5` |
 | Brittle-keyword trap clean rate (`18` negative traps) | Misfired on `continue` | **`100.0%`** (`18/18` clean) | `0` false triggers |
 | Retriever latency (`p50` / `p95`, cold Python stdlib) | - | **`0.20 ms` / `1.45 ms`** | `< 0.03%` of 5s hook budget |
 
@@ -49,7 +49,7 @@ Reproduce locally with `python3 scripts/benchmark.py --check` (`111` labeled pro
 
 ## Design Boundaries: Subagent Orchestration, Act-vs-Confirm & Hygiene
 
-- **Right-Sized Chief-Architect Subagent Orchestration (`Model="inherit"`):** Pointed `1-2`-file tweaks and direct questions run inline with `0` subagents. On multi-module features, terse `"make X production-ready"` goals, complex bugs, security/auth/financial subsystems, or multi-source research, the coordinator expands unstated production specs upfront, fans out `2-6` parallel `Model="inherit"` specialist subagents (`self`, `research`, `principal-auditor`) or `6-12` `run_workflow` waves across disjoint tracks so raw file dumps stay out of parent context, and enforces an independent `principal-auditor` pass on multi-file (`>= 5` code files) or sensitive (`>= 2` auth/financial/infra code files) diffs at `Stop`.
+- **Right-Sized Chief-Architect Subagent Orchestration & Domain Critics (`Model="inherit"`):** Pointed `1-2`-file tweaks and direct questions run inline with `0` subagents. On `>= 4`-file apps/portals, multi-module features, terse `"make X production-ready"` goals, complex bugs, security/auth/financial subsystems, or multi-source research, the coordinator expands unstated architectural and human cognitive/UX specs upfront, fans out `2-6` parallel `Model="inherit"` specialist subagents (`self`, `research`, `principal-auditor`) or `6-12` `run_workflow` waves across disjoint tracks, and enforces cold-eyes adversarial review (`principal-auditor` for cross-file/doc logical consistency & OWASP security + domain/cognitive/UX psychology critic on user-facing apps) at `Stop`.
 - **Act vs. Confirm Safety Boundary:** The agent executes safe, reversible, in-scope code fixes and internal bottleneck cleanups directly without stalling on `"Should I fix it?"`. It **pauses to confirm first** (with explicit blast-radius warnings) before destructive file/DB deletions, schema or data-loss migrations, high-blast-radius architectural changes, unrequested cross-system writes, mass external submissions, or `sudo` elevation.
 - **Repository & Environment Hygiene:** Keeps tool-generated scratch directories (`.gemini/`, `CLAUDE.md`, `review_tmp*`), personal workstation paths (`/Users/<name>`), ASCII divider banners, `# Step 1` tutorial comment spam, and unrequested `Co-Authored-By` trailers out of project commits, and blocks running local AI CLIs over `ssh` on remote servers.
 
@@ -84,7 +84,7 @@ irm https://raw.githubusercontent.com/isaev4lex/antigravity-senior-standards/mai
 | `hooks/*.py` | `CardRetriever`, `AutonomousOrchestrationPolicy`, `CompactionMemoryVault`, `RootCausePolicy`, `AstAndVulnerabilityScanner`, `PythonCallSignatureVerifier`, `TurnCompletionGate`, and action policies. |
 | `skills/*/SKILL.md` | On-demand runbooks: `production-engineering`, `product-ui-ux-qa` (`audit_dom_geometry.js`), `security-review`, `project-guru`. |
 | `agents/principal-auditor.md` | Adversarial line-by-line architecture, concurrency, and security review subagent. |
-| `scripts/benchmark.py` | `111`-prompt retrieval, brittle-trap, latency, and 20-turn session token benchmark (`--check`). |
+| `scripts/benchmark.py` | `114`-prompt retrieval, brittle-trap, latency, and 20-turn session token benchmark (`--check`). |
 
 Run all unit tests, AST/security self-audits, release packaging checks, benchmark assertions, and official schema validation:
 

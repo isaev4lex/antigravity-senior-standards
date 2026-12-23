@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Reproducible retrieval accuracy, brittle-trap resistance, latency, and 20-turn
-context token benchmark for Senior Standards v6.2.0 progressive rule cards.
+context token benchmark for Senior Standards progressive rule cards.
 """
 from __future__ import annotations
 
@@ -75,7 +75,9 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
         PromptCase("en_direct", "Make the payouts and KYC flow production-ready with admin approval", "autonomous-orchestration"),
         PromptCase("en_direct", "Spawn parallel subagents to map the codebase, vendor API docs, and threat model", "autonomous-orchestration"),
         PromptCase("semantic", "You haven't thought through wallet binding and withdrawal edge cases - ship everything to prod", "autonomous-orchestration"),
-        PromptCase("multilingual", "\u0412\u044b\u0432\u043e\u0434 \u0441\u0440\u0435\u0434\u0441\u0442\u0432 \u0442\u044b \u043d\u0435 \u043f\u0440\u043e\u0434\u0443\u043c\u0430\u043b! \u0421\u0434\u0435\u043b\u0430\u0439 \u0432\u0441\u0451 \u0433\u043e\u0442\u043e\u0432\u044b\u043c \u043f\u043e\u0434 \u043f\u0440\u043e\u0434.", "autonomous-orchestration"),
+        PromptCase("en_direct", "Build an interactive study portal engineered with cognitive psychology and active recall", "autonomous-orchestration"),
+    PromptCase("multilingual", "\u0421\u043e\u0437\u0434\u0430\u0439 \u0441\u0430\u0439\u0442-\u0443\u0447\u0435\u0431\u043d\u0438\u043a \u043f\u043e \u0432\u0441\u0435\u043c \u043f\u0443\u043d\u043a\u0442\u0430\u043c \u043f\u0441\u0438\u0445\u043e\u043b\u043e\u0433\u0438\u0438 \u0447\u0442\u043e\u0431\u044b \u0438\u0434\u0435\u0430\u043b\u044c\u043d\u043e \u0437\u0430\u043f\u043e\u043c\u043d\u0438\u0442\u044c \u043c\u0430\u0442\u0435\u0440\u0438\u0430\u043b", "autonomous-orchestration"),
+    PromptCase("multilingual", "\u0412\u044b\u0432\u043e\u0434 \u0441\u0440\u0435\u0434\u0441\u0442\u0432 \u0442\u044b \u043d\u0435 \u043f\u0440\u043e\u0434\u0443\u043c\u0430\u043b! \u0421\u0434\u0435\u043b\u0430\u0439 \u0432\u0441\u0451 \u0433\u043e\u0442\u043e\u0432\u044b\u043c \u043f\u043e\u0434 \u043f\u0440\u043e\u0434.", "autonomous-orchestration"),
         PromptCase("multilingual", "\u05ea\u05e2\u05e9\u05d4 \u05d0\u05ea \u05d4\u05de\u05e2\u05e8\u05db\u05ea \u05de\u05d5\u05db\u05df \u05dc\u05e4\u05e8\u05d5\u05d3\u05e7\u05e9\u05df", "autonomous-orchestration"),
     PromptCase("multilingual", "\u0417\u0430\u043a\u043e\u043d\u0447\u0438 \u0438 \u043f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u044c \u0441\u0430\u0439\u0442 \u043a \u0440\u0435\u043b\u0438\u0437\u0443", "release-readiness-audit"),
     PromptCase("semantic", "\u0421\u043a\u043e\u043b\u044c\u043a\u043e \u0440\u0430\u0437 \u0442\u044b \u0441\u043a\u0430\u0436\u0435\u0448\u044c \u0447\u0442\u043e \u0432\u0441\u0451 \u0433\u043e\u0442\u043e\u0432\u043e, \u0430 \u044d\u043b\u0435\u043c\u0435\u043d\u0442\u044b \u043f\u0435\u0440\u0435\u043a\u0440\u044b\u0432\u0430\u044e\u0442\u0441\u044f?", "release-readiness-audit"),
@@ -87,6 +89,7 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
     PromptCase("semantic", "Upstream revoked the keybox and our sweep failed to quarantine bad nodes", "verifier-3state-hysteresis"),
     PromptCase("semantic", "The login card is stretched across the monitor with an Install App banner on laptop", "ui-preserve-proportions-qa"),
     PromptCase("semantic", "Workspace column looks squeezed with broken proportions on Retina", "ui-preserve-proportions-qa"),
+    PromptCase("semantic", "Form inputs and action buttons are stretched across the full screen width", "ui-preserve-proportions-qa"),
     PromptCase("semantic", "It typed the country name into the country picker and repeated +1 in the phone input", "web-form-combobox-phone"),
     PromptCase("semantic", "I have 1280 items on the status page; I need to see: active vs problematic", "ui-dashboard-ia"),
     PromptCase("semantic", "Your explanation makes no sense: how can curl pass while the worker fails?", "topological-clarity"),
@@ -406,8 +409,10 @@ def main() -> None:
     acc = evaluate_retrieval_accuracy()
     cov = evaluate_action_and_stop_coverage()
     tok = simulate_20_turn_sessions()
+    with open(os.path.join(REPO_ROOT, "plugin.json"), "r", encoding="utf-8") as pfh:
+        ver = json.load(pfh).get("version", "6.2.1")
 
-    print("=== Senior Standards v6.2.0 Retrieval & Token Benchmark ===")
+    print(f"=== Senior Standards v{ver} Retrieval & Token Benchmark ===")
     print(
         f"Always-on rules/AGENTS.md: {tok['v493_agents_md_bytes']} B (~{tok['v493_agents_md_tokens']} tok) "
         f"-> {tok['v500_agents_md_bytes']} B (~{tok['v500_agents_md_tokens']} tok) across {tok['card_count']} cards"
