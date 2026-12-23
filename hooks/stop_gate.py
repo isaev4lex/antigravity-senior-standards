@@ -454,7 +454,12 @@ class TurnCompletionGate:
         if step.get("type") != "SYSTEM_MESSAGE":
             return False
         content = str(step.get("content") or "")
-        if MANDATE_TAG in content or "[CARD:" in content or "AUTO-SLASH [" in content:
+        if (
+            MANDATE_TAG in content
+            or "[CARD:" in content
+            or "AUTO-SLASH [" in content
+            or "[COMPACTION_MEMORY_VAULT:" in content
+        ):
             return False
         return "Stop hook blocked termination:" in content or "SENIOR-STANDARDS" in content
 

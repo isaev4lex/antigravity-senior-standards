@@ -52,6 +52,8 @@ class RuleCard:
 class TranscriptWindowContext:
     is_fresh_turn_0: bool = True
     has_prior_checkpoint: bool = False
+    last_checkpoint_step_idx: int = -1
+    has_vault_for_last_checkpoint: bool = False
     latest_tokens: int = 0
     active_card_ids: set[str] = field(default_factory=set)
     active_skill_tags: set[str] = field(default_factory=set)
@@ -191,6 +193,9 @@ class CardRetriever:
                     last_checkpoint_idx = len(steps) - 1
 
         ctx.has_prior_checkpoint = head_has_cp or (last_checkpoint_idx >= 0)
+        if last_checkpoint_idx >= 0:
+            raw_cp_step = steps[last_checkpoint_idx].get("step_index")
+            ctx.last_checkpoint_step_idx = int(raw_cp_step) if isinstance(raw_cp_step, int) else last_checkpoint_idx
         active_steps = steps[last_checkpoint_idx + 1 :] if last_checkpoint_idx >= 0 else steps
         cls._populate_window_context(active_steps, ctx, expanded)
         return ctx
@@ -202,12 +207,20 @@ class CardRetriever:
         ctx: TranscriptWindowContext,
         transcript_path: str = "",
     ) -> None:
+        vault_tag = (
+            f"[COMPACTION_MEMORY_VAULT:cp={ctx.last_checkpoint_step_idx}]"
+            if ctx.last_checkpoint_step_idx >= 0
+            else ""
+        )
         user_indices: list[int] = []
         for idx, obj in enumerate(active_steps):
-            if obj.get("type") == "PLANNER_RESPONSE":
+            stype = obj.get("type")
+            if stype == "PLANNER_RESPONSE":
                 tok = int(obj.get("input_tokens") or 0) + int(obj.get("cache_read_tokens") or 0)
                 if tok > 0:
                     ctx.latest_tokens = tok
+            elif stype == "SYSTEM_MESSAGE" and vault_tag and vault_tag in str(obj.get("content") or ""):
+                ctx.has_vault_for_last_checkpoint = True
             if is_user_turn_boundary(obj):
                 user_indices.append(idx)
 
@@ -253,7 +266,9 @@ class CardRetriever:
                     if isinstance(tc, dict):
                         ctx.current_turn_tool_calls.append(tc)
             elif stype == "SYSTEM_MESSAGE" and (
-                "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in content or "[CARD:" in content
+                "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in content
+                or "[CARD:" in content
+                or "[COMPACTION_MEMORY_VAULT:" in content
             ):
                 ctx.is_fresh_turn_0 = False
 

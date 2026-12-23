@@ -74,6 +74,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "card_lexicon.py"),
             os.path.join(PLUGIN_DIR, "hooks", "card_retriever.py"),
             os.path.join(PLUGIN_DIR, "hooks", "codebase_scale_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "compaction_vault.py"),
             os.path.join(PLUGIN_DIR, "hooks", "conversation_handoff_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "infra_security_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "operator_autonomy_policy.py"),
@@ -1601,6 +1602,74 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                     latest_tokens=345000,
                 )
             )
+
+    def test_compaction_memory_vault_recovers_amputated_turns_once_per_checkpoint(self) -> None:
+        from compaction_vault import MAX_VAULT_UTF8_BYTES, CompactionMemoryVault
+        from root_cause_policy import RootCausePolicy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tr = os.path.join(tmp, "transcript.jsonl")
+            tr_full = os.path.join(tmp, "transcript_full.jsonl")
+            giant_early = "<USER_REQUEST>\nInitial spec: " + ("A" * 18000) + "\n</USER_REQUEST>"
+            rule_turn = (
+                "<USER_REQUEST>\nNEVER expose internal API keys in client code and DO NOT delete "
+                "legacy migration table users_v1.\n</USER_REQUEST>"
+            )
+            recent_turn = (
+                "<USER_REQUEST>\nOn 2026-12-21 at 16:10 the signed 8-page filing was submitted "
+                "in full awareness of dispatch.\n</USER_REQUEST>"
+            )
+            steps = [
+                {"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-12-14T08:00:00Z", "content": giant_early},
+                {
+                    "step_index": 2,
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Created spec.",
+                    "tool_calls": [{"name": "write_file", "args": {"Path": '"/srv/app/spec_v2.md"'}}],
+                },
+                {"step_index": 15, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-12-17T19:41:00Z", "content": rule_turn},
+                {"step_index": 42, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-12-21T16:11:00Z", "content": recent_turn},
+                {
+                    "step_index": 43,
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Verified and recorded all 4 signed package attachments on disk with zero discrepancies across chapters 1-7 (" + ("x" * 120) + ").",
+                },
+                {"step_index": 50, "type": "CHECKPOINT", "content": "# User Requests\n1. Initial... <truncated 57167 bytes>"},
+                {"step_index": 51, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "\u041f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439"},
+            ]
+            for path in (tr, tr_full):
+                with open(path, "w", encoding="utf-8") as fh:
+                    for item in steps:
+                        fh.write(json.dumps(item, ensure_ascii=False) + "\n")
+
+            # Turn 1 after CHECKPOINT (even on short "Continue"): injects vault once, strictly <= 24KB
+            res1 = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": "\u041f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439", "transcriptPath": tr})
+            msg1 = res1["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[COMPACTION_MEMORY_VAULT:cp=50]", msg1)
+            self.assertIn("/srv/app/spec_v2.md", msg1)
+            self.assertIn("NEVER expose internal API keys", msg1)
+            self.assertIn("2026-12-21 at 16:10 the signed 8-page filing", msg1)
+            self.assertIn("Verified and recorded all 4 signed package attachments", msg1)
+            self.assertLessEqual(len(msg1.encode("utf-8")), MAX_VAULT_UTF8_BYTES + 2048)
+
+            # Persist injected SYSTEM_MESSAGE; Turn 2..12 after CHECKPOINT 50 must inject ZERO duplicate vaults
+            for path in (tr, tr_full):
+                with open(path, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"step_index": 52, "type": "SYSTEM_MESSAGE", "content": msg1}) + "\n")
+                    fh.write(json.dumps({"step_index": 53, "type": "PLANNER_RESPONSE", "content": "Continuing."}) + "\n")
+                    fh.write(json.dumps({"step_index": 54, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "ok"}) + "\n")
+
+            res2 = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": "ok", "transcriptPath": tr})
+            self.assertEqual(res2, {})
+
+            # Second CHECKPOINT at step 90 hydrates a fresh cp=90 vault once
+            for path in (tr, tr_full):
+                with open(path, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"step_index": 90, "type": "CHECKPOINT", "content": "truncated again"}) + "\n")
+                    fh.write(json.dumps({"step_index": 91, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "ok"}) + "\n")
+            res3 = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": "ok", "transcriptPath": tr})
+            msg3 = res3["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[COMPACTION_MEMORY_VAULT:cp=90]", msg3)
 
 
 if __name__ == "__main__":

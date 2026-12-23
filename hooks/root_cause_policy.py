@@ -14,6 +14,7 @@ from typing import Any
 from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, PAUSE_OR_READONLY_PROMPT_RE
 from card_retriever import CONCEPT_PATTERNS, INLINE_NEGATED_POLL_RE, CardRetriever, load_all_cards
 from codebase_scale_policy import CodebaseScalePolicy
+from compaction_vault import CompactionMemoryVault
 from models import is_background_worker_agent
 from slash_command_router import PURE_TRANSLATE_OR_EXPLAIN_RE, SlashCommandAutoRouter
 
@@ -128,17 +129,22 @@ class RootCausePolicy:
                 return {}
             return cls._wrap_injected_blocks([CardRetriever.format_card(c) for c in action_cards])
 
-        if not last_user:
+        if not last_user or not ctx.is_fresh_turn_0:
             return {}
+
+        vault_block = ""
+        if ctx.last_checkpoint_step_idx >= 0 and not ctx.has_vault_for_last_checkpoint:
+            vault_block = CompactionMemoryVault.build_recovery_vault(
+                transcript_path, ctx.last_checkpoint_step_idx
+            )
+
         if PURE_TRANSLATE_OR_EXPLAIN_RE.search(last_user) or PAUSE_OR_READONLY_PROMPT_RE.search(last_user):
-            return {}
+            return cls._wrap_injected_blocks([vault_block]) if vault_block else {}
         if META_QUOTED_PROMPT_RE.search(last_user):
-            return {}
+            return cls._wrap_injected_blocks([vault_block]) if vault_block else {}
         if len(last_user) <= 20 and TRIVIAL_ACK_RE.match(last_user):
             if not CampaignExecutionPolicy.is_active_exhaustive_session(last_user, transcript_path):
-                return {}
-        if not ctx.is_fresh_turn_0:
-            return {}
+                return cls._wrap_injected_blocks([vault_block]) if vault_block else {}
 
         formal_opt_in = bool(FORMAL_DOC_OPT_IN_RE.search(last_user))
         factual_challenge = bool(FACTUAL_OR_MEMORY_CHALLENGE_RE.search(last_user))
@@ -168,7 +174,8 @@ class RootCausePolicy:
                     picked_cards.append(c)
                     break
 
-        blocks = [CardRetriever.format_card(c) for c in picked_cards]
+        blocks: list[str] = [vault_block] if vault_block else []
+        blocks.extend(CardRetriever.format_card(c) for c in picked_cards)
         if factual_challenge or (ctx.has_prior_checkpoint and formal_opt_in):
             if ctx.latest_tokens >= 300000 and ctx.recent_files:
                 blocks.append(
