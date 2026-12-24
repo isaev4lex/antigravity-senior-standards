@@ -2487,6 +2487,215 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                 )
             )
 
+            # 8. v6.5.0 Interactive Behavioral Ergonomics & Live Click-Through QA Gate:
+            #    (a) Stuck submenu / behavioral comfort prompt activates ui-preserve-proportions-qa + cognitive-product-psychology
+            #    (b) audit_dom_geometry.js exposes openTransientOverlayCount & deadZoneMenuRowCount (24 metrics)
+            #    (c) Interactive UI edits (.html/.tsx/.js) block zero-click static QA and pre-click-only eval, pass on post-click eval
+            stuck_submenu_ru = (
+                "\u0416\u043c\u0443 \u043d\u0430 \u043c\u043e\u044f \u0441\u0442\u0440\u0430\u043d\u0438\u0446\u0430 \u0430 \u044d\u0442\u043e \u0441\u0430\u0431 \u043c\u0435\u043d\u044e "
+                "\u0432\u0441\u0451 \u0435\u0449\u0451 \u043e\u0442\u043a\u0440\u044b\u0442\u043e! \u041f\u043e\u0447\u0438\u043d\u0438 \u0441\u0430\u0431 \u043c\u0435\u043d\u044e \u0438 \u0443\u0447\u0442\u0438 "
+                "\u043f\u043e\u0432\u0435\u0434\u0435\u043d\u0438\u0435 \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u0435\u0439 \u0447\u0442\u043e\u0431\u044b \u0431\u044b\u043b\u043e \u043a\u043e\u043c\u0444\u043e\u0440\u0442\u043d\u043e \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c\u0441\u044f \u0441\u0430\u0439\u0442\u043e\u043c!"
+            )
+            pre_submenu = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": stuck_submenu_ru})
+            msg_submenu = pre_submenu["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[CARD:ui-preserve-proportions-qa]", msg_submenu)
+            self.assertIn("[CARD:cognitive-product-psychology]", msg_submenu)
+            self.assertIn("[/product-ui-ux-qa ACTIVATED]", msg_submenu)
+
+            self.assertEqual(len(REQUIRED_DOM_AUDIT_METRICS), 24)
+            self.assertIn("openTransientOverlayCount", REQUIRED_DOM_AUDIT_METRICS)
+            self.assertIn("deadZoneMenuRowCount", REQUIRED_DOM_AUDIT_METRICS)
+
+            nav_html = os.path.join(ws_tmp, "templates", "header.html")
+            d_nav_png = os.path.join(ws_tmp, "nav_1440.png")
+            m_nav_png = os.path.join(ws_tmp, "nav_390.png")
+            for p_file, (pw, ph) in ((d_nav_png, (2880, 1800)), (m_nav_png, (780, 1688))):
+                with open(p_file, "wb") as pfh:
+                    pfh.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", pw, ph))
+
+            zero_click_html_qa = [
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": json.dumps(nav_html), "Target": '"<a>My page</a>"', "Replacement": '"<a class=\\"menu-item\\">My page</a>"'}}]},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}},
+                        {"name": "read_file", "args": {"Path": json.dumps(d_nav_png)}},
+                        {"name": "read_file", "args": {"Path": json.dumps(m_nav_png)}},
+                    ],
+                },
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_desk}</untrusted_webpage_content>"},
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_mob}</untrusted_webpage_content>"},
+            ]
+            msg_zero_click = VisualAndReplyVerifier.verify_dual_viewport_qa(zero_click_html_qa, 0, cwd=ws_tmp) or ""
+            self.assertIn("INTERACTIVE VISUAL QA GATE", msg_zero_click)
+
+            click_without_post_eval = zero_click_html_qa + [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_click"', "Arguments": '{"tabId": 1, "ref": "ref_5"}'}}
+                    ],
+                },
+                {"type": "GENERIC", "content": '{"clicked": true}'},
+            ]
+            msg_no_post_eval = VisualAndReplyVerifier.verify_dual_viewport_qa(click_without_post_eval, 0, cwd=ws_tmp) or ""
+            self.assertIn("INTERACTIVE VISUAL QA GATE", msg_no_post_eval)
+
+            interactive_clean_qa = click_without_post_eval + [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}}
+                    ],
+                },
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_desk}</untrusted_webpage_content>"},
+            ]
+            self.assertIsNone(VisualAndReplyVerifier.verify_dual_viewport_qa(interactive_clean_qa, 0, cwd=ws_tmp))
+
+            leaked_overlay_desk = json.dumps(
+                {"viewport": {"width": 1440, "isMobile": False}, **{k: (1 if k == "openTransientOverlayCount" else 0) for k in REQUIRED_DOM_AUDIT_METRICS}}
+            )
+            leaked_submenu_qa = click_without_post_eval + [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}}
+                    ],
+                },
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{leaked_overlay_desk}</untrusted_webpage_content>"},
+            ]
+            msg_leaked = VisualAndReplyVerifier.verify_dual_viewport_qa(leaked_submenu_qa, 0, cwd=ws_tmp) or ""
+            self.assertIn("DOM GEOMETRY GATE", msg_leaked)
+            self.assertIn("openTransientOverlayCount=1", msg_leaked)
+
+            # Non-auditor chrome_eval('document.title') or un-audited final click MUST NOT bypass INTERACTIVE VISUAL QA GATE
+            fake_eval_after_click = click_without_post_eval + [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"', "Arguments": '{"expression": "document.title"}'}}
+                    ],
+                },
+                {"type": "GENERIC", "content": '<untrusted_webpage_content>"Profile"</untrusted_webpage_content>'},
+            ]
+            self.assertIn(
+                "INTERACTIVE VISUAL QA GATE",
+                VisualAndReplyVerifier.verify_dual_viewport_qa(fake_eval_after_click, 0, cwd=ws_tmp) or "",
+            )
+
+            late_unaudited_click = interactive_clean_qa + [
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_click"', "Arguments": '{"tabId": 1, "ref": "ref_9"}'}}
+                    ],
+                },
+                {"type": "GENERIC", "content": '{"clicked": true}'},
+            ]
+            self.assertIn(
+                "INTERACTIVE VISUAL QA GATE",
+                VisualAndReplyVerifier.verify_dual_viewport_qa(late_unaudited_click, 0, cwd=ws_tmp) or "",
+            )
+
+            # Follow-up CSS-only tweak after earlier HTML click-through + final 24-metric DOM audit passes cleanly;
+            # denied edit_file on HTML does NOT poison CSS-only QA.
+            nav_css = os.path.join(ws_tmp, "static", "header.css")
+            followup_css_after_click = interactive_clean_qa + [
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": json.dumps(nav_css), "Target": '"gap: 6px"', "Replacement": '"gap: 8px"'}}]},
+                {"type": "GENERIC", "content": "Applied edit"},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}},
+                        {"name": "read_file", "args": {"Path": json.dumps(d_nav_png)}},
+                        {"name": "read_file", "args": {"Path": json.dumps(m_nav_png)}},
+                    ],
+                },
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_desk}</untrusted_webpage_content>"},
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_mob}</untrusted_webpage_content>"},
+            ]
+            self.assertIsNone(
+                VisualAndReplyVerifier.verify_dual_viewport_qa(followup_css_after_click, 8, cwd=ws_tmp)
+            )
+
+            css_plus_denied_html = [
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": json.dumps(nav_css), "Target": '"a{}"', "Replacement": '"a{color:#fff}"'}}]},
+                {"type": "GENERIC", "content": "Applied edit"},
+                {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": json.dumps(nav_html), "Target": '"x"', "Replacement": '"y"'}}]},
+                {"type": "GENERIC", "status": "ERROR", "content": "Encountered error in tool execution: tool call denied by pre-tool hook"},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}},
+                        {"name": "read_file", "args": {"Path": json.dumps(d_nav_png)}},
+                        {"name": "read_file", "args": {"Path": json.dumps(m_nav_png)}},
+                    ],
+                },
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_desk}</untrusted_webpage_content>"},
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_mob}</untrusted_webpage_content>"},
+            ]
+            self.assertIsNone(
+                VisualAndReplyVerifier.verify_dual_viewport_qa(css_plus_denied_html, 0, cwd=ws_tmp)
+            )
+
+            # Same-batch [chrome_eval(auditor), chrome_click] MUST NOT bypass post-click audit requirement,
+            # and TurnCompletionGate ignores failed/denied edit_file even with intervening SYSTEM_MESSAGE.
+            same_batch_eval_and_click = [
+                zero_click_html_qa[0],
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}},
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_click"', "Arguments": '{"tabId": 1, "ref": "ref_5"}'}},
+                        {"name": "read_file", "args": {"Path": json.dumps(d_nav_png)}},
+                        {"name": "read_file", "args": {"Path": json.dumps(m_nav_png)}},
+                    ],
+                },
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_desk}</untrusted_webpage_content>"},
+                {"type": "GENERIC", "content": '{"clicked": true}'},
+                {"type": "GENERIC", "content": "PNG 1"},
+                {"type": "GENERIC", "content": "PNG 2"},
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}}
+                    ],
+                },
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_mob}</untrusted_webpage_content>"},
+            ]
+            # Step 6 runs a real 24-metric audit AFTER Step 1's click -> allowed; without Step 6 -> blocked!
+            self.assertIsNone(
+                VisualAndReplyVerifier.verify_dual_viewport_qa(same_batch_eval_and_click, 0, cwd=ws_tmp)
+            )
+            same_batch_only = [
+                zero_click_html_qa[0],
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}},
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}},
+                        {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_click"', "Arguments": '{"tabId": 1, "ref": "ref_5"}'}},
+                        {"name": "read_file", "args": {"Path": json.dumps(d_nav_png)}},
+                        {"name": "read_file", "args": {"Path": json.dumps(m_nav_png)}},
+                    ],
+                },
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_desk}</untrusted_webpage_content>"},
+                {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_mob}</untrusted_webpage_content>"},
+                {"type": "GENERIC", "content": '{"clicked": true}'},
+            ]
+            self.assertIn(
+                "INTERACTIVE VISUAL QA GATE",
+                VisualAndReplyVerifier.verify_dual_viewport_qa(same_batch_only, 0, cwd=ws_tmp) or "",
+            )
+
+            state_with_failed_edit = TurnCompletionGate._collect_turn_state(
+                css_plus_denied_html[:3]
+                + [{"type": "SYSTEM_MESSAGE", "content": "[CARD:ui-preserve-proportions-qa]"}]
+                + css_plus_denied_html[3:],
+                cwd=ws_tmp,
+            )
+            self.assertEqual(state_with_failed_edit.last_ui_edit_idx, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

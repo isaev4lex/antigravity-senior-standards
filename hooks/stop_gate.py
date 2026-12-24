@@ -441,19 +441,18 @@ class TurnCompletionGate:
                 continue
             pending_tids.clear()
             generic_results: list[dict[str, Any]] = []
-            probe = idx + 1
-            while probe < len(turn_steps) and turn_steps[probe].get("type") == "GENERIC":
-                generic_results.append(turn_steps[probe])
-                probe += 1
+            for probe in range(idx + 1, len(turn_steps)):
+                pt = turn_steps[probe].get("type")
+                if pt == "GENERIC":
+                    generic_results.append(turn_steps[probe])
+                elif pt != "SYSTEM_MESSAGE":
+                    break
             has_exact_results = len(generic_results) == len(tool_calls)
             for tc_pos, tc in enumerate(tool_calls):
                 if not isinstance(tc, dict):
                     pending_tids.append(-1)
                     continue
-                extracted = BrowserWorkflowPolicy.extract_chrome_call(
-                    str(tc.get("name") or ""),
-                    unwrap_transcript_args(tc.get("args")),
-                )
+                extracted = BrowserWorkflowPolicy.extract_chrome_call(str(tc.get("name") or ""), unwrap_transcript_args(tc.get("args")))
                 tc_tid = extracted[1].get("tabId") if extracted else None
                 clean_tid = tc_tid if isinstance(tc_tid, int) and not isinstance(tc_tid, bool) else -1
                 pending_tids.append(clean_tid)
@@ -462,16 +461,20 @@ class TurnCompletionGate:
                 res_step = generic_results[tc_pos] if has_exact_results else None
                 if res_step is not None and cls._was_rejected_before_effect(extracted, res_step):
                     continue
-                result_errored = bool(res_step and str(res_step.get("status") or "").upper() == "ERROR")
-                cls._record_tool_call(state, idx, tc, extracted, cwd=cwd, result_errored=result_errored)
+                cls._record_tool_call(state, idx, tc, extracted, cwd=cwd, result_errored=cls._is_step_error(res_step))
         return state
 
     @staticmethod
-    def _was_rejected_before_effect(
-        extracted: tuple[str, dict[str, Any]] | None,
-        result_step: dict[str, Any],
-    ) -> bool:
-        if str(result_step.get("status") or "").upper() != "ERROR":
+    def _is_step_error(res_step: dict[str, Any] | None) -> bool:
+        if not res_step:
+            return False
+        if str(res_step.get("status") or "").upper() == "ERROR" or bool(res_step.get("error")):
+            return True
+        return str(res_step.get("content") or "").lstrip().startswith("Encountered error in tool execution:")
+
+    @classmethod
+    def _was_rejected_before_effect(cls, extracted: tuple[str, dict[str, Any]] | None, result_step: dict[str, Any]) -> bool:
+        if not cls._is_step_error(result_step):
             return False
         err_blob = f"{result_step.get('error') or ''}\n{result_step.get('content') or ''}".lower()
         if "denied by pre-tool hook" in err_blob:
@@ -500,13 +503,8 @@ class TurnCompletionGate:
         if step.get("type") != "SYSTEM_MESSAGE":
             return False
         content = str(step.get("content") or "")
-        if (
-            MANDATE_TAG in content
-            or "[CARD:" in content
-            or "AUTO-SLASH [" in content
-            or "[COMPACTION_MEMORY_VAULT:" in content
-            or "[PARENT_SESSION_MEMORY_VAULT:" in content
-        ):
+        exempt = (MANDATE_TAG, "[CARD:", "AUTO-SLASH [", "[COMPACTION_MEMORY_VAULT:", "[PARENT_SESSION_MEMORY_VAULT:")
+        if any(tag in content for tag in exempt):
             return False
         return "Stop hook blocked termination:" in content or "SENIOR-STANDARDS" in content
 
@@ -526,14 +524,8 @@ class TurnCompletionGate:
 
     @classmethod
     def _record_tool_call(
-        cls,
-        state: TurnAuditState,
-        idx: int,
-        tc: dict[str, Any],
-        extracted_chrome: tuple[str, dict[str, Any]] | None = None,
-        *,
-        cwd: str = "",
-        result_errored: bool = False,
+        cls, state: TurnAuditState, idx: int, tc: dict[str, Any],
+        extracted_chrome: tuple[str, dict[str, Any]] | None = None, *, cwd: str = "", result_errored: bool = False,
     ) -> None:
         name = str(tc.get("name") or "")
         args = unwrap_transcript_args(tc.get("args"))
@@ -546,16 +538,18 @@ class TurnCompletionGate:
             return
 
         if name in ("write_file", "edit_file"):
+            if result_errored:
+                return
             raw_path = str(args.get("Path") or "")
             file_path = resolve_tool_path(raw_path, cwd) if raw_path else ""
             is_comment_only = False
             if file_path:
                 state.modified_files.append(file_path)
                 is_comment_only = state.diff_tracker.record_file_tool(name, file_path, args)
-            if is_project_ui_file(file_path) and not is_comment_only:
+            if is_project_ui_file(file_path, cwd=cwd) and not is_comment_only:
                 state.last_ui_edit_idx = idx
                 state.last_edited_ui_file = os.path.basename(file_path)
-            if is_project_executable_code(file_path):
+            if is_project_executable_code(file_path, cwd=cwd):
                 state.last_code_edit_idx = idx
                 state.last_edited_code_file = os.path.basename(file_path)
             return

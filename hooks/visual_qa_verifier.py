@@ -1,6 +1,7 @@
-"""Stop-gate verifiers for non-empty final replies and true Dual-Viewport (1440px + 390px) PNG & DOM geometry QA."""
+"""Stop-gate verifiers for non-empty final replies and interactive Dual-Viewport (1440px + 390px) PNG & DOM QA."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import os
 import re
 import struct
@@ -10,11 +11,23 @@ from browser_workflow_policy import BrowserWorkflowPolicy
 from models import resolve_tool_path, unwrap_transcript_args
 from root_cause_policy import RootCausePolicy
 from slash_command_router import PURE_TRANSLATE_OR_EXPLAIN_RE
+from turn_diff_tracker import TurnDiffTracker, is_project_ui_file
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MIN_DESKTOP_PNG_WIDTH = 1100
 MAX_MOBILE_PNG_WIDTH = 960
 MAX_EMULATED_390_LAYOUT_WIDTH = 400
+STYLESHEET_ONLY_UI_EXTS = frozenset({".css", ".scss", ".sass", ".less"})
+INTERACTIVE_CHROME_TOOLS = frozenset(
+    {
+        "chrome_click",
+        "chrome_press_key",
+        "chrome_type",
+        "chrome_select_option",
+        "chrome_drag",
+        "chrome_upload_file",
+    }
+)
 REQUIRED_DOM_AUDIT_METRICS = frozenset(
     {
         "pageHorizontalOverflowPx",
@@ -38,6 +51,8 @@ REQUIRED_DOM_AUDIT_METRICS = frozenset(
         "oversizedFormControlCount",
         "oversizedActionButtonCount",
         "divorcedLabelHintCount",
+        "openTransientOverlayCount",
+        "deadZoneMenuRowCount",
         "failedFontCount",
     }
 )
@@ -176,37 +191,54 @@ EN_GERUND_COPULA_RE = re.compile(
 )
 HE_STALLED_ACTION_RE = re.compile(
     r"^(?:(?:\u05e2\u05db\u05e9\u05d9\u05d5|\u05e7\u05d5\u05d3\u05dd|\u05de\u05ea\u05d7\u05d9\u05dc)\s+)?"
-    r"(?:\u05d1\u05d5\u05d3\u05e7|\u05d0\u05d1\u05d3\u05d5\u05e7|\u05e7\u05d5\u05e8\u05d0|\u05d0\u05e7\u05e8\u05d0|"
+    r"(?:\u05d1\u05d5\u05d3\u05e7|\u05d0\u05d1\u05d3\u0555\u05e7|\u05e7\u05d5\u05e8\u05d0|\u05d0\u05e7\u05e8\u05d0|"
     r"\u05de\u05e8\u05d9\u05e5|\u05d0\u05e8\u05d9\u05e5|\u05de\u05ea\u05e7\u05df|\u05d0\u05ea\u05e7\u05df|"
     r"\u05e4\u05d5\u05ea\u05d7|\u05d0\u05e4\u05ea\u05d7|\u05de\u05d7\u05e4\u05e9|\u05d0\u05d7\u05e4\u05e9|"
     r"\u05de\u05e2\u05d3\u05db\u05df|\u05d0\u05e2\u05d3\u05db\u05df|\u05de\u05e0\u05ea\u05d7|\u05d0\u05e0\u05ea\u05d7)\b"
 )
 
 
+@dataclass
+class _TurnQaTelemetry:
+    used_chrome_after_edit: bool = False
+    called_chrome_eval: bool = False
+    captured_png_paths: list[str] = field(default_factory=list)
+    read_png_paths: list[str] = field(default_factory=list)
+    defects_by_bucket: dict[str, dict[str, int]] = field(default_factory=dict)
+    vp_width_by_bucket: dict[str, int] = field(default_factory=dict)
+    last_interactive_edit_idx: int | None = None
+    last_interactive_ui_file: str = ""
+    last_interactive_action_idx: int | None = None
+    last_dom_audit_planner_idx: int | None = None
+
+
 class VisualAndReplyVerifier:
-    """Verifies visible final turn replies and true desktop + mobile Retina PNG & geometry checks."""
+    """Verifies visible final turn replies and interactive desktop + mobile Retina PNG & geometry checks."""
 
     @staticmethod
     def visual_qa_gate_reason(edited_ui_file: str) -> str:
         has_bridge = os.path.isdir(os.path.expanduser("~/.gemini/config/plugins/chrome-bridge"))
+        metric_n = len(REQUIRED_DOM_AUDIT_METRICS)
         tool_hint = (
             "Use 'chrome-bridge_local_chrome' MCP directly (NEVER ad-hoc Playwright/Puppeteer or the isolated "
-            "'browser' subagent): chrome_open_tab -> chrome_cdp('Emulation.setDeviceMetricsOverride', {width: 1440, "
-            "height: 900, deviceScaleFactor: 2, mobile: false}) & {width: 390, height: 844, deviceScaleFactor: 2, "
-            "mobile: true} -> chrome_eval(audit_dom_geometry.js at BOTH widths -> all 22 metrics === 0) -> "
-            "chrome_screenshot(format='png', savePath=...) + MUST open every PNG via read_file -> "
+            "'browser' subagent): chrome_open_tab -> actively click modified menus/links/modals & test Escape/"
+            "outside-click dismissal via chrome_click / chrome_press_key -> chrome_cdp('Emulation.setDeviceMetricsOverride', "
+            "{width: 1440, height: 900, deviceScaleFactor: 2, mobile: false}) & {width: 390, height: 844, "
+            f"deviceScaleFactor: 2, mobile: true}} -> chrome_eval(audit_dom_geometry.js at BOTH widths -> all {metric_n} "
+            "metrics === 0) -> chrome_screenshot(format='png', savePath=...) + MUST open every PNG via read_file -> "
             "chrome_cdp('Emulation.clearDeviceMetricsOverride', {}) + chrome_detach({})"
             if has_bridge
-            else "Render the live UI at BOTH Desktop (1440px) AND Mobile (390px) widths, run "
-            "product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all 22 defect counts === 0), capture "
-            "UNBLURRED 2x PNG screenshots, and inspect EVERY PNG via read_file"
+            else "Render the live UI at BOTH Desktop (1440px) AND Mobile (390px) widths, exercise interactive menus/"
+            f"links/modals, run product-ui-ux-qa/scripts/audit_dom_geometry.js at both widths (all {metric_n} defect "
+            "counts === 0), capture UNBLURRED 2x PNG screenshots, and inspect EVERY PNG via read_file"
         )
         return (
             f"SENIOR-STANDARDS VISUAL QA GATE: You modified UI file '{edited_ui_file}' without actually reading "
             f"rendered 1440px + 390px screenshots via read_file AFTER your final UI edit. {tool_hint}. Critically "
-            "audit form & layout psychology (~540-640px centered forms, zero >660px stretched inputs or >330px "
-            "numeric fields, zero >420px brick CTAs, zero >180px divorced label hints, zero duplicate balances/headers), "
-            "typography/palette preservation, and zero mobile home-screen/install banners on laptop/desktop."
+            "audit human interaction comfort (transient dropdowns/submenus/popovers auto-closing on link click, "
+            "SPA/HTMX route transitions, Escape & outside click; full-row hit targets), form & layout psychology "
+            "(~540-640px centered forms, zero >660px stretched inputs or >330px numeric fields, zero >420px brick "
+            "CTAs, zero >180px divorced label hints), and typography/palette preservation."
         )
 
     @classmethod
@@ -323,63 +355,10 @@ class VisualAndReplyVerifier:
         if last_ui_edit_idx is None:
             return None
 
-        used_chrome_after_edit = False
-        called_chrome_eval = False
-        captured_png_paths: list[str] = []
-        read_png_paths: list[str] = []
-        defects_by_bucket: dict[str, dict[str, int]] = {}
-        vp_width_by_bucket: dict[str, int] = {}
-
-        for idx, step in enumerate(turn_steps):
-            stype = step.get("type")
-            if stype == "GENERIC" and idx > last_ui_edit_idx:
-                content = str(step.get("content") or "")
-                if "<untrusted_webpage_content>" in content:
-                    matches = list(GEOMETRY_DEFECT_KV_RE.finditer(content))
-                    if matches:
-                        mob_m = GEOMETRY_IS_MOBILE_RE.search(content)
-                        vp_m = GEOMETRY_VP_WIDTH_RE.search(content)
-                        vp_w = int(vp_m.group(1)) if vp_m else 0
-                        if mob_m:
-                            bucket = "mobile" if mob_m.group(1).lower() == "true" else "desktop"
-                        elif vp_m:
-                            bucket = "mobile" if vp_w <= 640 else "desktop"
-                        else:
-                            bucket = "latest"
-                        new_metrics = {m.group(1): int(m.group(2)) for m in matches}
-                        if len(new_metrics) >= len(defects_by_bucket.get(bucket, {})):
-                            defects_by_bucket[bucket] = new_metrics
-                            if vp_w > 0:
-                                vp_width_by_bucket[bucket] = vp_w
-                continue
-
-            if stype != "PLANNER_RESPONSE" or idx <= last_ui_edit_idx:
-                continue
-
-            for tc in step.get("tool_calls") or []:
-                if not isinstance(tc, dict):
-                    continue
-                tname = str(tc.get("name") or "")
-                targs = unwrap_transcript_args(tc.get("args"))
-                extracted = BrowserWorkflowPolicy.extract_chrome_call(tname, targs)
-                if extracted is not None:
-                    used_chrome_after_edit = True
-                    c_tool, c_args = extracted
-                    if c_tool == "chrome_eval":
-                        called_chrome_eval = True
-                    elif c_tool == "chrome_screenshot":
-                        sp = cls._clean_path(c_args.get("savePath"))
-                        if sp.lower().endswith(".png"):
-                            captured_png_paths.append(resolve_tool_path(sp, cwd))
-                    continue
-                if tname == "read_file":
-                    rp = cls._clean_path(targs.get("Path"))
-                    if rp.lower().endswith(".png"):
-                        read_png_paths.append(resolve_tool_path(rp, cwd))
-
-        read_dims = cls._collect_unique_png_dims(read_png_paths, cwd=cwd)
-        if used_chrome_after_edit and not read_dims:
-            unread = ", ".join(os.path.basename(p) for p in captured_png_paths[:6]) or "none"
+        tel = cls._collect_turn_qa_telemetry(turn_steps, last_ui_edit_idx, cwd=cwd)
+        read_dims = cls._collect_unique_png_dims(tel.read_png_paths, cwd=cwd)
+        if tel.used_chrome_after_edit and not read_dims:
+            unread = ", ".join(os.path.basename(p) for p in tel.captured_png_paths[:6]) or "none"
             return (
                 f"SENIOR-STANDARDS VISUAL QA GATE: You ran Chrome after UI edits (captured: [{unread}]) without "
                 "inspecting unblurred PNG screenshots via read_file! Never claim UI looks good blindly: save PNGs "
@@ -406,52 +385,231 @@ class VisualAndReplyVerifier:
                     "via Emulation.clearDeviceMetricsOverride."
                 )
 
-        if used_chrome_after_edit and not defects_by_bucket:
+        dom_err = cls._verify_dom_buckets_and_completeness(tel, read_dims)
+        if dom_err is not None:
+            return dom_err
+        return cls._verify_interactive_journey(tel, last_ui_edit_idx)
+
+    @classmethod
+    def _collect_turn_qa_telemetry(
+        cls,
+        turn_steps: list[dict[str, Any]],
+        last_ui_edit_idx: int,
+        *,
+        cwd: str,
+    ) -> _TurnQaTelemetry:
+        tel = _TurnQaTelemetry()
+        tel.last_interactive_edit_idx, tel.last_interactive_ui_file = cls._find_last_interactive_ui_edit(
+            turn_steps, cwd=cwd
+        )
+        cur_planner_idx = -1
+        for idx, step in enumerate(turn_steps):
+            stype = step.get("type")
+            if stype == "GENERIC":
+                if cur_planner_idx > last_ui_edit_idx:
+                    cls._record_dom_audit_output(cur_planner_idx, str(step.get("content") or ""), tel)
+                continue
+            if stype != "PLANNER_RESPONSE":
+                continue
+            cur_planner_idx = idx
+            for tc_pos, tc in enumerate(step.get("tool_calls") or []):
+                if isinstance(tc, dict):
+                    cls._record_qa_tool_call(turn_steps, idx, tc_pos, tc, last_ui_edit_idx, cwd, tel)
+        return tel
+
+    @classmethod
+    def _record_qa_tool_call(
+        cls,
+        turn_steps: list[dict[str, Any]],
+        planner_idx: int,
+        tc_pos: int,
+        tc: dict[str, Any],
+        last_ui_edit_idx: int,
+        cwd: str,
+        tel: _TurnQaTelemetry,
+    ) -> None:
+        tname = str(tc.get("name") or "")
+        targs = unwrap_transcript_args(tc.get("args"))
+        extracted = BrowserWorkflowPolicy.extract_chrome_call(tname, targs)
+        if extracted is not None:
+            c_tool, c_args = extracted
+            if (
+                c_tool in INTERACTIVE_CHROME_TOOLS
+                and tel.last_interactive_edit_idx is not None
+                and planner_idx > tel.last_interactive_edit_idx
+                and cls._step_tool_call_succeeded(turn_steps, planner_idx, tc_pos)
+            ):
+                tel.last_interactive_action_idx = planner_idx
+            if planner_idx <= last_ui_edit_idx:
+                return
+            tel.used_chrome_after_edit = True
+            if c_tool == "chrome_eval":
+                tel.called_chrome_eval = True
+            elif c_tool == "chrome_screenshot":
+                sp = cls._clean_path(c_args.get("savePath"))
+                if sp.lower().endswith(".png"):
+                    tel.captured_png_paths.append(resolve_tool_path(sp, cwd))
+            return
+        if planner_idx > last_ui_edit_idx and tname == "read_file":
+            rp = cls._clean_path(targs.get("Path"))
+            if rp.lower().endswith(".png"):
+                tel.read_png_paths.append(resolve_tool_path(rp, cwd))
+
+    @classmethod
+    def _find_last_interactive_ui_edit(
+        cls, turn_steps: list[dict[str, Any]], *, cwd: str
+    ) -> tuple[int | None, str]:
+        tracker = TurnDiffTracker()
+        last_idx: int | None = None
+        last_name = ""
+        for idx, step in enumerate(turn_steps):
+            if step.get("type") != "PLANNER_RESPONSE":
+                continue
+            for tc_pos, tc in enumerate(step.get("tool_calls") or []):
+                if not isinstance(tc, dict):
+                    continue
+                tname = str(tc.get("name") or "")
+                if tname not in ("write_file", "edit_file"):
+                    continue
+                if not cls._step_tool_call_succeeded(turn_steps, idx, tc_pos):
+                    continue
+                targs = unwrap_transcript_args(tc.get("args"))
+                raw_p = str(targs.get("Path") or targs.get("TargetFile") or "").strip()
+                if not raw_p:
+                    continue
+                resolved = resolve_tool_path(raw_p, cwd)
+                comment_only = tracker.record_file_tool(tname, resolved, targs)
+                ext = os.path.splitext(resolved.lower())[1]
+                if not comment_only and ext not in STYLESHEET_ONLY_UI_EXTS and is_project_ui_file(resolved, cwd=cwd):
+                    last_idx = idx
+                    last_name = os.path.basename(resolved)
+        return last_idx, last_name
+
+    @staticmethod
+    def _step_tool_call_succeeded(turn_steps: list[dict[str, Any]], planner_idx: int, tc_pos: int) -> bool:
+        generics: list[dict[str, Any]] = []
+        cursor = planner_idx + 1
+        while cursor < len(turn_steps):
+            st = turn_steps[cursor].get("type")
+            if st == "GENERIC":
+                generics.append(turn_steps[cursor])
+            elif st != "SYSTEM_MESSAGE":
+                break
+            cursor += 1
+        if tc_pos >= len(generics):
+            return True
+        res = generics[tc_pos]
+        if str(res.get("status") or "").upper() == "ERROR" or bool(res.get("error")):
+            return False
+        content = str(res.get("content") or "").lstrip()
+        err_low = f"{res.get('error') or ''} {content[:240]}".lower()
+        return not (
+            content.startswith("Encountered error in tool execution:")
+            or "denied by pre-tool hook" in err_low
+        )
+
+    @staticmethod
+    def _record_dom_audit_output(planner_idx: int, content: str, tel: _TurnQaTelemetry) -> None:
+        if "<untrusted_webpage_content>" not in content:
+            return
+        matches = list(GEOMETRY_DEFECT_KV_RE.finditer(content))
+        if not matches:
+            return
+        mob_m = GEOMETRY_IS_MOBILE_RE.search(content)
+        vp_m = GEOMETRY_VP_WIDTH_RE.search(content)
+        vp_w = int(vp_m.group(1)) if vp_m else 0
+        if mob_m:
+            bucket = "mobile" if mob_m.group(1).lower() == "true" else "desktop"
+        elif vp_m:
+            bucket = "mobile" if vp_w <= 640 else "desktop"
+        else:
+            bucket = "latest"
+        new_metrics = {m.group(1): int(m.group(2)) for m in matches}
+        if REQUIRED_DOM_AUDIT_METRICS.issubset(new_metrics.keys()):
+            tel.last_dom_audit_planner_idx = planner_idx
+        if len(new_metrics) >= len(tel.defects_by_bucket.get(bucket, {})):
+            tel.defects_by_bucket[bucket] = new_metrics
+            if vp_w > 0:
+                tel.vp_width_by_bucket[bucket] = vp_w
+
+    @staticmethod
+    def _verify_dom_buckets_and_completeness(
+        tel: _TurnQaTelemetry, read_dims: list[tuple[int, int]]
+    ) -> str | None:
+        metric_n = len(REQUIRED_DOM_AUDIT_METRICS)
+        if tel.used_chrome_after_edit and not tel.defects_by_bucket:
             return (
                 "SENIOR-STANDARDS DOM GEOMETRY GATE: You inspected Chrome after UI edits without evaluating "
                 "audit_dom_geometry.js via chrome_eval! Run product-ui-ux-qa/scripts/audit_dom_geometry.js at BOTH "
-                "1440px Desktop and 390px Mobile (verifying overflow, form control width psychology, stretched inputs/"
-                "buttons, divorced label hints, mobile-prompt leaks on laptop, loaded fonts, and all 22 metrics === 0)."
+                "1440px Desktop and 390px Mobile (verifying overflow, form control width psychology, transient "
+                f"overlay dismissal, full-row hit targets, loaded fonts, and all {metric_n} metrics === 0)."
             )
-
-        nonzero_items: list[str] = []
-        for bucket, metrics in sorted(defects_by_bucket.items()):
-            for k, v in sorted(metrics.items()):
-                if v > 0:
-                    prefix = "" if bucket == "latest" else f"{bucket}."
-                    nonzero_items.append(f"{prefix}{k}={v}")
+        nonzero_items = [
+            f"{'' if bucket == 'latest' else bucket + '.'}{k}={v}"
+            for bucket, metrics in sorted(tel.defects_by_bucket.items())
+            for k, v in sorted(metrics.items())
+            if v > 0
+        ]
         if nonzero_items:
             summary = ", ".join(nonzero_items)
             return (
                 f"SENIOR-STANDARDS DOM GEOMETRY GATE: Latest browser geometry audit still reports unresolved UI "
-                f"defects ({summary}). Fix the CSS/DOM defects and re-run audit_dom_geometry.js + read_file "
+                f"defects ({summary}). Fix the CSS/DOM/overlay defects and re-run audit_dom_geometry.js + read_file "
                 "screenshots until all defect metrics === 0 before reporting done."
             )
-        mob_vp_w = vp_width_by_bucket.get("mobile", 0)
+        mob_vp_w = tel.vp_width_by_bucket.get("mobile", 0)
         has_390_2x_png = any(740 <= w <= 810 for w, _ in read_dims)
-        if mob_vp_w > MAX_EMULATED_390_LAYOUT_WIDTH and (has_390_2x_png or not any(w > 810 and w <= 960 for w, _ in read_dims)):
+        if mob_vp_w > MAX_EMULATED_390_LAYOUT_WIDTH and (
+            has_390_2x_png or not any(810 < w <= 960 for w, _ in read_dims)
+        ):
             return (
                 f"SENIOR-STANDARDS DOM GEOMETRY GATE: Mobile layout viewport inflated to {mob_vp_w}px (> 390px "
                 "emulated width), proving unbreakable horizontal min-width content (nowrap buttons/headers/grids) "
                 "overflowed 390px! Fix the overflowing CSS flex/grid items and re-run audit_dom_geometry.js at 390px "
                 "until viewport.width === 390 and pageHorizontalOverflowPx === 0."
             )
-        if called_chrome_eval and defects_by_bucket:
-            missing_viewports = [vp for vp in ("desktop", "mobile") if vp not in defects_by_bucket]
+        if tel.called_chrome_eval and tel.defects_by_bucket:
+            missing_viewports = [vp for vp in ("desktop", "mobile") if vp not in tel.defects_by_bucket]
             if missing_viewports:
                 return (
                     f"SENIOR-STANDARDS DOM GEOMETRY GATE: Missing audit_dom_geometry.js run for {missing_viewports}! "
-                    "Evaluate the full 22-metric audit_dom_geometry.js script at BOTH 1440px Desktop and 390px Mobile."
+                    f"Evaluate the full {metric_n}-metric audit_dom_geometry.js script at BOTH 1440px Desktop and 390px Mobile."
                 )
             for vp_name in ("desktop", "mobile"):
-                missing_keys = sorted(REQUIRED_DOM_AUDIT_METRICS - set(defects_by_bucket[vp_name].keys()))
+                missing_keys = sorted(REQUIRED_DOM_AUDIT_METRICS - set(tel.defects_by_bucket[vp_name].keys()))
                 if missing_keys:
                     preview = ", ".join(missing_keys[:6])
                     return (
-                        f"SENIOR-STANDARDS DOM GEOMETRY GATE: {vp_name} geometry audit is missing {len(missing_keys)}/22 "
+                        f"SENIOR-STANDARDS DOM GEOMETRY GATE: {vp_name} geometry audit is missing {len(missing_keys)}/{metric_n} "
                         f"required DomGeometryAuditor metrics ({preview}). Evaluate the full unmodified "
                         "skills/product-ui-ux-qa/scripts/audit_dom_geometry.js script at BOTH 1440px and 390px."
                     )
+        return None
+
+    @staticmethod
+    def _verify_interactive_journey(tel: _TurnQaTelemetry, last_ui_edit_idx: int) -> str | None:
+        if not (tel.used_chrome_after_edit and tel.called_chrome_eval and tel.last_interactive_edit_idx is not None):
+            return None
+        metric_n = len(REQUIRED_DOM_AUDIT_METRICS)
+        if tel.last_interactive_action_idx is None:
+            return (
+                f"SENIOR-STANDARDS INTERACTIVE VISUAL QA GATE: You modified interactive UI '{tel.last_interactive_ui_file}' "
+                "and ran static screenshot/geometry checks with ZERO live user interactions! Real humans click menus, "
+                "links, and controls: exercise the modified UI via chrome_click / chrome_press_key / chrome_type "
+                "(open dropdowns/submenus/modals -> click navigation/action items -> verify immediate auto-close "
+                "across route/HTMX/SPA swaps, Escape & outside-click dismissal, active nav sync, and unlocked scroll), "
+                f"then re-run audit_dom_geometry.js (verifying openTransientOverlayCount === 0 across all {metric_n} "
+                "metrics) and inspect updated screenshots via read_file."
+            )
+        min_required_audit_idx = max(last_ui_edit_idx, tel.last_interactive_action_idx)
+        if tel.last_dom_audit_planner_idx is None or tel.last_dom_audit_planner_idx <= min_required_audit_idx:
+            return (
+                f"SENIOR-STANDARDS INTERACTIVE VISUAL QA GATE: You interacted with '{tel.last_interactive_ui_file}' "
+                "via Chrome tools, but did not run the full audit_dom_geometry.js script AFTER your final interactive "
+                "click/action! Evaluate skills/product-ui-ux-qa/scripts/audit_dom_geometry.js AFTER your latest "
+                "click/navigation step so stuck submenus, leaked popovers, and orphaned scroll-locks "
+                "(openTransientOverlayCount === 0) are verified on the resulting DOM."
+            )
         return None
 
     @classmethod

@@ -56,11 +56,12 @@ DOM_AUDIT_REQUIRED_TOKENS = (
     "_auditFonts",
     "oversizedFormControlCount",
     "oversizedActionButtonCount",
-    "divorcedLabelHintCount",
+    "divorcedLabelHintCount", "_auditInteractionErgonomics", "openTransientOverlayCount", "deadZoneMenuRowCount",
 )
 HARDCODED_ZERO_METRIC_RE = re.compile(
     r"\b(?:squeezedWorkspaceCount|orphanedButtonRowCount|failedFontCount|"
     r"oversizedFormControlCount|oversizedActionButtonCount|divorcedLabelHintCount|"
+    r"openTransientOverlayCount|deadZoneMenuRowCount|"
     r"rawListTextareaCount|enumLeakCount|desktopMobilePromptLeakCount)\s*:\s*0\b"
 )
 
@@ -494,7 +495,7 @@ class BrowserWorkflowPolicy:
                 "SENIOR-STANDARDS ANTI-STUB DOM AUDIT GATE: Truncated or hardcoded stub of audit_dom_geometry.js "
                 "detected in chrome_eval! Never hand-write partial metric objects or hardcode defect counts to 0. "
                 "Read 'skills/product-ui-ux-qa/scripts/audit_dom_geometry.js' in full and evaluate the complete "
-                "unmodified 22-metric DomGeometryAuditor script at BOTH 1440px and 390px.",
+                "unmodified 24-metric DomGeometryAuditor script at BOTH 1440px and 390px.",
             )
         return GateVerdict(True)
 

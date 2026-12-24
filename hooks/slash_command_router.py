@@ -104,9 +104,9 @@ UI_UX_BUILD_RE = re.compile(
     r"\b(?:build|design|redesign|style|fix|create|overhaul|update|refactor|"
     r"\u0441\u0434\u0435\u043b\u0430\u0439|\u043f\u0435\u0440\u0435\u0434\u0435\u043b\u0430\u0439|\u0441\u0432\u0435\u0440\u0441\u0442\u0430\u0439|"
     r"\u043f\u043e\u043f\u0440\u0430\u0432\u044c|\u043f\u043e\u0447\u0438\u043d\u0438|\u043e\u0431\u043d\u043e\u0432\u0438|\u043d\u0430\u0440\u0438\u0441\u0443\u0439)\b"
-    r"[^\n.!?]{0,75}\b(?:dashboard|modal|drawer|sidebar|navbar|header|layout|ui|ux|css|tailwind|"
+    r"[^\n.!?]{0,75}\b(?:dashboard|modal|drawer|sidebar|navbar|header|submenu|sub[- ]?menu|dropdown|popover|layout|ui|ux|css|tailwind|"
     r"landing\s+page|web\s+(?:panel|page|interface|app)|website|site|pages?|templates?|fonts?|component|mobile\s+view|"
-    r"\u0434\u0430\u0448\u0431\u043e\u0440\u0434\w*|\u043c\u043e\u0434\u0430\u043b\u043a\w*|\u0432[\u0435\u0451]\u0440\u0441\u0442\u043a\w*|"
+    r"\u0434\u0430\u0448\u0431\u043e\u0440\u0434\w*|\u043c\u043e\u0434\u0430\u043b\u043a\w*|\u0441\u0430\u0431[-\s]?\u043c\u0435\u043d\u044e|\u043f\u043e\u0434\u043c\u0435\u043d\u044e|\u043c\u0435\u043d\u044e|\u043f\u043e\u043f\u043e\u0432\u0435\u0440\w*|\u0432[\u0435\u0451]\u0440\u0441\u0442\u043a\w*|"
     r"\u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\w*|\u0432\u0435\u0431-\u043f\u0430\u043d\u0435\u043b\w*|"
     r"\u0430\u0434\u043c\u0438\u043d\u043a\w*|\u044d\u043a\u0440\u0430\u043d\w*|\u0448\u0440\u0438\u0444\u0442\w*|\u0441\u0430\u0439\u0442\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*|\u043a\u043d\u043e\u043f\u043a\w*\s+\u0438\s+\u0442\u0430\u0431\w*)\b",
     re.IGNORECASE,
@@ -304,7 +304,7 @@ class SlashCommandAutoRouter:
                 f"AUTO-SLASH [/product-ui-ux-qa ACTIVATED]: Frontend/UI authoring scope detected. Follow '{ui_md}': "
                 "preserve existing fonts/palette/flat-surface laws, keep forms/settings in ~540-640px centered columns "
                 "(never >660px stretched inputs, >330px numeric fields, >420px brick CTAs, or >180px divorced right-edge "
-                f"label hints) while multi-pane workspaces use ~880-1152px, run '{auditor_js}' (all 22 metrics === 0) at "
+                f"label hints) while multi-pane workspaces use ~880-1152px, auto-close transient menus/popovers on link click/nav/Esc, walk flows interactively via chrome_click, run '{auditor_js}' (all 24 metrics === 0) at "
                 "1440px + 390px, and critically read EVERY captured PNG with read_file."
             )
 
