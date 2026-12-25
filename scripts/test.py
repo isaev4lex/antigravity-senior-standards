@@ -66,6 +66,7 @@ def _verify_release_packager() -> None:
             "cards/autonomous-orchestration.md",
             "hooks/autonomous_orchestration_policy.py",
             "hooks/compaction_vault.py",
+            "hooks/progress_visibility_policy.py",
         )
         for art in artifacts:
             if not os.path.isfile(art) or os.path.getsize(art) <= 0:

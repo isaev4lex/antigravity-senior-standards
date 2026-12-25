@@ -51,6 +51,8 @@ class GuardDispatcher:
         ("EVIDENCE-BEFORE-VERDICT GATE", "end-to-end-sink-signoff"),
         ("HIGH-STAKES FACTUAL PRECISION GATE", "high-stakes-factual-precision"),
         ("POST-COMPACTION SOURCE RE-VERIFICATION GATE", "high-stakes-factual-precision"),
+        ("LIVE PROGRESS VISIBILITY GATE", "autonomous-orchestration"),
+        ("STEP COMPLETION GATE", "autonomous-orchestration"),
     )
 
     @classmethod
@@ -84,6 +86,8 @@ class GuardDispatcher:
             verdict = BrowserAndWorkspacePolicy.evaluate_pre_tool(name, args, payload)
         elif name == "update_steps":
             verdict = DialoguePolicy.evaluate_update_steps(args, last_user)
+        elif name == "update_focus":
+            verdict = GateVerdict(True)
         elif name == "invoke_subagent":
             verdict = SubagentRoutingPolicy.evaluate(args, last_user_input=last_user)
             if verdict.allowed:

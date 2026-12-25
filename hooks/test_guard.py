@@ -79,6 +79,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "conversation_handoff_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "infra_security_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "operator_autonomy_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "progress_visibility_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "root_cause_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "slash_command_router.py"),
             os.path.join(PLUGIN_DIR, "hooks", "stop_gate.py"),
@@ -2695,6 +2696,366 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                 cwd=ws_tmp,
             )
             self.assertEqual(state_with_failed_edit.last_ui_edit_idx, 0)
+
+    @staticmethod
+    def _build_progress_test_env(ws_tmp: str) -> dict[str, object]:
+        sample_py = os.path.join(ws_tmp, "service.py")
+        with open(sample_py, "w", encoding="utf-8") as sfh:
+            sfh.write("def compute_total(items: list[int]) -> int:\n    return sum(items)\n")
+
+        def write_tx(name: str, steps: list[dict[str, object]]) -> str:
+            tx_path = os.path.join(ws_tmp, name)
+            with open(tx_path, "w", encoding="utf-8") as tfh:
+                for item in steps:
+                    tfh.write(json.dumps(item) + "\n")
+            return tx_path
+
+        def pre(tx_path: str, tool_call: dict[str, object], user_text: str = "Refactor service module") -> dict[str, object]:
+            return GuardDispatcher.run_pre_tool(
+                {"transcriptPath": tx_path, "lastUserInput": user_text, "cwd": ws_tmp, "toolCall": tool_call}
+            )
+
+        def stop(tx_path: str, *, fully_idle: bool = True, user_text: str = "Refactor service module") -> dict[str, object]:
+            return GuardDispatcher.run_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": fully_idle,
+                    "transcriptPath": tx_path,
+                    "lastUserInput": user_text,
+                    "cwd": ws_tmp,
+                }
+            )
+
+        steps_en = [
+            {"title": "Inspect schema", "status": "done"},
+            {"title": "Update service", "status": "in_progress"},
+            {"title": "Verify unit suite", "status": "pending"},
+        ]
+        steps_done = [{**s, "status": "done"} for s in steps_en]
+        checklist_en = (
+            "Starting the 3-step module update.\n\n**Progress: 1/3 (2 left)**\n"
+            "- \u2713 Inspect schema\n- \u25b6 **Update service**\n- \u25cb Verify unit suite"
+        )
+        tc_steps = {"name": "update_steps", "args": {"steps": steps_en}}
+        tc_done = {"name": "update_steps", "args": {"steps": steps_done}}
+        tc_focus = {"name": "update_focus", "args": {"focus": "Updating service (1/3)"}}
+        tc_read = {"name": "read_file", "args": {"Path": sample_py}}
+        tc_sub_a = {
+            "name": "invoke_subagent",
+            "args": {"TypeName": "self", "Model": "inherit", "Role": "Slice A Auditor", "Prompt": "Audit A"},
+        }
+        tc_sub_b = {
+            "name": "invoke_subagent",
+            "args": {"TypeName": "self", "Model": "inherit", "Role": "Slice B Auditor", "Prompt": "Audit B"},
+        }
+        user_en = {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Refactor service module"}
+        active_base = [
+            user_en,
+            {"type": "PLANNER_RESPONSE", "content": checklist_en, "tool_calls": [tc_steps, tc_focus]},
+            {"type": "GENERIC", "content": "Updated steps"},
+            {"type": "GENERIC", "content": "Updated focus"},
+        ]
+        return {
+            "write_tx": write_tx, "pre": pre, "stop": stop, "user_en": user_en,
+            "checklist_en": checklist_en, "tc_steps": tc_steps, "tc_done": tc_done,
+            "tc_focus": tc_focus, "tc_read": tc_read, "tc_sub_a": tc_sub_a, "tc_sub_b": tc_sub_b,
+            "active_base": active_base,
+        }
+
+    def test_progress_step_visibility_multilingual_variants_and_rehydration(self) -> None:
+        from progress_visibility_policy import ProgressVisibilityPolicy
+
+        with tempfile.TemporaryDirectory() as ws_tmp:
+            env = self._build_progress_test_env(ws_tmp)
+            write_tx, pre = env["write_tx"], env["pre"]  # type: ignore[assignment]
+            user_en, checklist_en = env["user_en"], env["checklist_en"]
+            tc_steps, tc_done, tc_focus = env["tc_steps"], env["tc_done"], env["tc_focus"]
+
+            tx_no_cl = write_tx("no_cl.jsonl", [user_en, {"type": "PLANNER_RESPONSE", "content": "Starting.", "tool_calls": [tc_steps, tc_focus]}])
+            res_no_cl = pre(tx_no_cl, tc_steps)
+            self.assertEqual(res_no_cl["decision"], "deny")
+            self.assertIn("STEP VISIBILITY GATE", str(res_no_cl.get("reason") or ""))
+
+            tx_no_fc = write_tx("no_fc.jsonl", [user_en, {"type": "PLANNER_RESPONSE", "content": checklist_en, "tool_calls": [tc_steps]}])
+            self.assertIn("STEP VISIBILITY GATE", str(pre(tx_no_fc, tc_steps).get("reason") or ""))
+
+            tx_en_ok = write_tx("en_ok.jsonl", [user_en, {"type": "PLANNER_RESPONSE", "content": checklist_en, "tool_calls": [tc_steps, tc_focus]}])
+            self.assertEqual(pre(tx_en_ok, tc_steps)["decision"], "allow")
+
+            ru_prompt = "\u041e\u0431\u043d\u043e\u0432\u0438 \u0441\u0435\u0440\u0432\u0438\u0441\u043d\u044b\u0439 \u043c\u043e\u0434\u0443\u043b\u044c"
+            tc_ru = {"name": "update_steps", "args": {"steps": [
+                {"title": "\u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u0441\u0445\u0435\u043c\u044b", "status": "done"},
+                {"title": "\u041e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u043a\u043e\u0434\u0430", "status": "in_progress"},
+                {"title": "\u0417\u0430\u043f\u0443\u0441\u043a \u0442\u0435\u0441\u0442\u043e\u0432", "status": "pending"},
+            ]}}
+            cl_ru = (
+                "**\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441: 1/3 (\u043e\u0441\u0442\u0430\u043b\u043e\u0441\u044c 2)**\n"
+                "- \u2713 \u0421\u0445\u0435\u043c\u0430\n- \u25b6 **\u041a\u043e\u0434**\n- \u25cb \u0422\u0435\u0441\u0442\u044b"
+            )
+            tx_ru = write_tx("ru.jsonl", [{"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": ru_prompt}, {"type": "PLANNER_RESPONSE", "content": cl_ru, "tool_calls": [tc_ru, tc_focus]}])
+            self.assertEqual(pre(tx_ru, tc_ru, user_text=ru_prompt)["decision"], "allow")
+
+            he_prompt = "\u05e2\u05d3\u05db\u05df \u05d0\u05ea \u05de\u05d5\u05d3\u05d5\u05dc \u05d4\u05e9\u05d9\u05e8\u05d5\u05ea"
+            tc_he = {"name": "update_steps", "args": {"steps": [
+                {"title": "\u05d1\u05d3\u05d9\u05e7\u05ea \u05e1\u05db\u05de\u05d4", "status": "done"},
+                {"title": "\u05e2\u05d3\u05db\u05d5\u05df \u05e7\u05d5\u05d3", "status": "in_progress"},
+                {"title": "\u05d4\u05e8\u05e6\u05ea \u05d1\u05d3\u05d9\u05e7\u05d5\u05ea", "status": "pending"},
+            ]}}
+            cl_he = "**\u05d4\u05ea\u05e7\u05d3\u05de\u05d5\u05ea: 1/3 (\u05e0\u05d5\u05ea\u05e8 1)**\n- \u2714\ufe0f \u05e1\u05db\u05de\u05d4\n- **\u25b6\ufe0f \u05e7\u05d5\u05d3**\n- \u25cb \u05d1\u05d3\u05d9\u05e7\u05d5\u05ea"
+            tx_he = write_tx("he.jsonl", [{"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": he_prompt}, {"type": "PLANNER_RESPONSE", "content": cl_he, "tool_calls": [tc_he, tc_focus]}])
+            self.assertEqual(pre(tx_he, tc_he, user_text=he_prompt)["decision"], "allow")
+
+            self.assertTrue(ProgressVisibilityPolicy.has_inline_open_checklist(
+                "> **Sweep: 15/120 (\u043e\u0441\u0442\u0430\u043b\u0441\u044f 1)**\n> - \u2611\ufe0f Batch 1\n> - **\u23f8\ufe0f** Batch 2"
+            ))
+
+            tx_done = write_tx("done.jsonl", list(env["active_base"]) + [{"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_done]}])  # type: ignore[arg-type]
+            self.assertEqual(pre(tx_done, tc_done)["decision"], "allow")
+
+            # Finding 1: truncated_fields rehydration from transcript_full.jsonl + already-completed latest step guard
+            rehyd_dir = os.path.join(ws_tmp, "rehyd")
+            os.makedirs(rehyd_dir, exist_ok=True)
+            tx_compact = os.path.join(rehyd_dir, "transcript.jsonl")
+            tx_full = os.path.join(rehyd_dir, "transcript_full.jsonl")
+            with open(tx_compact, "w", encoding="utf-8") as cfh:
+                cfh.write(json.dumps({"step_index": 0, **user_en}) + "\n")  # type: ignore[dict-item]
+                cfh.write(json.dumps({
+                    "step_index": 1, "type": "PLANNER_RESPONSE", "content": "Starting...",
+                    "tool_calls": [tc_steps], "truncated_fields": ["content", "tool_calls"],
+                }) + "\n")
+            with open(tx_full, "w", encoding="utf-8") as ffh:
+                ffh.write(json.dumps({"step_index": 0, **user_en}) + "\n")  # type: ignore[dict-item]
+                ffh.write(json.dumps({
+                    "step_index": 1, "type": "PLANNER_RESPONSE", "content": checklist_en,
+                    "tool_calls": [tc_steps, tc_focus],
+                }) + "\n")
+            self.assertEqual(pre(tx_compact, tc_steps)["decision"], "allow")
+
+            tx_flushed = write_tx("flushed.jsonl", [
+                user_en,
+                {"type": "PLANNER_RESPONSE", "content": "No checklist.", "tool_calls": [tc_steps]},
+                {"type": "GENERIC", "status": "ERROR", "content": "denied by pre-tool hook"},
+            ])
+            self.assertEqual(pre(tx_flushed, env["tc_read"])["decision"], "allow")  # type: ignore[arg-type]
+
+    def test_progress_unplanned_sweeps_refresh_partial_denial_and_watchdog_exemption(self) -> None:
+        with tempfile.TemporaryDirectory() as ws_tmp:
+            env = self._build_progress_test_env(ws_tmp)
+            write_tx, pre = env["write_tx"], env["pre"]  # type: ignore[assignment]
+            user_en, tc_steps, tc_focus = env["user_en"], env["tc_steps"], env["tc_focus"]
+            tc_read, tc_sub_a, tc_sub_b = env["tc_read"], env["tc_sub_a"], env["tc_sub_b"]
+            active_base = list(env["active_base"])  # type: ignore[arg-type]
+
+            unplanned_3 = [
+                user_en,
+                {"type": "PLANNER_RESPONSE", "content": "Reading config.", "tool_calls": [tc_read]},
+                {"type": "GENERIC", "content": "ok"},
+                {"type": "PLANNER_RESPONSE", "content": "Reading service.", "tool_calls": [tc_read]},
+                {"type": "GENERIC", "content": "ok"},
+                {"type": "PLANNER_RESPONSE", "content": "Reading models.", "tool_calls": [tc_read]},
+                {"type": "GENERIC", "content": "ok"},
+            ]
+            res_4th = pre(write_tx("b_4th.jsonl", unplanned_3 + [{"type": "PLANNER_RESPONSE", "content": "Reading handlers.", "tool_calls": [tc_read]}]), tc_read)
+            self.assertEqual(res_4th["decision"], "deny")
+            self.assertIn("LIVE PROGRESS PLAN GATE", str(res_4th.get("reason") or ""))
+
+            tx_breaker = write_tx("b_brk.jsonl", unplanned_3 + [
+                {"type": "PLANNER_RESPONSE", "content": "Reading handlers.", "tool_calls": [tc_read]},
+                {"type": "CHECKPOINT", "content": "compacted"},
+                {"type": "GENERIC", "status": "ERROR", "content": "tool call denied by pre-tool hook: LIVE PROGRESS PLAN GATE"},
+                {"type": "PLANNER_RESPONSE", "content": "Retrying read.", "tool_calls": [tc_read]},
+            ])
+            self.assertEqual(pre(tx_breaker, tc_read)["decision"], "allow")
+
+            # read_file(status="DONE") containing hook-denial strings inside file content MUST NOT count as error/denial
+            tx_read_hook_src = write_tx("b_read_hook_src.jsonl", unplanned_3[:5] + [
+                {"type": "PLANNER_RESPONSE", "content": "Reading policy source.", "tool_calls": [tc_read]},
+                {"type": "GENERIC", "status": "DONE", "content": "Showing lines 1-50\n# tool call denied by pre-tool hook: LIVE PROGRESS PLAN GATE"},
+                {"type": "PLANNER_RESPONSE", "content": "Fourth visible round.", "tool_calls": [tc_read]},
+            ])
+            self.assertIn("LIVE PROGRESS PLAN GATE", str(pre(tx_read_hook_src, tc_read).get("reason") or ""))
+
+            res_2sub = pre(write_tx("b_2sub.jsonl", [user_en, {"type": "PLANNER_RESPONSE", "content": "Launching two workers.", "tool_calls": [tc_sub_a, tc_sub_b]}]), tc_sub_a)
+            self.assertIn("LIVE PROGRESS PLAN GATE", str(res_2sub.get("reason") or ""))
+
+            silent_chain: list[dict[str, object]] = [user_en, {"type": "PLANNER_RESPONSE", "content": "Opening.", "tool_calls": [tc_read]}, {"type": "GENERIC", "content": "ok"}]
+            for idx in range(5):
+                silent_chain.append({"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_read]})
+                self.assertEqual(pre(write_tx(f"sil_{idx}.jsonl", silent_chain), tc_read)["decision"], "allow")
+                silent_chain.append({"type": "GENERIC", "content": "ok"})
+
+            focused_rounds = list(active_base)
+            for idx in range(4):
+                focused_rounds.extend([
+                    {"type": "PLANNER_RESPONSE", "content": f"Checking file {idx}.", "tool_calls": [tc_read, tc_focus]},
+                    {"type": "GENERIC", "content": "ok"},
+                    {"type": "GENERIC", "content": "focused"},
+                ])
+            res_ref = pre(write_tx("c_ref.jsonl", focused_rounds + [{"type": "PLANNER_RESPONSE", "content": "Checking file 5.", "tool_calls": [tc_read]}]), tc_read)
+            self.assertIn("LIVE PROGRESS REFRESH GATE", str(res_ref.get("reason") or ""))
+
+            res_uf = pre(write_tx("c_uf.jsonl", active_base + [
+                {"type": "PLANNER_RESPONSE", "content": "Checking routes.", "tool_calls": [tc_read]},
+                {"type": "GENERIC", "content": "ok"},
+                {"type": "PLANNER_RESPONSE", "content": "Checking views.", "tool_calls": [tc_read]},
+            ]), tc_read)
+            self.assertIn("LIVE FOCUS & PROGRESS GATE", str(res_uf.get("reason") or ""))
+
+            res_sil_sub = pre(write_tx("c_sil_sub.jsonl", active_base + [{"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_sub_a]}]), tc_sub_a)
+            self.assertIn("LIVE PROGRESS REFRESH GATE", str(res_sil_sub.get("reason") or ""))
+
+            # Finding 2: partial-batch denied update_steps creates zero ghost active plan; explicit steps=[] clears plan
+            tx_partial_denied = write_tx("partial_den.jsonl", [
+                user_en,
+                {"type": "PLANNER_RESPONSE", "content": "Reading & bad plan.", "tool_calls": [tc_read, tc_steps]},
+                {"type": "GENERIC", "content": "file body"},
+                {"type": "GENERIC", "status": "ERROR", "content": "Encountered error in tool execution: denied by pre-tool hook"},
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_sub_a]},
+            ])
+            self.assertEqual(pre(tx_partial_denied, tc_sub_a)["decision"], "allow")
+
+            tx_cleared = write_tx("cleared.jsonl", active_base + [
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "update_steps", "args": {"steps": "{"}}]},
+                {"type": "GENERIC", "content": "ignored malformed"},
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "update_steps", "args": {"steps": []}}]},
+                {"type": "GENERIC", "content": "cleared"},
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_sub_a]},
+            ])
+            self.assertEqual(pre(tx_cleared, tc_sub_a)["decision"], "allow")
+
+            # Finding 4: 4+ passive manage_task + schedule watchdog wakeups never trip focus/refresh gates
+            tc_mt = {"name": "manage_task", "args": {"Action": "status", "TaskId": "conv-1/task-1"}}
+            tc_sc = {"name": "schedule", "args": {"DurationSeconds": 60, "TimerCondition": "conv-1/task-1", "Prompt": "Watchdog"}}
+            watchdog_chain = list(active_base)
+            for idx in range(5):
+                watchdog_chain.append({"type": "PLANNER_RESPONSE", "content": f"Task running ({idx}), re-arming.", "tool_calls": [tc_mt, tc_sc]})
+                self.assertEqual(pre(write_tx(f"wd_{idx}.jsonl", watchdog_chain), tc_mt)["decision"], "allow")
+                watchdog_chain.extend([{"type": "GENERIC", "content": "RUNNING"}, {"type": "GENERIC", "content": "Scheduled"}])
+            watchdog_chain.append({"type": "PLANNER_RESPONSE", "content": "Task done, reading output.", "tool_calls": [tc_read]})
+            self.assertEqual(pre(write_tx("wd_after.jsonl", watchdog_chain), tc_read)["decision"], "allow")
+
+    def test_progress_busy_stop_multi_subagent_wakeups_and_pre_park_checklist(self) -> None:
+        with tempfile.TemporaryDirectory() as ws_tmp:
+            env = self._build_progress_test_env(ws_tmp)
+            write_tx, stop = env["write_tx"], env["stop"]  # type: ignore[assignment]
+            user_en, checklist_en = env["user_en"], env["checklist_en"]
+            tc_focus, tc_read, tc_sub_a = env["tc_focus"], env["tc_read"], env["tc_sub_a"]
+            active_base = list(env["active_base"])  # type: ignore[arg-type]
+
+            busy_sub_base = active_base + [
+                {"type": "PLANNER_RESPONSE", "content": checklist_en, "tool_calls": [tc_sub_a, tc_focus]},
+                {"type": "GENERIC", "content": '{"conversationId": "sub-1"}'},
+                {"type": "GENERIC", "content": "focused"},
+                {"type": "SYSTEM_MESSAGE", "content": "[Message] timestamp=2026-04-01T10:00:00Z sender=sub-1 content=Partial update"},
+            ]
+            res_busy_no_cl = stop(write_tx("busy_no_cl.jsonl", busy_sub_base + [{"type": "PLANNER_RESPONSE", "content": "Waiting for worker."}]), fully_idle=False)
+            self.assertEqual(res_busy_no_cl["decision"], "continue")
+            self.assertIn("LIVE PROGRESS VISIBILITY GATE", str(res_busy_no_cl.get("reason") or ""))
+
+            self.assertEqual(stop(write_tx("busy_cl.jsonl", busy_sub_base + [{"type": "PLANNER_RESPONSE", "content": checklist_en}]), fully_idle=False)["decision"], "allow")
+
+            # Finding 3(b): passive intermediate subagent wakeup (0 tool calls, content="") with open checklist above -> allow
+            tx_passive_wakeup = write_tx("passive_wakeup.jsonl", busy_sub_base + [{"type": "PLANNER_RESPONSE", "content": ""}])
+            self.assertEqual(stop(tx_passive_wakeup, fully_idle=False)["decision"], "allow")
+
+            # Finding 3(a) + Stop-hook boundary: 2-round pre-park checklist + SENIOR-STANDARDS watchdog SYSTEM_MESSAGE -> allow
+            tx_2round_prepark = write_tx("prepark_2round.jsonl", [
+                user_en,
+                {"type": "PLANNER_RESPONSE", "content": checklist_en, "tool_calls": [tc_read, tc_focus]},
+                {"type": "GENERIC", "content": "ok"},
+                {"type": "GENERIC", "content": "focused"},
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_sub_a]},
+                {"type": "GENERIC", "content": '{"conversationId": "sub-2"}'},
+                {"type": "SYSTEM_MESSAGE", "content": "Stop hook blocked termination: SENIOR-STANDARDS BACKGROUND TASK WATCHDOG GATE"},
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "schedule", "args": {"DurationSeconds": 60, "TimerCondition": "sub-2", "Prompt": "Watch"}}]},
+                {"type": "GENERIC", "content": "Scheduled"},
+                {"type": "PLANNER_RESPONSE", "content": ""},
+            ])
+            self.assertEqual(stop(tx_2round_prepark, fully_idle=False)["decision"], "allow")
+
+            tx_single_bg = write_tx("single_bg.jsonl", [
+                user_en,
+                {"type": "PLANNER_RESPONSE", "content": "Running pytest.", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "pytest -q"}}]},
+                {"type": "GENERIC", "content": "Tool is running as a background task with task id: conv-1/task-1"},
+                {"type": "PLANNER_RESPONSE", "content": "Waiting for pytest."},
+            ])
+            self.assertEqual(stop(tx_single_bg, fully_idle=False)["decision"], "allow")
+
+    def test_progress_idle_step_completion_gate_declarative_pauses_and_workers(self) -> None:
+        from models import WORKFLOW_FINISH_PROMPT_MARKER
+
+        with tempfile.TemporaryDirectory() as ws_tmp:
+            env = self._build_progress_test_env(ws_tmp)
+            write_tx, pre, stop = env["write_tx"], env["pre"], env["stop"]  # type: ignore[assignment]
+            tc_steps, tc_done, tc_read = env["tc_steps"], env["tc_done"], env["tc_read"]
+            idle_base = list(env["active_base"]) + [  # type: ignore[operator]
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_read]},
+                {"type": "GENERIC", "content": "def compute_total(items): return sum(items)"},
+            ]
+
+            tx_unclosed = write_tx("unclosed.jsonl", idle_base + [{"type": "PLANNER_RESPONSE", "content": "Verified service module logic and test assertions."}])
+            res_unclosed = stop(tx_unclosed, fully_idle=True)
+            self.assertEqual(res_unclosed["decision"], "continue")
+            self.assertIn("STEP COMPLETION GATE", str(res_unclosed.get("reason") or ""))
+            miss = GuardDispatcher.audit_stop_card_miss(
+                {"transcriptPath": tx_unclosed, "lastUserInput": "Refactor service module"},
+                str(res_unclosed.get("reason") or ""),
+            )
+            self.assertEqual((miss or {}).get("missed_card"), "autonomous-orchestration")
+
+            tx_q = write_tx("question.jsonl", idle_base + [{"type": "PLANNER_RESPONSE", "content": "Inspected schema v1. Which precision (2 or 4 decimals) should step 2 use?"}])
+            self.assertEqual(stop(tx_q, fully_idle=True)["decision"], "allow")
+
+            # Finding 2: early ask_question followed by later work tool resets exemption and enforces STEP COMPLETION GATE
+            tx_stale_ask = write_tx("stale_ask.jsonl", list(env["active_base"]) + [  # type: ignore[operator]
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{"name": "ask_question", "args": {"questions": []}}]},
+                {"type": "GENERIC", "content": "answered"},
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_read]},
+                {"type": "GENERIC", "content": "code"},
+                {"type": "PLANNER_RESPONSE", "content": "Applied the update without closing steps."},
+            ])
+            self.assertIn("STEP COMPLETION GATE", str(stop(tx_stale_ask, fully_idle=True).get("reason") or ""))
+
+            # Finding 5: declarative sudo handoff & declarative Russian login pause (without '?') -> allow;
+            # past-tense prose mentioning sudo + past-tense verb (\u0437\u0430\u043f\u0443\u0441\u0442\u0438\u043b) -> blocked!
+            tx_sudo_past = write_tx("sudo_past.jsonl", idle_base + [{
+                "type": "PLANNER_RESPONSE",
+                "content": "\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u043b \u044e\u043d\u0438\u0442 \u0438 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u043b \u0432\u043e\u0440\u043a\u0435\u0440 \u0431\u0435\u0437 `sudo`.",
+            }])
+            self.assertIn("STEP COMPLETION GATE", str(stop(tx_sudo_past, fully_idle=True).get("reason") or ""))
+
+            tx_sudo = write_tx("sudo_pause.jsonl", idle_base + [{
+                "type": "PLANNER_RESPONSE",
+                "content": "Staged unit file in /tmp. Run this command on the host to apply step 2: `ssh -t app-host 'sudo systemctl reload app-worker'`.",
+            }])
+            self.assertEqual(stop(tx_sudo, fully_idle=True)["decision"], "allow")
+
+            tx_sudo_ru = write_tx("sudo_ru_pause.jsonl", idle_base + [{
+                "type": "PLANNER_RESPONSE",
+                "content": "\u041a\u043e\u0433\u0434\u0430 \u0443\u0434\u043e\u0431\u043d\u043e (\u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442 \u0441\u0435\u0440\u0432\u0438\u0441), \u0432\u044b\u043f\u043e\u043b\u043d\u0438 `ssh -t host 'sudo systemctl restart app'`.",
+            }])
+            self.assertEqual(stop(tx_sudo_ru, fully_idle=True)["decision"], "allow")
+
+            tx_login_ru = write_tx("login_ru.jsonl", idle_base + [{
+                "type": "PLANNER_RESPONSE",
+                "content": "\u0421\u0435\u0441\u0441\u0438\u044f \u0438\u0441\u0442\u0435\u043a\u043b\u0430 \u043d\u0430 \u0448\u0430\u0433\u0435 2, \u0432\u043e\u0439\u0434\u0438 \u0432 \u0441\u0432\u043e\u0439 \u0430\u043a\u043a\u0430\u0443\u043d\u0442 \u043d\u0430 \u043e\u0442\u043a\u0440\u044b\u0442\u043e\u0439 \u0432\u043a\u043b\u0430\u0434\u043a\u0435.",
+            }])
+            self.assertEqual(stop(tx_login_ru, fully_idle=True)["decision"], "allow")
+
+            tx_closed = write_tx("closed.jsonl", idle_base + [
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_done]},
+                {"type": "GENERIC", "content": "Updated steps"},
+                {"type": "PLANNER_RESPONSE", "content": "Completed all three steps and verified module output."},
+            ])
+            self.assertEqual(stop(tx_closed, fully_idle=True)["decision"], "allow")
+
+            worker_hdr = {"type": "SYSTEM_MESSAGE", "content": "[Message] timestamp=2026-04-01T10:00:00Z sender=11111111-2222-3333-4444-555555555555 content=Brief"}
+            worker_prompt = f"Audit slice A. {WORKFLOW_FINISH_PROMPT_MARKER}"
+            tx_w_pre = write_tx("w_pre.jsonl", [worker_hdr, {"type": "PLANNER_RESPONSE", "content": "Starting.", "tool_calls": [tc_steps]}])
+            self.assertEqual(pre(tx_w_pre, tc_steps, user_text=worker_prompt)["decision"], "allow")
+            tx_w_stop = write_tx("w_stop.jsonl", [worker_hdr, {"type": "PLANNER_RESPONSE", "content": "Starting.", "tool_calls": [tc_steps]}, {"type": "GENERIC", "content": "ok"}, {"type": "PLANNER_RESPONSE", "content": "Done."}])
+            self.assertEqual(stop(tx_w_stop, fully_idle=False, user_text=worker_prompt)["decision"], "allow")
+            self.assertEqual(stop(tx_w_stop, fully_idle=True, user_text=worker_prompt)["decision"], "allow")
 
 
 if __name__ == "__main__":

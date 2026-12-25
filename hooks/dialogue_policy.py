@@ -13,9 +13,9 @@ import os
 import re
 from typing import Any
 
-from models import EM_DASH_CHAR, GateVerdict, is_background_worker_agent, is_user_turn_boundary
+from models import EM_DASH_CHAR, GateVerdict, is_background_worker_agent
+from turn_diff_tracker import is_safe_regular_file, read_current_turn_steps
 
-MAX_TAIL_BYTES = 1048576
 QUOTED_SPAN_RE = re.compile(r"(`[^`]*`|\"[^\"]*\"|'[^']*'|\u00ab[^\u00bb]*\u00bb)")
 
 SYCOPHANTIC_OPENERS = (
@@ -66,10 +66,10 @@ class DialoguePolicy:
             return GateVerdict(True)
 
         expanded = os.path.expanduser(transcript_path)
-        if not os.path.isfile(expanded) or os.path.islink(expanded):
+        if not is_safe_regular_file(expanded):
             return GateVerdict(True)
 
-        turn_steps = cls._read_turn_steps(expanded)
+        turn_steps = read_current_turn_steps(expanded)
         if not turn_steps:
             return GateVerdict(True)
 
@@ -86,7 +86,11 @@ class DialoguePolicy:
             flattery_err = cls.check_no_flattery(latest_text)
             if flattery_err:
                 return GateVerdict(False, flattery_err)
-            return GateVerdict(True)
+            from progress_visibility_policy import ProgressVisibilityPolicy
+
+            return ProgressVisibilityPolicy.evaluate_pre_tool(
+                payload, turn_steps, planner_steps, expanded
+            )
 
         if is_background_worker_agent(str(payload.get("lastUserInput") or ""), expanded):
             return GateVerdict(True)
@@ -99,7 +103,11 @@ class DialoguePolicy:
                 "RESPONSE alongside your tool calls (never emit a text-only preamble without tools).",
             )
 
-        return GateVerdict(True)
+        from progress_visibility_policy import ProgressVisibilityPolicy
+
+        return ProgressVisibilityPolicy.evaluate_pre_tool(
+            payload, turn_steps, planner_steps, expanded
+        )
 
     SCRIPT_FAMILIES: tuple[tuple[str, re.Pattern[str]], ...] = (
         ("Cyrillic", re.compile(r"[\u0400-\u04FF]")),
@@ -553,33 +561,3 @@ class DialoguePolicy:
                     "and state the concrete action or finding directly."
                 )
         return None
-
-    @staticmethod
-    def _read_turn_steps(path: str) -> list[dict[str, Any]]:
-        try:
-            size = os.path.getsize(path)
-            with open(path, "rb") as fh:
-                if size > MAX_TAIL_BYTES:
-                    fh.seek(size - MAX_TAIL_BYTES)
-                    fh.readline()
-                lines = fh.read().decode("utf-8", errors="replace").splitlines()
-        except OSError:
-            return []
-
-        parsed: list[dict[str, Any]] = []
-        last_user_idx = -1
-        for raw in lines:
-            s = raw.strip()
-            if not s:
-                continue
-            try:
-                obj = json.loads(s)
-            except Exception:
-                continue
-            if not isinstance(obj, dict):
-                continue
-            parsed.append(obj)
-            if is_user_turn_boundary(obj):
-                last_user_idx = len(parsed) - 1
-
-        return parsed[last_user_idx + 1 :] if last_user_idx >= 0 else parsed

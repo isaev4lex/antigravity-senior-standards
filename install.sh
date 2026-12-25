@@ -124,7 +124,7 @@ hooks_cfg = {
     "senior-standards-pre-tool": {
         "PreToolUse": [
             {
-                "matcher": "read_file|run_command|write_file|edit_file|invoke_subagent|run_workflow|call_mcp_tool|mcp_chrome-bridge_local_chrome_.*|schedule|update_steps",
+                "matcher": "read_file|run_command|write_file|edit_file|invoke_subagent|run_workflow|call_mcp_tool|mcp_chrome-bridge_local_chrome_.*|schedule|update_steps|update_focus",
                 "hooks": [
                     {
                         "type": "command",

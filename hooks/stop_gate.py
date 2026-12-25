@@ -18,21 +18,15 @@ from factual_precision_policy import FactualPrecisionPolicy
 from hallucination_guard import CitationLinkVerifier
 from infra_security_policy import InfraSecurityPolicy
 from operator_autonomy_policy import OperatorAutonomyPolicy
+from progress_visibility_policy import ProgressVisibilityPolicy
 from models import (
-    has_completed_workflow_finish,
-    is_background_worker_agent,
-    resolve_tool_path,
-    unwrap_transcript_args,
+    has_completed_workflow_finish, is_background_worker_agent, resolve_tool_path, unwrap_transcript_args,
 )
 from root_cause_policy import MANDATE_TAG, RootCausePolicy
 from slash_command_router import SlashCommandAutoRouter
 from task_watchdog_policy import BackgroundTaskWatchdogPolicy
 from turn_diff_tracker import (
-    TurnDiffTracker,
-    is_project_executable_code,
-    is_project_ui_file,
-    is_safe_regular_file,
-    read_current_turn_steps,
+    TurnDiffTracker, is_project_executable_code, is_project_ui_file, is_safe_regular_file, read_current_turn_steps,
 )
 from visual_qa_verifier import VisualAndReplyVerifier
 
@@ -59,7 +53,8 @@ NON_SUBMIT_TREE_ROLE_RE = re.compile(
 )
 HUMAN_GATE_BLOCKER_RE = re.compile(
     r"\b(?:captcha|recaptcha|hcaptcha|turnstile|cloudflare|2fa|otp|verification\s+code|"
-    r"sign\s+in|log\s*in|\u043a\u0430\u043f\u0447\w*|\u0432\u043e\u0439\u0442\u0438|\u0430\u0432\u0442\u043e\u0440\u0438\u0437\w*)\b",
+    r"sign\s+in|log\s*in|\u043a\u0430\u043f\u0447\w*|\u0432\u043e\u0439\u0442\u0438|"
+    r"\u0432\u043e\u0439\u0434\w*|\u0437\u0430\u043b\u043e\u0433\u0438\u043d\w*|\u0430\u0432\u0442\u043e\u0440\u0438\u0437\w*)\b",
     re.IGNORECASE,
 )
 
@@ -124,7 +119,11 @@ class TurnCompletionGate:
             return {"decision": "allow"}
         turn_steps = read_current_turn_steps(expanded)
         if not payload.get("fullyIdle", True):
-            return BackgroundTaskWatchdogPolicy.evaluate_while_busy(payload, turn_steps) or {"decision": "allow"}
+            return (
+                BackgroundTaskWatchdogPolicy.evaluate_while_busy(payload, turn_steps)
+                or ProgressVisibilityPolicy.evaluate_while_busy(payload, turn_steps, expanded)
+                or {"decision": "allow"}
+            )
         if not turn_steps or has_completed_workflow_finish(turn_steps):
             return {"decision": "allow"}
 
@@ -259,6 +258,11 @@ class TurnCompletionGate:
             return cls._continue_preserving_reply(daemon_issue, turn_steps)
 
         human_blocked = cls._last_response_reports_human_blocker(turn_steps)
+        plan_close_issue = None if skip_verification else ProgressVisibilityPolicy.verify_plan_closed_on_stop(
+            turn_steps, raw_user_input, is_worker=is_worker, human_blocked=human_blocked
+        )
+        if plan_close_issue:
+            return cls._continue_preserving_reply(plan_close_issue, turn_steps)
         form_issue = cls._verify_chrome_form_gates(state, turn_steps, skip_verification, human_blocked)
         if form_issue is not None:
             return form_issue
