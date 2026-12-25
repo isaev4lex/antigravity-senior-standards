@@ -213,9 +213,10 @@ class AutonomousOrchestrationPolicy:
             )
         elif has_greenfield:
             critic_tail = (
-                " AND an independent Product & UX Psychology Critic (`TypeName='self', Model='inherit'`) to cold-eyes "
-                "audit 3-second comprehension, ~540-640px form proportions, responsive ergonomics, verified external "
-                "links/media, and 100% tab/modal/drawer coverage before sign-off."
+                " AND an independent Product & UX Ergonomics Critic (`TypeName='self', Model='inherit'`) to cold-eyes "
+                "audit 3-second comprehension, proportional layout & input sizing, host/browser format & capability "
+                "parity, spatial z-layer non-occlusion across concurrent active states, verified external links/media, "
+                "and 100% interactive route/overlay coverage before sign-off."
             )
         else:
             critic_tail = " before sign-off."
@@ -408,9 +409,10 @@ class AutonomousOrchestrationPolicy:
             )
             psych_clause = (
                 " AND dispatch an independent Product & Cognitive Psychology Critic (`invoke_subagent(TypeName='self', "
-                "Model='inherit', Role='Cognitive & UX Psychology Critic', ...)` to cold-eyes audit human/learning/form "
-                "psychology: zero pre-reveal answer spoilers, real active recall/generation, spaced-repetition queue "
-                "math, ~540-640px form proportions, target-language parity, and 100% tab/modal interaction coverage)"
+                "Model='inherit', Role='Cognitive & UX Psychology Critic', ...)` to cold-eyes audit multi-dimensional "
+                "product ergonomics: proportional form/workspace sizing, host/browser format & capability parity with "
+                "explicit error recovery, transient & concurrent UI lifecycle with zero z-layer occlusion, plus "
+                "active-recall/queue-math/language parity on learning flows)"
                 if has_ui_or_psych
                 else ""
             )

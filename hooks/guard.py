@@ -51,7 +51,8 @@ class GuardDispatcher:
         ("EVIDENCE-BEFORE-VERDICT GATE", "end-to-end-sink-signoff"),
         ("HIGH-STAKES FACTUAL PRECISION GATE", "high-stakes-factual-precision"),
         ("POST-COMPACTION SOURCE RE-VERIFICATION GATE", "high-stakes-factual-precision"),
-        ("LIVE PROGRESS VISIBILITY GATE", "autonomous-orchestration"),
+        ("PHANTOM ASYNC HALLUCINATION GATE", "autonomous-orchestration"),
+        ("STALLED ACTION GATE", "autonomous-orchestration"),
         ("STEP COMPLETION GATE", "autonomous-orchestration"),
     )
 

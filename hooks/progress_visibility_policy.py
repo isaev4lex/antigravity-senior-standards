@@ -1,110 +1,102 @@
-"""Always-open inline progress checklist, live focus bar, and 100% step completion policy."""
+"""Native update_steps + update_focus progress tracking and cross-turn 100% step completion policy."""
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 
-from models import GateVerdict, is_background_worker_agent, unwrap_transcript_args
+from campaign_policy import is_pause_or_readonly_prompt
+from models import (
+    GateVerdict,
+    is_background_worker_agent,
+    is_user_turn_boundary,
+    rehydrate_truncated_steps,
+    unwrap_transcript_args,
+)
+from slash_command_router import PURE_TRANSLATE_OR_EXPLAIN_RE
+from turn_diff_tracker import is_safe_regular_file
 
 FENCED_CODE_RE = re.compile(r"```[\s\S]*?```")
 INLINE_BACKTICK_RE = re.compile(r"`([^`\n]+)`")
-INLINE_CODE_OR_URL_RE = re.compile(r"`[^`\n]*`|https?://\S+")
+INLINE_CODE_OR_URL_RE = re.compile(r"`[^`\n]*`|https?://\S+|/[A-Za-z0-9._/-]*\?[A-Za-z0-9_.%&=/+-]+")
 SUDO_TOKEN_RE = re.compile(r"\bsudo\b")
+HALT_OR_CANCEL_PLAN_RE = re.compile(
+    r"(?:^[\s.!?]*(?:stop|cancel|abort|never\s*mind|\u0441\u0442\u043e\u043f|\u043e\u0442\u0431\u043e\u0439|"
+    r"\u043e\u0442\u043c\u0435\u043d\u0430|\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0441\u044c|"
+    r"\u0442\u0430\u043a[.,\s]+\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0441\u044c)[\s.!?]*$|"
+    r"\b(?:stop\s+right\s+now|cancel\s+(?:that|it|the\s+(?:task|plan))|forget\s+(?:that|it|about)|scrap\s+(?:that|it)|"
+    r"\u043e\u0442\u043c\u0435\u043d\u0438\s+(?:\u044d\u0442\u043e|\u0437\u0430\u0434\u0430\u0447\w*|\u043f\u043b\u0430\u043d)|"
+    r"\u043e\u0442\u0431\u043e\u0439\b|\u0437\u0430\u0431\u0443\u0434\u044c(?:\s+\u043f\u0440\u043e\s+\u044d\u0442\u043e|\s+\u044d\u0442\u043e)?\b))",
+    re.IGNORECASE,
+)
+ASYNC_WAKEUP_SYS_RE = re.compile(
+    r"(?:\[Message\]|\bsender=[0-9a-fA-F-]{8,}|\bTask\s+id\s+\"|finished\s+with\s+result:|"
+    r"Background\s+(?:task|command)\b|\bworkflow\s+(?:finished|completed|failed)\b)",
+    re.IGNORECASE,
+)
 IMPERATIVE_RUN_RE = re.compile(
-    r"\b(?:run|execute|paste|\u0437\u0430\u043f\u0443\u0441\u0442\u0438(?:\u0442\u0435)?|\u0432\u044b\u043f\u043e\u043b\u043d\u0438(?:\u0442\u0435)?|\u0432\u0432\u0435\u0434\u0438(?:\u0442\u0435)?)\b",
+    r"\b(?:run|execute|paste|\u0437\u0430\u043f\u0443\u0441\u0442\u0438(?:\u0442\u0435)?|"
+    r"\u0432\u044b\u043f\u043e\u043b\u043d\u0438(?:\u0442\u0435)?|\u0432\u0432\u0435\u0434\u0438(?:\u0442\u0435)?)\b",
     re.IGNORECASE,
 )
 GENERIC_ERR_PREFIX_RE = re.compile(
-    r"^\s*(?:(?:Created|Completed)\s+At:[^\n]*\n\s*)*(?:Encountered\s+error\s+in\s+(?:tool|step)\s+execution:|(?:tool\s+call\s+)?denied\s+by\s+pre-tool\s+hook\b)",
-    re.IGNORECASE,
-)
-CHECKLIST_ITEM_LINE_RE = re.compile(
-    r"^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])?[ \t]*(?:\*{1,2}|_{1,2})?(?:"
-    r"[\u2713\u2714\u2611\u2705\u25b6\u25b8\u25ba\u23f3\U0001f504\u23f8\u25cb\u25ef\u2610\u2b1c\u25fb]\ufe0f?"
-    r"|\[[ xX>\u2713\u2714\u25b6!-]\])(?:\*{1,2}|_{1,2})?[ \t]+\S",
-    re.MULTILINE,
-)
-PROGRESS_RATIO_OR_REMAINING_RE = re.compile(
-    r"(?:\b\d{1,3}\s*/\s*\d{1,3}\b"
-    r"|\b\d{1,3}\s+(?:of|\u0438\u0437|\u05de\u05ea\u05d5\u05da)\s+\d{1,3}\b"
-    r"|\b(?:remaining|left|\u043e\u0441\u0442\u0430\u043b(?:\u043e\u0441\u044c|\u0441\u044f|\u0430\u0441\u044c|\u0438\u0441\u044c)|\u05e0\u05d5\u05ea\u05e8\u05d5?)\b[^\n]{0,18}\b\d{1,3}\b"
-    r"|\b\d{1,3}\b[^\n]{0,18}\b(?:remaining|left|\u043e\u0441\u0442\u0430\u043b(?:\u043e\u0441\u044c|\u0441\u044f|\u0430\u0441\u044c|\u0438\u0441\u044c)|\u05e0\u05d5\u05ea\u05e8\u05d5?)\b)",
+    r"^\s*(?:(?:Created|Completed)\s+At:[^\n]*\n\s*)*(?:Encountered\s+error\s+in\s+(?:tool|step)\s+execution:|"
+    r"(?:tool\s+call\s+)?denied\s+by\s+pre-tool\s+hook\b)",
     re.IGNORECASE,
 )
 PRIOR_PROGRESS_DENIAL_TAGS = (
-    "STEP VISIBILITY GATE", "LIVE PROGRESS PLAN GATE", "LIVE PROGRESS REFRESH GATE", "LIVE FOCUS & PROGRESS GATE",
+    "STEP FOCUS GATE",
+    "LIVE PROGRESS PLAN GATE",
+    "LIVE FOCUS GATE",
 )
 CARD_INJECTION_TAGS = (
-    "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]", "[CARD:", "AUTO-SLASH [",
-    "[COMPACTION_MEMORY_VAULT:", "[PARENT_SESSION_MEMORY_VAULT:", "[POST_COMPACTION_GROUND_TRUTH_MANDATE]",
+    "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]",
+    "[CARD:",
+    "AUTO-SLASH [",
+    "[COMPACTION_MEMORY_VAULT:",
+    "[PARENT_SESSION_MEMORY_VAULT:",
+    "[POST_COMPACTION_GROUND_TRUTH_MANDATE]",
 )
 PASSIVE_WATCHDOG_TOOLS = frozenset({"manage_task", "schedule", "update_focus"})
 NON_WORK_TOOLS = PASSIVE_WATCHDOG_TOOLS | frozenset({"update_steps"})
 
+MAX_SESSION_PLAN_TAIL_BYTES = 2 * 1024 * 1024
 MAX_PRETOOL_PROGRESS_DENIALS_PER_TURN = 3
 MIN_MULTI_STEP_PLAN_ITEMS = 3
 UNPLANNED_VISIBLE_ROUNDS_THRESHOLD = 3
 UNPLANNED_TOTAL_ROUNDS_THRESHOLD = 7
-REFRESH_VISIBLE_ROUNDS_THRESHOLD = 4
-REFRESH_TOTAL_ROUNDS_THRESHOLD = 8
 
-STEP_VISIBILITY_REASON = (
-    "STEP VISIBILITY GATE: Antigravity collapses the native `update_steps` widget into a closed `X/Y steps` pill "
-    "(requiring a manual click) and resets the status bar to bare `Working` whenever visible prose is emitted without "
-    "`update_focus`. Retry this exact tool batch with BOTH: (1) `update_focus` called in parallel alongside "
-    "`update_steps`, AND (2) an open inline Markdown checklist directly inside your visible message text (in the "
-    "user's language, zero U+2014 em-dashes), e.g.:\n**Progress: K/N (M left)**\n- \u2713 Completed step\n"
-    "- \u25b6 **Current active step**\n- \u25cb Remaining step"
+STEP_FOCUS_REASON = (
+    "STEP FOCUS GATE: Whenever calling `update_steps` on an active multi-step plan, call `update_focus` in parallel "
+    "so Antigravity's live status bar shows the active task focus instead of bare `Working` (track progress strictly "
+    "via native `update_steps` + `update_focus` - do NOT paste duplicate Markdown progress checklists in chat text)."
 )
 PLAN_GATE_REASON = (
-    "LIVE PROGRESS PLAN GATE: You are running a multi-round or multi-subagent task without a visible step checklist, "
-    "leaving the user unable to see overall tasks or how much work remains. Retry this batch with: (1) `update_steps` "
-    "(3-8 concise steps in the user's language) + `update_focus` in parallel, AND (2) an open inline Markdown "
-    "checklist in your visible message text (`**Progress: K/N (M left)**` + `- \u2713 ...` / `- \u25b6 **...**` / `- \u25cb ...`)."
+    "LIVE PROGRESS PLAN GATE: You are running a multi-round or multi-subagent task without initializing the native "
+    "`update_steps` checklist. Retry this exact tool batch calling `update_steps` (3-8 concise steps in the user's "
+    "language) and `update_focus` in parallel (do NOT paste duplicate Markdown progress checklists in chat prose)."
 )
-REFRESH_GATE_REASON = (
-    "LIVE PROGRESS REFRESH GATE: Several tool rounds have scrolled past since your last visible checklist, pushing "
-    "task progress off-screen and resetting the bottom bar to bare `Working`. Retry this batch with: (1) `update_focus` "
-    "in parallel (and `update_steps` if a step changed), AND (2) a fresh compact open Markdown checklist "
-    "(`**Progress: K/N (M left)**` + `- \u2713 / \u25b6 / \u25cb`, plus batch item count such as `4/6 screens` when iterating "
-    "items) directly in your visible message text."
+SILENT_SUBAGENT_FOCUS_REASON = (
+    "LIVE FOCUS GATE: Never launch subagents or agent workflows in silence during an active multi-step plan. Retry "
+    "this batch with 1-2 plain status sentences stating what is being delegated plus `update_focus` in parallel "
+    "(do NOT paste duplicate Markdown progress checklists in chat prose)."
 )
-SILENT_SUBAGENT_REFRESH_REASON = (
-    "LIVE PROGRESS REFRESH GATE: Never launch subagents or agent workflows in complete silence during an active "
-    "multi-step plan. Retry this batch with visible status prose containing the open inline Markdown checklist "
-    "(`**Progress: K/N (M left)**` + `- \u2713 / \u25b6 / \u25cb`) and `update_focus` in parallel so the user sees what is "
-    "being delegated and what remains."
-)
-FOCUS_AND_PROGRESS_REASON = (
-    "LIVE FOCUS & PROGRESS GATE: Emitting consecutive visible mid-turn prose blocks with tool calls without "
-    "`update_focus` wipes Antigravity's focus label to bare `Working` and hides remaining step progress. Retry this "
-    "batch calling `update_focus` in parallel and including the compact open `Progress: K/N (M left)` Markdown "
-    "checklist (`- \u2713 / \u25b6 / \u25cb`) in your visible message."
-)
-BUSY_VISIBILITY_REASON = (
-    "SENIOR-STANDARDS LIVE PROGRESS VISIBILITY GATE: Antigravity automatically collapses the built-in 'X/Y steps' "
-    "drawer as soon as your turn pauses to wait for running subagents or background tasks, hiding the task list "
-    "behind a manual click. Output a concise status message containing the open inline Markdown checklist (localized "
-    "'Progress: K/N (M left)' header + '- \u2713 ...' done, '- \u25b6 **...**' active, '- \u25cb ...' remaining items) right now so "
-    "the user sees every task and what remains directly on screen without clicking 'X/Y steps'."
+UNFOCUSED_VISIBLE_REASON = (
+    "LIVE FOCUS GATE: Emitting consecutive visible mid-turn prose blocks with tool calls without `update_focus` "
+    "resets Antigravity's live status bar to bare `Working`. Retry this batch calling `update_focus` in parallel "
+    "(do NOT paste duplicate Markdown progress checklists in chat prose)."
 )
 STEP_COMPLETION_REASON = (
-    "SENIOR-STANDARDS STEP COMPLETION GATE: Your active update_steps checklist still has unfinished steps "
-    "('in_progress' or 'pending') while you are ending the turn. Either complete the remaining steps now or call "
-    "update_steps marking every finished step 'done' (100% green) before emitting your complete final reply."
+    "SENIOR-STANDARDS STEP COMPLETION GATE: Your native `update_steps` checklist still has unfinished steps "
+    "('in_progress' or 'pending') while you are ending the turn idle (`0` running tools/subagents). Complete the "
+    "remaining work with real tool calls now, then call `update_steps` marking every finished step 'done' before "
+    "emitting your complete final reply."
 )
 
 
 class ProgressVisibilityPolicy:
-    """Keeps checklists open in chat prose, focus active on the status bar, and plans closed on Stop."""
-
-    @staticmethod
-    def has_inline_open_checklist(text: str) -> bool:
-        if not text:
-            return False
-        prose = FENCED_CODE_RE.sub(" ", text)
-        return len(CHECKLIST_ITEM_LINE_RE.findall(prose)) >= 2 and bool(PROGRESS_RATIO_OR_REMAINING_RE.search(prose))
+    """Enforces native update_steps + update_focus tracking and cross-turn 100% step completion."""
 
     @staticmethod
     def parse_steps_state(args: dict[str, Any]) -> list[dict[str, Any]] | None:
@@ -138,7 +130,11 @@ class ProgressVisibilityPolicy:
 
     @classmethod
     def evaluate_pre_tool(
-        cls, payload: dict[str, Any], turn_steps: list[dict[str, Any]], planner_steps: list[dict[str, Any]], transcript_path: str
+        cls,
+        payload: dict[str, Any],
+        turn_steps: list[dict[str, Any]],
+        planner_steps: list[dict[str, Any]],
+        transcript_path: str,
     ) -> GateVerdict:
         if not turn_steps or not planner_steps:
             return GateVerdict(True)
@@ -152,7 +148,9 @@ class ProgressVisibilityPolicy:
             return GateVerdict(True)
 
         latest_idx = next((i for i in range(len(turn_steps) - 1, -1, -1) if turn_steps[i] is latest), -1)
-        if latest_idx >= 0 and len(cls._collect_batch_generics(turn_steps, latest_idx, len(latest_tools))) >= len(latest_tools):
+        if latest_idx >= 0 and len(cls._collect_batch_generics(turn_steps, latest_idx, len(latest_tools))) >= len(
+            latest_tools
+        ):
             return GateVerdict(True)
 
         total_denials, prev_was_denial = cls._inspect_prior_progress_denials(turn_steps, latest)
@@ -160,85 +158,56 @@ class ProgressVisibilityPolicy:
             return GateVerdict(True)
 
         latest_text = str(latest.get("content") or "").strip()
-        has_latest_checklist = cls.has_inline_open_checklist(latest_text)
         has_latest_focus = "update_focus" in latest_names
         if "update_steps" in latest_names:
-            return cls._evaluate_active_update_steps(latest_tools, has_latest_checklist, has_latest_focus)
+            return cls._evaluate_active_update_steps(latest_tools, has_latest_focus)
 
-        hist = cls._scan_completed_history(turn_steps, latest)
+        prior_total, prior_rem = cls._recover_prior_session_plan(transcript_path)
+        hist = cls._scan_completed_history(turn_steps, latest, prior_total=prior_total, prior_rem=prior_rem)
         latest_subagents = cls._count_subagent_calls(latest_tools)
         if not hist["has_active_plan"]:
-            unplanned_multi = not hist["ever_had_checklist"] and (
+            unplanned_multi = not hist["ever_had_plan"] and (
                 hist["subagent_calls"] + latest_subagents >= 2
                 or (hist["visible_rounds"] >= UNPLANNED_VISIBLE_ROUNDS_THRESHOLD and bool(latest_text))
                 or hist["completed_rounds"] >= UNPLANNED_TOTAL_ROUNDS_THRESHOLD
             )
-            return GateVerdict(False, PLAN_GATE_REASON) if (unplanned_multi and not has_latest_checklist) else GateVerdict(True)
+            return GateVerdict(False, PLAN_GATE_REASON) if unplanned_multi else GateVerdict(True)
 
-        if latest_subagents >= 1 and not latest_text:
-            return GateVerdict(False, SILENT_SUBAGENT_REFRESH_REASON)
+        if latest_subagents >= 1 and (not latest_text or not has_latest_focus):
+            return GateVerdict(False, SILENT_SUBAGENT_FOCUS_REASON)
 
-        needs_refresh = (
-            (hist["vis_since_checklist"] >= REFRESH_VISIBLE_ROUNDS_THRESHOLD and bool(latest_text))
-            or hist["rounds_since_checklist"] >= REFRESH_TOTAL_ROUNDS_THRESHOLD
-        )
-        if needs_refresh and (not has_latest_checklist or not has_latest_focus):
-            return GateVerdict(False, REFRESH_GATE_REASON)
-
-        if bool(latest_text) and not has_latest_focus and hist["consecutive_unfocused_visible"] >= 1 and not has_latest_checklist:
-            return GateVerdict(False, FOCUS_AND_PROGRESS_REASON)
+        if bool(latest_text) and not has_latest_focus and hist["consecutive_unfocused_visible"] >= 1:
+            return GateVerdict(False, UNFOCUSED_VISIBLE_REASON)
         return GateVerdict(True)
 
     @classmethod
-    def evaluate_while_busy(
-        cls, payload: dict[str, Any], turn_steps: list[dict[str, Any]], transcript_path: str
-    ) -> dict[str, str] | None:
-        if int(payload.get("executionNum") or 0) >= 2 or not turn_steps:
+    def verify_plan_closed_on_stop(
+        cls,
+        turn_steps: list[dict[str, Any]],
+        raw_user_input: str,
+        *,
+        is_worker: bool = False,
+        human_blocked: bool = False,
+        transcript_path: str = "",
+    ) -> str | None:
+        if is_worker or human_blocked or not turn_steps:
             return None
-        if is_background_worker_agent(str(payload.get("lastUserInput") or ""), transcript_path):
+        if raw_user_input and (
+            is_pause_or_readonly_prompt(raw_user_input)
+            or PURE_TRANSLATE_OR_EXPLAIN_RE.search(raw_user_input)
+            or cls._is_readonly_user_opt_in(raw_user_input)
+        ):
             return None
 
         segment_steps = turn_steps[cls._latest_wakeup_segment_start(turn_steps) :]
         if any(
-            s.get("type") == "SYSTEM_MESSAGE" and "LIVE PROGRESS VISIBILITY GATE" in str(s.get("content") or "")
+            s.get("type") == "SYSTEM_MESSAGE" and "STEP COMPLETION GATE" in str(s.get("content") or "")
             for s in segment_steps
         ):
             return None
 
-        hist = cls._scan_completed_history(turn_steps, exclude_step=None)
-        if not (hist["has_active_plan"] or hist["subagent_calls"] >= 1 or hist["completed_rounds"] >= MIN_MULTI_STEP_PLAN_ITEMS):
-            return None
-
-        seg_planners = [s for s in segment_steps if s.get("type") == "PLANNER_RESPONSE"]
-        if not seg_planners:
-            return None
-        last_text = str(seg_planners[-1].get("content") or "").strip()
-        if cls.has_inline_open_checklist(last_text):
-            return None
-
-        if not last_text:
-            seg_last_vis = cls._last_non_empty_planner_text(seg_planners)
-            if seg_last_vis and cls.has_inline_open_checklist(seg_last_vis):
-                return None
-            if not seg_last_vis and not any(s.get("tool_calls") for s in seg_planners):
-                if cls.has_inline_open_checklist(cls._last_non_empty_planner_text(turn_steps)):
-                    return None
-        return {"decision": "continue", "reason": BUSY_VISIBILITY_REASON}
-
-    @classmethod
-    def verify_plan_closed_on_stop(
-        cls, turn_steps: list[dict[str, Any]], raw_user_input: str, *, is_worker: bool = False, human_blocked: bool = False
-    ) -> str | None:
-        del raw_user_input
-        if is_worker or human_blocked or not turn_steps:
-            return None
-        if any(
-            s.get("type") == "SYSTEM_MESSAGE" and "STEP COMPLETION GATE" in str(s.get("content") or "")
-            for s in turn_steps
-        ):
-            return None
-
         latest_total = latest_remaining = 0
+        saw_turn_steps_update = False
         asked_question_tool = False
         final_planner_text = ""
         for idx, step in enumerate(turn_steps):
@@ -260,9 +229,13 @@ class ProgressVisibilityPolicy:
                 if str(tc.get("name") or "") == "update_steps":
                     steps = cls.parse_steps_state(unwrap_transcript_args(tc.get("args")))
                     if steps is not None:
+                        saw_turn_steps_update = True
                         latest_total, _done, latest_remaining = cls.step_counts(steps)
                         if latest_remaining > 0 and "ask_question" not in eff_names:
                             asked_question_tool = False
+
+        if not saw_turn_steps_update and transcript_path:
+            latest_total, latest_remaining = cls._recover_prior_session_plan(transcript_path)
 
         if latest_total < MIN_MULTI_STEP_PLAN_ITEMS or latest_remaining <= 0:
             return None
@@ -270,14 +243,69 @@ class ProgressVisibilityPolicy:
             return None
         return STEP_COMPLETION_REASON
 
-    @staticmethod
-    def _last_non_empty_planner_text(steps: list[dict[str, Any]]) -> str:
-        for step in reversed(steps):
-            if step.get("type") == "PLANNER_RESPONSE":
-                text = str(step.get("content") or "").strip()
-                if text:
-                    return text
-        return ""
+    @classmethod
+    def _recover_prior_session_plan(cls, transcript_path: str) -> tuple[int, int]:
+        if not transcript_path:
+            return (0, 0)
+        expanded = os.path.expanduser(transcript_path)
+        if not is_safe_regular_file(expanded):
+            return (0, 0)
+        try:
+            size = os.path.getsize(expanded)
+            with open(expanded, "rb") as fh:
+                if size > MAX_SESSION_PLAN_TAIL_BYTES:
+                    fh.seek(size - MAX_SESSION_PLAN_TAIL_BYTES)
+                    fh.readline()
+                raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return (0, 0)
+
+        steps: list[dict[str, Any]] = []
+        last_cp_idx = -1
+        for raw in raw_lines:
+            s = raw.strip()
+            if not s:
+                continue
+            try:
+                obj = json.loads(s)
+            except Exception:
+                continue
+            if isinstance(obj, dict):
+                steps.append(obj)
+                if obj.get("type") == "CHECKPOINT":
+                    last_cp_idx = len(steps) - 1
+
+        active = steps[last_cp_idx + 1 :] if last_cp_idx >= 0 else steps
+        last_user_idx = -1
+        for idx, step in enumerate(active):
+            if is_user_turn_boundary(step):
+                last_user_idx = idx
+        if last_user_idx <= 0:
+            return (0, 0)
+
+        prior_steps = rehydrate_truncated_steps(
+            active[:last_user_idx], expanded, needed_fields=("tool_calls",)
+        )
+        latest_total = latest_remaining = 0
+        for idx, step in enumerate(prior_steps):
+            if is_user_turn_boundary(step):
+                u_txt = str(step.get("content") or "")
+                m_req = re.search(r"<USER_REQUEST>([\s\S]*?)</USER_REQUEST>", u_txt)
+                clean_u = (m_req.group(1) if m_req else u_txt).strip()
+                if clean_u and HALT_OR_CANCEL_PLAN_RE.search(clean_u):
+                    latest_total = latest_remaining = 0
+                continue
+            if step.get("type") != "PLANNER_RESPONSE":
+                continue
+            tcs = [tc for tc in (step.get("tool_calls") or []) if isinstance(tc, dict)]
+            if not tcs:
+                continue
+            for tc in cls._effective_completed_tools(prior_steps, idx, tcs):
+                if str(tc.get("name") or "") == "update_steps":
+                    parsed = cls.parse_steps_state(unwrap_transcript_args(tc.get("args")))
+                    if parsed is not None:
+                        latest_total, _done, latest_remaining = cls.step_counts(parsed)
+        return (latest_total, latest_remaining)
 
     @classmethod
     def _is_pausing_for_user(cls, text: str) -> bool:
@@ -302,12 +330,10 @@ class ProgressVisibilityPolicy:
             return False
         last_para = re.split(r"\n\s*\n", prose)[-1]
         tail = prose[-360:]
-        return "?" in last_para or "?" in tail or "\uff1f" in last_para or "\uff1f" in tail
+        return "?" in last_para or "?" in tail or chr(0xFF1F) in last_para or chr(0xFF1F) in tail
 
     @classmethod
-    def _evaluate_active_update_steps(
-        cls, latest_tools: list[dict[str, Any]], has_latest_checklist: bool, has_latest_focus: bool
-    ) -> GateVerdict:
+    def _evaluate_active_update_steps(cls, latest_tools: list[dict[str, Any]], has_latest_focus: bool) -> GateVerdict:
         active_total = active_remaining = 0
         for tc in latest_tools:
             if str(tc.get("name") or "") != "update_steps":
@@ -318,26 +344,27 @@ class ProgressVisibilityPolicy:
                 break
         if active_total < MIN_MULTI_STEP_PLAN_ITEMS or active_remaining == 0:
             return GateVerdict(True)
-        return GateVerdict(True) if (has_latest_checklist and has_latest_focus) else GateVerdict(False, STEP_VISIBILITY_REASON)
+        return GateVerdict(True) if has_latest_focus else GateVerdict(False, STEP_FOCUS_REASON)
 
     @classmethod
     def _scan_completed_history(
-        cls, turn_steps: list[dict[str, Any]], exclude_step: dict[str, Any] | None
+        cls,
+        turn_steps: list[dict[str, Any]],
+        exclude_step: dict[str, Any] | None,
+        *,
+        prior_total: int = 0,
+        prior_rem: int = 0,
     ) -> dict[str, Any]:
-        completed_rounds = visible_rounds = vis_since_checklist = rounds_since_checklist = 0
-        consecutive_unfocused_visible = subagent_calls = 0
-        ever_had_checklist = has_active_plan = False
+        completed_rounds = visible_rounds = consecutive_unfocused_visible = subagent_calls = 0
+        has_active_plan = prior_total >= MIN_MULTI_STEP_PLAN_ITEMS and prior_rem > 0
+        ever_had_plan = has_active_plan
 
         for idx, step in enumerate(turn_steps):
             if step is exclude_step or step.get("type") != "PLANNER_RESPONSE":
                 continue
             text = str(step.get("content") or "").strip()
-            has_cl = cls.has_inline_open_checklist(text)
             tcs = [tc for tc in (step.get("tool_calls") or []) if isinstance(tc, dict)]
             if not tcs:
-                if has_cl:
-                    ever_had_checklist = True
-                    vis_since_checklist = rounds_since_checklist = 0
                 continue
             effective_tcs = cls._effective_completed_tools(turn_steps, idx, tcs)
             if not effective_tcs:
@@ -345,9 +372,6 @@ class ProgressVisibilityPolicy:
 
             eff_names = {str(tc.get("name") or "") for tc in effective_tcs}
             if eff_names.issubset(PASSIVE_WATCHDOG_TOOLS):
-                if has_cl:
-                    ever_had_checklist = True
-                    vis_since_checklist = rounds_since_checklist = 0
                 if "update_focus" in eff_names:
                     consecutive_unfocused_visible = 0
                 continue
@@ -359,24 +383,23 @@ class ProgressVisibilityPolicy:
                     steps = cls.parse_steps_state(unwrap_transcript_args(tc.get("args")))
                     if steps is not None:
                         total, _done, rem = cls.step_counts(steps)
-                        has_active_plan = (rem > 0) if total >= MIN_MULTI_STEP_PLAN_ITEMS else False
+                        if total >= MIN_MULTI_STEP_PLAN_ITEMS:
+                            ever_had_plan = True
+                            has_active_plan = rem > 0
+                        else:
+                            has_active_plan = False
 
-            if has_cl:
-                ever_had_checklist = True
-                vis_since_checklist = rounds_since_checklist = 0
-            else:
-                rounds_since_checklist += 1
-                if text:
-                    vis_since_checklist += 1
             if text:
                 visible_rounds += 1
                 consecutive_unfocused_visible = 0 if "update_focus" in eff_names else consecutive_unfocused_visible + 1
 
         return {
-            "completed_rounds": completed_rounds, "visible_rounds": visible_rounds,
-            "vis_since_checklist": vis_since_checklist, "rounds_since_checklist": rounds_since_checklist,
-            "consecutive_unfocused_visible": consecutive_unfocused_visible, "ever_had_checklist": ever_had_checklist,
-            "has_active_plan": has_active_plan, "subagent_calls": subagent_calls,
+            "completed_rounds": completed_rounds,
+            "visible_rounds": visible_rounds,
+            "consecutive_unfocused_visible": consecutive_unfocused_visible,
+            "ever_had_plan": ever_had_plan,
+            "has_active_plan": has_active_plan,
+            "subagent_calls": subagent_calls,
         }
 
     @staticmethod
@@ -412,7 +435,9 @@ class ProgressVisibilityPolicy:
         return bool(GENERIC_ERR_PREFIX_RE.match(str(generic_step.get("content") or "")))
 
     @classmethod
-    def _effective_completed_tools(cls, turn_steps: list[dict[str, Any]], planner_idx: int, tcs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _effective_completed_tools(
+        cls, turn_steps: list[dict[str, Any]], planner_idx: int, tcs: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         generics = cls._collect_batch_generics(turn_steps, planner_idx, len(tcs))
         if not generics:
             return tcs
@@ -421,10 +446,16 @@ class ProgressVisibilityPolicy:
         return [tc for pos, tc in enumerate(tcs) if pos >= len(generics) or not cls._is_generic_tool_error(generics[pos])]
 
     @classmethod
-    def _inspect_prior_progress_denials(cls, turn_steps: list[dict[str, Any]], latest_planner: dict[str, Any]) -> tuple[int, bool]:
+    def _inspect_prior_progress_denials(
+        cls, turn_steps: list[dict[str, Any]], latest_planner: dict[str, Any]
+    ) -> tuple[int, bool]:
         denial_planners = 0
         prev_was_denial = False
-        prior_tool_planners = [(i, s) for i, s in enumerate(turn_steps) if s.get("type") == "PLANNER_RESPONSE" and s.get("tool_calls") and s is not latest_planner]
+        prior_tool_planners = [
+            (i, s)
+            for i, s in enumerate(turn_steps)
+            if s.get("type") == "PLANNER_RESPONSE" and s.get("tool_calls") and s is not latest_planner
+        ]
         for pos, (p_idx, _p_step) in enumerate(prior_tool_planners):
             hit = False
             probe = p_idx + 1
@@ -442,13 +473,24 @@ class ProgressVisibilityPolicy:
         return (denial_planners, prev_was_denial)
 
     @staticmethod
+    def _is_readonly_user_opt_in(raw_user_input: str) -> bool:
+        from dialogue_policy import DialoguePolicy
+
+        return bool(DialoguePolicy.READ_ONLY_OR_PLAN_OPT_IN_RE.search(raw_user_input))
+
+    @staticmethod
     def _latest_wakeup_segment_start(turn_steps: list[dict[str, Any]]) -> int:
         seg_start = 0
         for idx, step in enumerate(turn_steps):
             if step.get("type") != "SYSTEM_MESSAGE":
                 continue
             content = str(step.get("content") or "")
-            if any(tag in content for tag in CARD_INJECTION_TAGS) or "Stop hook blocked termination:" in content or "SENIOR-STANDARDS" in content:
+            if (
+                any(tag in content for tag in CARD_INJECTION_TAGS)
+                or "Stop hook blocked termination:" in content
+                or "SENIOR-STANDARDS" in content
+            ):
                 continue
-            seg_start = idx + 1
+            if ASYNC_WAKEUP_SYS_RE.search(content):
+                seg_start = idx + 1
         return seg_start

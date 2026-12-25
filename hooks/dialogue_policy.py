@@ -38,13 +38,14 @@ RUN_INSTRUCTION_RE = re.compile(
     re.IGNORECASE,
 )
 DISRUPTIVE_USER_CMD_RE = re.compile(
-    r"(?:--restart(?:-[a-z0-9_-]+|\b)|\b(?:killall|pkill|reboot|shutdown)\b|"
+    r"(?:--restart(?:-[a-z0-9_-]+|\b)|\b(?:killall|pkill)\b|"
+    r"(?:^|[;&|]\s*|\bsudo\s+)(?:reboot|shutdown)\b|"
     r"\bosascript\b[^\n]*\bquit\b|"
     r"\b(?:brew\s+services|systemctl|service)\s+(?:restart|stop)\b|"
     r"\bdocker(?:\s+compose|-compose)\s+(?:down|restart)\b|"
     r"\blaunchctl\s+(?:load|bootstrap|bootout|unload|kickstart)\b|"
     r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f\b)",
-    re.IGNORECASE,
+    re.IGNORECASE | re.MULTILINE,
 )
 WARNING_PROSE_RE = re.compile(
     r"(?:\b(?:restart|reboot|close|quit|kill|stop|drop|delete|wipe|reset|warning|caution|convenient|disrupt)\w*|"

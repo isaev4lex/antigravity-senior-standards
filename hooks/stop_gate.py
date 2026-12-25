@@ -119,11 +119,7 @@ class TurnCompletionGate:
             return {"decision": "allow"}
         turn_steps = read_current_turn_steps(expanded)
         if not payload.get("fullyIdle", True):
-            return (
-                BackgroundTaskWatchdogPolicy.evaluate_while_busy(payload, turn_steps)
-                or ProgressVisibilityPolicy.evaluate_while_busy(payload, turn_steps, expanded)
-                or {"decision": "allow"}
-            )
+            return BackgroundTaskWatchdogPolicy.evaluate_while_busy(payload, turn_steps) or {"decision": "allow"}
         if not turn_steps or has_completed_workflow_finish(turn_steps):
             return {"decision": "allow"}
 
@@ -259,7 +255,7 @@ class TurnCompletionGate:
 
         human_blocked = cls._last_response_reports_human_blocker(turn_steps)
         plan_close_issue = None if skip_verification else ProgressVisibilityPolicy.verify_plan_closed_on_stop(
-            turn_steps, raw_user_input, is_worker=is_worker, human_blocked=human_blocked
+            turn_steps, raw_user_input, is_worker=is_worker, human_blocked=human_blocked, transcript_path=transcript_path
         )
         if plan_close_issue:
             return cls._continue_preserving_reply(plan_close_issue, turn_steps)

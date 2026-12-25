@@ -185,7 +185,7 @@ class FileAuthoringPolicy:
         if runtime_verdict is not None:
             return runtime_verdict
 
-        if not is_test and "heic-exempt" not in authored_text:
+        if not is_test and "heic-exempt" not in authored_text and "format-parity-exempt" not in authored_text:
             parity_issue = cls._find_narrow_media_whitelist(ext, authored_text)
             if parity_issue:
                 return GateVerdict(False, parity_issue)
@@ -380,22 +380,24 @@ class FileAuthoringPolicy:
                 if "png" in attr and ("jpg" in attr or "jpeg" in attr):
                     if "image/*" not in attr and "heic" not in attr:
                         return (
-                            "ECOSYSTEM PARITY GATE: Narrow <input accept=...> lists PNG/JPEG while "
-                            "excluding iPhone/macOS '.heic'/'.heif' (or 'image/*'). Accept HEIC/HEIF/AVIF "
-                            "AND transcode '.heic'/'.heif' previews client-side (WASM/heic2any) or via a "
-                            "preview-transcode endpoint with onerror toast handling (never feed raw HEIC "
-                            "blob: URLs directly into <img>/cropper in Chromium/Firefox)."
+                            "ECOSYSTEM PARITY GATE: Narrow <input accept=...> restricts uploads to "
+                            "PNG/JPEG while excluding native mobile/desktop formats (such as HEIC/HEIF/AVIF "
+                            "or broad 'image/*'). Reason across the full user device & browser ecosystem: "
+                            "accept all real-world user formats, sniff container magic bytes, normalize "
+                            "non-universal formats before binding browser previews, and surface explicit "
+                            "onerror human feedback instead of silent broken previews."
                         )
         if ext in MODULAR_SOURCE_EXTENSIONS:
             for match in NARROW_MEDIA_WHITELIST_RE.finditer(text):
                 body = match.group(1).lower()
                 if ".png" in body and (".jpg" in body or ".jpeg" in body) and "heic" not in body:
                     return (
-                        "ECOSYSTEM PARITY GATE: Narrow hardcoded media/attachment extension whitelist "
-                        "lists PNG/JPEG while omitting iPhone/macOS '.heic'/'.heif'. Classify dynamically "
-                        "(ISO-BMFF ftyp magic bytes + MIME) across the full real-world media class, "
-                        "transcode client previews + server storage (pillow-heif / ffmpeg +faststart), "
-                        "and emit explicit onerror toasts instead of silent broken tiles."
+                        "ECOSYSTEM PARITY GATE: Narrow hardcoded media extension whitelist "
+                        "restricts inputs to PNG/JPEG while omitting native mobile/desktop containers "
+                        "(e.g. HEIC/HEIF/AVIF). Classify inputs across the full equivalence class of "
+                        "user device formats via content magic bytes + MIME, normalize non-universal "
+                        "formats for browser preview & storage compatibility, and return actionable "
+                        "human error feedback instead of silent broken states."
                     )
         return None
 
