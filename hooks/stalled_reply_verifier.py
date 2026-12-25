@@ -11,6 +11,7 @@ from slash_command_router import PURE_TRANSLATE_OR_EXPLAIN_RE
 MAX_STALLED_PREAMBLE_CHARS = 1400
 FENCED_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
 MULTIWORD_INLINE_CODE_RE = re.compile(r"`[^`\n]*\s[^`\n]*`")
+QUOTED_CITATION_RE = re.compile(r'"[^"\n]{6,}"|\u00ab[^\u00bb\n]{6,}\u00bb')
 PROSE_BULLET_LINE_RE = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+.*$", re.MULTILINE)
 
 BG_TASK_START_ID_RE = re.compile(
@@ -233,7 +234,9 @@ class StalledReplyVerifier:
         turn_steps: list[dict[str, Any]],
         final_text: str,
     ) -> str | None:
-        no_fenced = MULTIWORD_INLINE_CODE_RE.sub(" ", FENCED_CODE_BLOCK_RE.sub(" ", final_text))
+        no_fenced = QUOTED_CITATION_RE.sub(
+            " ", MULTIWORD_INLINE_CODE_RE.sub(" ", FENCED_CODE_BLOCK_RE.sub(" ", final_text))
+        )
         phantom_surface = re.sub(r"[*_`]+", "", no_fenced).strip()
         if not phantom_surface:
             return None

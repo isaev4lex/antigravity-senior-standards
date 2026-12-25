@@ -3057,6 +3057,7 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                 "\u0412 \u044d\u0442\u043e\u043c \u0441\u0435\u0440\u0432\u0438\u0441\u0435 \u0444\u043e\u043d\u043e\u0432\u0430\u044f \u0437\u0430\u0434\u0430\u0447\u0430 \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442 \u0447\u0435\u0440\u0435\u0437 Celery. \u0412\u0441\u0435 \u0441\u0430\u0431\u0430\u0433\u0435\u043d\u0442\u044b \u0440\u0430\u0431\u043e\u0442\u0430\u043b\u0438 \u043f\u0430\u0440\u0430\u043b\u043b\u0435\u043b\u044c\u043d\u043e. \u0421\u0435\u0440\u0432\u0438\u0441 \u0433\u043e\u0442\u043e\u0432 \u043a CI/CD \u0438 \u0434\u0435\u043f\u043b\u043e\u044e.",
                 "Fixed the bug where the request hung waiting for worker threads. Running all 59 unit tests takes 1.9s.",
                 "Logs:\n```text\nINFO main waiting for subagent pool shutdown\n```\nVerified clean.",
+                'Gate blocks quoted examples like "\u0436\u0434\u0443 \u043e\u0442\u0432\u0435\u0442\u0430 \u043e\u0442 \u0430\u0443\u0434\u0438\u0442\u043e\u0440\u0430 / \u0441\u0430\u0431\u0430\u0433\u0435\u043d\u0442\u0430" when unquoted, while allowing quoted citations.',
             )):
                 tx_clean = write_tx(f"clean_{clean_idx}.jsonl", [
                     user_en,
