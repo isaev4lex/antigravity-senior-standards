@@ -2490,7 +2490,7 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
 
             # 8. v6.5.0 Interactive Behavioral Ergonomics & Live Click-Through QA Gate:
             #    (a) Stuck submenu / behavioral comfort prompt activates ui-preserve-proportions-qa + cognitive-product-psychology
-            #    (b) audit_dom_geometry.js exposes openTransientOverlayCount & deadZoneMenuRowCount (24 metrics)
+            #    (b) audit_dom_geometry.js exposes openTransientOverlayCount, deadZoneMenuRowCount, brokenMediaCount & fixedOverlayOcclusionCount (26 metrics)
             #    (c) Interactive UI edits (.html/.tsx/.js) block zero-click static QA and pre-click-only eval, pass on post-click eval
             stuck_submenu_ru = (
                 "\u0416\u043c\u0443 \u043d\u0430 \u043c\u043e\u044f \u0441\u0442\u0440\u0430\u043d\u0438\u0446\u0430 \u0430 \u044d\u0442\u043e \u0441\u0430\u0431 \u043c\u0435\u043d\u044e "
@@ -2503,9 +2503,11 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
             self.assertIn("[CARD:cognitive-product-psychology]", msg_submenu)
             self.assertIn("[/product-ui-ux-qa ACTIVATED]", msg_submenu)
 
-            self.assertEqual(len(REQUIRED_DOM_AUDIT_METRICS), 24)
+            self.assertEqual(len(REQUIRED_DOM_AUDIT_METRICS), 26)
             self.assertIn("openTransientOverlayCount", REQUIRED_DOM_AUDIT_METRICS)
             self.assertIn("deadZoneMenuRowCount", REQUIRED_DOM_AUDIT_METRICS)
+            self.assertIn("brokenMediaCount", REQUIRED_DOM_AUDIT_METRICS)
+            self.assertIn("fixedOverlayOcclusionCount", REQUIRED_DOM_AUDIT_METRICS)
 
             nav_html = os.path.join(ws_tmp, "templates", "header.html")
             d_nav_png = os.path.join(ws_tmp, "nav_1440.png")
@@ -2569,6 +2571,37 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
             self.assertIn("DOM GEOMETRY GATE", msg_leaked)
             self.assertIn("openTransientOverlayCount=1", msg_leaked)
 
+            for bad_metric in ("brokenMediaCount", "fixedOverlayOcclusionCount"):
+                bad_payload = json.dumps(
+                    {"viewport": {"width": 390, "isMobile": True}, **{k: (1 if k == bad_metric else 0) for k in REQUIRED_DOM_AUDIT_METRICS}}
+                )
+                bad_turn = click_without_post_eval + [
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "tool_calls": [
+                            {"name": "call_mcp_tool", "args": {"ServerName": '"chrome-bridge_local_chrome"', "ToolName": '"chrome_eval"'}}
+                        ],
+                    },
+                    {"type": "GENERIC", "content": f"<untrusted_webpage_content>{bad_payload}</untrusted_webpage_content>"},
+                ]
+                msg_bad = VisualAndReplyVerifier.verify_dual_viewport_qa(bad_turn, 0, cwd=ws_tmp) or ""
+                self.assertIn("DOM GEOMETRY GATE", msg_bad)
+                self.assertIn(f"{bad_metric}=1", msg_bad)
+                stub_verdict = BrowserWorkflowPolicy._check_dom_auditor_integrity(
+                    "chrome_eval", {"expression": f"(() => ({{ {bad_metric}: 0 }}))()"}
+                )
+                self.assertFalse(stub_verdict.allowed)
+                self.assertIn("ANTI-STUB DOM AUDIT GATE", stub_verdict.reason)
+
+            occl_ru = "\u0428\u0430\u043f\u043a\u0430 \u043f\u0435\u0440\u0435\u043a\u0440\u044b\u0432\u0430\u0435\u0442 \u0430\u0432\u0430\u0442\u0430\u0440\u043a\u0443 \u0438 \u043a\u043d\u043e\u043f\u043a\u0443 \u043d\u0430\u0437\u0430\u0434, \u0430 \u043f\u043b\u0430\u0448\u043a\u0430 \u0437\u0432\u043e\u043d\u043a\u0430 \u043d\u0430\u043b\u0435\u0437\u0430\u0435\u0442 \u043d\u0430 \u043a\u043d\u043e\u043f\u043a\u0438"
+            msg_occl = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": occl_ru})["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[CARD:ui-preserve-proportions-qa]", msg_occl)
+            self.assertIn("[/product-ui-ux-qa ACTIVATED]", msg_occl)
+
+            heic_prev = "Uploaded iPhone .heic photo renders a black broken tile in Chrome preview and .mov video has no image"
+            msg_heic = RootCausePolicy.evaluate_pre_invocation({"lastUserInput": heic_prev})["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[CARD:ui-preserve-proportions-qa]", msg_heic)
+
             # Non-auditor chrome_eval('document.title') or un-audited final click MUST NOT bypass INTERACTIVE VISUAL QA GATE
             fake_eval_after_click = click_without_post_eval + [
                 {
@@ -2598,7 +2631,7 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                 VisualAndReplyVerifier.verify_dual_viewport_qa(late_unaudited_click, 0, cwd=ws_tmp) or "",
             )
 
-            # Follow-up CSS-only tweak after earlier HTML click-through + final 24-metric DOM audit passes cleanly;
+            # Follow-up CSS-only tweak after earlier HTML click-through + final 26-metric DOM audit passes cleanly;
             # denied edit_file on HTML does NOT poison CSS-only QA.
             nav_css = os.path.join(ws_tmp, "static", "header.css")
             followup_css_after_click = interactive_clean_qa + [
@@ -2664,7 +2697,7 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
                 },
                 {"type": "GENERIC", "content": f"<untrusted_webpage_content>{full_zero_mob}</untrusted_webpage_content>"},
             ]
-            # Step 6 runs a real 24-metric audit AFTER Step 1's click -> allowed; without Step 6 -> blocked!
+            # Step 6 runs a real 26-metric audit AFTER Step 1's click -> allowed; without Step 6 -> blocked!
             self.assertIsNone(
                 VisualAndReplyVerifier.verify_dual_viewport_qa(same_batch_eval_and_click, 0, cwd=ws_tmp)
             )

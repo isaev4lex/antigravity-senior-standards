@@ -30,30 +30,14 @@ INTERACTIVE_CHROME_TOOLS = frozenset(
 )
 REQUIRED_DOM_AUDIT_METRICS = frozenset(
     {
-        "pageHorizontalOverflowPx",
-        "nativeSelectCount",
-        "clippedCount",
-        "offViewportCount",
-        "tinyTargetCount",
-        "asymmetricInsetCount",
-        "offCenterHeaderCount",
-        "orphanedSignOutCount",
-        "unhighlightedTabGroupCount",
-        "wrappedSegmentedControlCount",
-        "iosZoomInputCount",
-        "unadaptedWideTableCount",
-        "rawListTextareaCount",
-        "enumLeakCount",
-        "unexplainedKpiCardCount",
-        "squeezedWorkspaceCount",
-        "desktopMobilePromptLeakCount",
-        "orphanedButtonRowCount",
-        "oversizedFormControlCount",
-        "oversizedActionButtonCount",
-        "divorcedLabelHintCount",
-        "openTransientOverlayCount",
-        "deadZoneMenuRowCount",
-        "failedFontCount",
+        "pageHorizontalOverflowPx", "nativeSelectCount", "clippedCount", "offViewportCount",
+        "tinyTargetCount", "asymmetricInsetCount", "offCenterHeaderCount", "orphanedSignOutCount",
+        "unhighlightedTabGroupCount", "wrappedSegmentedControlCount", "iosZoomInputCount",
+        "unadaptedWideTableCount", "rawListTextareaCount", "enumLeakCount", "unexplainedKpiCardCount",
+        "squeezedWorkspaceCount", "desktopMobilePromptLeakCount", "orphanedButtonRowCount",
+        "oversizedFormControlCount", "oversizedActionButtonCount", "divorcedLabelHintCount",
+        "openTransientOverlayCount", "deadZoneMenuRowCount", "brokenMediaCount",
+        "fixedOverlayOcclusionCount", "failedFontCount",
     }
 )
 GEOMETRY_DEFECT_KV_RE = re.compile(
@@ -236,9 +220,10 @@ class VisualAndReplyVerifier:
             f"SENIOR-STANDARDS VISUAL QA GATE: You modified UI file '{edited_ui_file}' without actually reading "
             f"rendered 1440px + 390px screenshots via read_file AFTER your final UI edit. {tool_hint}. Critically "
             "audit human interaction comfort (transient dropdowns/submenus/popovers auto-closing on link click, "
-            "SPA/HTMX route transitions, Escape & outside click; full-row hit targets), form & layout psychology "
-            "(~540-640px centered forms, zero >660px stretched inputs or >330px numeric fields, zero >420px brick "
-            "CTAs, zero >180px divorced label hints), and typography/palette preservation."
+            "SPA/HTMX route transitions, Escape & outside click; full-row hit targets; zero floating-island or "
+            "sticky-header occlusion of controls/avatars; zero broken images/videos including .HEIC/.MOV previews), "
+            "form & layout psychology (~540-640px centered forms, zero >660px stretched inputs or >330px numeric "
+            "fields, zero >420px brick CTAs, zero >180px divorced label hints), and typography/palette preservation."
         )
 
     @classmethod

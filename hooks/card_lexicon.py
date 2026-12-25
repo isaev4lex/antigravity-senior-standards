@@ -30,16 +30,17 @@ INLINE_NEGATED_POLL_RE = re.compile(
 
 TECHNICAL_SUBSTANCE_RE = re.compile(
     r"(?:"
-    r"\b(?:api|db|sql|http|tcp|udp|tls|ssl|jwt|oauth|x509|crl|css|html|dom|ui|ux|json|yaml|ast|"
+    r"\b(?:api|db|sql|http|tcp|udp|tls|ssl|jwt|oauth|x509|crl|css|html|dom|ui|ux|json|yaml|ast|heic|heif|avif|hevc|"
     r"async|await|thread|mutex|lock|lease|queue|worker|cache|redis|postgres|mongo|docker|nginx|"
     r"ssh|vpn|proxy|socks5?|index|query|latency|throughput|memory|cpu|gpu|schema|migration|"
     r"endpoint|service|daemon|cron|webhook|class|module|bug|error|crash|race|deadlock|"
     r"refactor|architect|deploy|compile|build|benchmark|token|model|dataset|audit|vulnerability)\b|"
-    r"\.(?:py|js|ts|tsx|jsx|html|css|scss|go|rs|java|cpp|sql|sh|yml|yaml|json|toml|md)\b|"
+    r"\.(?:py|js|ts|tsx|jsx|html|css|scss|go|rs|java|cpp|sql|sh|yml|yaml|json|toml|md|heic|heif|mov)\b|"
     r"\b(?:\u0441\u0435\u0440\u0432\u0435\u0440\w*|\u0431\u0430\u0437[\u0430\u0443\u0435\u044b]|"
     r"\u0437\u0430\u043f\u0440\u043e\u0441\w*|\u0432\u043e\u0440\u043a\u0435\u0440\w*|\u043e\u0447\u0435\u0440\u0435\u0434\w*|"
     r"\u043a[\u044d\u0435]\u0448\w*|\u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\w*|\u0431\u0430\u0433\w*|"
     r"\u043e\u0448\u0438\u0431\u043a\w*|\u0434\u0430\u0448\u0431\u043e\u0440\u0434\w*|\u0432[\u0435\u0451]\u0440\u0441\u0442\u043a\w*|"
+    r"\u0448\u0430\u043f\u043a\w*|\u043f\u043b\u0430\u0448\u043a\w*|\u0430\u0432\u0430\u0442\u0430\u0440\w*|\u043f\u0440\u0435\u0432\u044c\u044e|\u043f\u0435\u0440\u0435\u043a\u0440\u044b\u0432\w*|"
     r"\u0441\u043a\u0440\u0430\u043f\w*|\u043f\u0440\u043e\u043a\u0441\u0438|\u0434\u0435\u043f\u043b\u043e\w*|"
     r"\u043c\u0438\u0433\u0440\u0430\u0446\w*|\u0430\u0432\u0442\u043e\u0440\u0438\u0437\u0430\u0446\w*)\b"
     r")",
@@ -79,7 +80,8 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "media_parity": re.compile(
-        r"\b(?:heic|heif|avif|upload\s+format\w*|extension\s+whitelist|mime\s+sniff\w*|sips|pillow-heif)\b",
+        r"(?:\b(?:heic|heif|avif|hevc|heic2any|naturalwidth|upload\s+format\w*|extension\s+whitelist|mime\s+sniff\w*|sips|pillow-heif|"
+        r"broken\s+(?:image|video|media|tile|preview)\w*|\u043f\u0440\u0435\u0432\u044c\u044e)\b|\.mov\b)",
         re.IGNORECASE,
     ),
     "scraping_crawl": re.compile(
@@ -150,10 +152,11 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"retina|font-family|typography|button\s+alignment|stretched|squeezed|install\s+app\s+banner|"
         r"mobile\s+banner|broken\s+proportions|submenu|sub[- ]?menu|popover|user\s+menu|account\s+menu|nav\s+menu|"
         r"(?:menu|submenu|sub[- ]?menu|modal|drawer|dropdown|popover)\s+(?:stays?\s+open|still\s+open|won'?t\s+close|doesn'?t\s+close)|"
-        r"outside\s+click|scroll[- ]?lock|dead[- ]?zone|"
+        r"outside\s+click|scroll[- ]?lock|dead[- ]?zone|occlud\w*|overlap\w*|floating\s+(?:pill|bar|island|panel)|sticky\s+(?:header|bar|nav)|"
         r"\u0432[\u0435\u0451]\u0440\u0441\u0442\u043a\w*|\u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\w*|"
         r"\u043c\u043e\u0434\u0430\u043b\u043a\w*|\u0441\u0430\u0431[-\s]?\u043c\u0435\u043d\u044e|\u043f\u043e\u0434\u043c\u0435\u043d\u044e|"
         r"\u0432\u044b\u043f\u0430\u0434\u0430\u044e\u0449\w+\s+\u043c\u0435\u043d\u044e|\u043f\u043e\u043f\u043e\u0432\u0435\u0440\w*|\u043e\u0432\u0435\u0440\u043b\u0435\w*|"
+        r"\u043f\u0435\u0440\u0435\u043a\u0440\u044b\u0432\w*|\u043d\u0430\u043b\u0435\u0437\u0430\w*|\u0448\u0430\u043f\u043a\w*|\u043f\u043b\u0430\u0448\u043a\w*|\u0430\u0432\u0430\u0442\u0430\u0440\w*|"
         r"\u0432\u0441[\u0435\u0451]\s+\u0435\u0449[\u0435\u0451]\s+\u043e\u0442\u043a\u0440\u044b\u0442\w*|\u043d\u0435\s+\u0437\u0430\u043a\u0440\u044b\u0432\u0430\w*|"
         r"\u0448\u0440\u0438\u0444\u0442\w*|\u044d\u043a\u0440\u0430\u043d\w*|"
         r"\u0440\u0430\u0441\u0442\u044f\u043d\u0443\w*|\u0443\u0436\u0430\u0442\w*|"
@@ -361,4 +364,6 @@ CROSS_CONCEPT_INTERACTIONS: tuple[tuple[str, str, str, float], ...] = (
     ("autonomous_orchestration", "cognitive_psychology", "autonomous-orchestration", 0.48),
     ("cognitive_psychology", "ui_viewport_hig", "cognitive-product-psychology", 0.45),
     ("cognitive_psychology", "autonomous_orchestration", "cognitive-product-psychology", 0.40),
+    ("media_parity", "causal_bug", "ui-preserve-proportions-qa", 0.35),
+    ("media_parity", "ui_viewport_hig", "ui-preserve-proportions-qa", 0.40),
 )

@@ -381,9 +381,10 @@ class FileAuthoringPolicy:
                     if "image/*" not in attr and "heic" not in attr:
                         return (
                             "ECOSYSTEM PARITY GATE: Narrow <input accept=...> lists PNG/JPEG while "
-                            "excluding iPhone/macOS '.heic'/'.heif' (or 'image/*'). Support the full "
-                            "real-world media class (including HEIC/HEIF/AVIF or 'image/*') and transcode "
-                            "host/server-side if needed."
+                            "excluding iPhone/macOS '.heic'/'.heif' (or 'image/*'). Accept HEIC/HEIF/AVIF "
+                            "AND transcode '.heic'/'.heif' previews client-side (WASM/heic2any) or via a "
+                            "preview-transcode endpoint with onerror toast handling (never feed raw HEIC "
+                            "blob: URLs directly into <img>/cropper in Chromium/Firefox)."
                         )
         if ext in MODULAR_SOURCE_EXTENSIONS:
             for match in NARROW_MEDIA_WHITELIST_RE.finditer(text):
@@ -391,9 +392,10 @@ class FileAuthoringPolicy:
                 if ".png" in body and (".jpg" in body or ".jpeg" in body) and "heic" not in body:
                     return (
                         "ECOSYSTEM PARITY GATE: Narrow hardcoded media/attachment extension whitelist "
-                        "lists PNG/JPEG while omitting iPhone/macOS '.heic'/'.heif'. Never ship toy "
-                        "extension guess-lists - classify dynamically (MIME / UTF-8 sniff / OS sips or "
-                        "pillow-heif transcode) across the full real-world file class."
+                        "lists PNG/JPEG while omitting iPhone/macOS '.heic'/'.heif'. Classify dynamically "
+                        "(ISO-BMFF ftyp magic bytes + MIME) across the full real-world media class, "
+                        "transcode client previews + server storage (pillow-heif / ffmpeg +faststart), "
+                        "and emit explicit onerror toasts instead of silent broken tiles."
                     )
         return None
 

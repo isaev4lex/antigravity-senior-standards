@@ -5,12 +5,9 @@
  */
 (() => {
   const MODAL_SELECTOR = "dialog, [role='dialog'], [role='alertdialog'], [aria-modal='true'], .modal, .drawer, [data-modal], [data-drawer], .bottom-sheet";
-  const TRANSIENT_MENU_SELECTOR =
-    "[role='menu'], .dropdown-menu, .submenu, .sub-menu, .account-dropdown, .user-dropdown, [data-dropdown-menu], [data-submenu], header details[open] > :not(summary), nav details[open] > :not(summary)";
-  const EXACT_SHORT_LABEL_RE =
-    /^(?:birth\s+|dob\s+|expiry\s+|start\s+|end\s+|unit\s+|hourly\s+|total\s+)?(?:height|weight|age|zip(?:\s*code)?|postal(?:\s*code)?|cvv|cvc|otp|pin|price|rate|amount|fee|qty|quantity|port|day|month|year)(?:\s*\([^)]{1,12}\))?\s*\*?$/i;
-  const SEARCH_INPUT_HINT_RE =
-    /^(?:search|filter)\b|\bsearch[-_ ]?(?:bar|box|input|field|query)\b|\u043f\u043e\u0438\u0441\u043a|\u05d7\u05d9\u05e4\u05d5\u05e9/i;
+  const TRANSIENT_MENU_SELECTOR = "[role='menu'], .dropdown-menu, .submenu, .sub-menu, .account-dropdown, .user-dropdown, [data-dropdown-menu], [data-submenu], header details[open] > :not(summary), nav details[open] > :not(summary)";
+  const EXACT_SHORT_LABEL_RE = /^(?:birth\s+|dob\s+|expiry\s+|start\s+|end\s+|unit\s+|hourly\s+|total\s+)?(?:height|weight|age|zip(?:\s*code)?|postal(?:\s*code)?|cvv|cvc|otp|pin|price|rate|amount|fee|qty|quantity|port|day|month|year)(?:\s*\([^)]{1,12}\))?\s*\*?$/i;
+  const SEARCH_INPUT_HINT_RE = /^(?:search|filter)\b|\bsearch[-_ ]?(?:bar|box|input|field|query)\b|\u043f\u043e\u0438\u0441\u043a|\u05d7\u05d9\u05e4\u05d5\u05e9/i;
 
   class DomGeometryAuditor {
     static run(options = {}) {
@@ -24,7 +21,7 @@
         rawListTextareas: [], enumLeaks: [], orphanedSignOutHeaders: [], unexplainedKpiCards: [],
         squeezedWorkspaces: [], desktopMobilePromptLeaks: [], orphanedButtonRows: [],
         oversizedFormControls: [], oversizedActionButtons: [], divorcedLabelHints: [],
-        openTransientOverlays: [], deadZoneMenuRows: [], failedFonts: [], surfaceRadii: {},
+        openTransientOverlays: [], deadZoneMenuRows: [], brokenMedia: [], fixedOverlayOcclusions: [], failedFonts: [], surfaceRadii: {},
       };
       const nativeSelects = Array.from(document.querySelectorAll("select"))
         .filter((el) => el instanceof HTMLElement && DomGeometryAuditor._isVisible(el) && !el.dataset.nativeSelectAllowed)
@@ -43,12 +40,12 @@
       DomGeometryAuditor._auditFormActionBalance(b.orphanedButtonRows);
       DomGeometryAuditor._auditFormControlPsychology(vw, isMobile, b.oversizedFormControls, b.oversizedActionButtons, b.divorcedLabelHints);
       DomGeometryAuditor._auditInteractionErgonomics(vw, vh, options, b.openTransientOverlays, b.deadZoneMenuRows);
+      DomGeometryAuditor._auditOverlayOcclusion(vw, vh, b.fixedOverlayOcclusions);
       const fontSummary = DomGeometryAuditor._auditFonts(b.failedFonts);
 
       return {
-        viewport: { width: vw, height: vh, dpr: window.devicePixelRatio, isMobile }, fontSummary,
-        pageHorizontalOverflowPx, nativeSelectCount: nativeSelects.length,
-        clippedCount: b.clipped.length, offViewportCount: b.offViewport.length,
+        viewport: { width: vw, height: vh, dpr: window.devicePixelRatio, isMobile }, fontSummary, pageHorizontalOverflowPx,
+        nativeSelectCount: nativeSelects.length, clippedCount: b.clipped.length, offViewportCount: b.offViewport.length,
         tinyTargetCount: b.tinyTargets.length, asymmetricInsetCount: b.asymmetricInsets.length,
         offCenterHeaderCount: b.offCenterHeaders.length, orphanedSignOutCount: b.orphanedSignOutHeaders.length,
         unhighlightedTabGroupCount: b.unhighlightedTabGroups.length, wrappedSegmentedControlCount: b.wrappedSegmentedControls.length,
@@ -56,35 +53,43 @@
         rawListTextareaCount: b.rawListTextareas.length, enumLeakCount: b.enumLeaks.length,
         unexplainedKpiCardCount: b.unexplainedKpiCards.length, squeezedWorkspaceCount: b.squeezedWorkspaces.length,
         desktopMobilePromptLeakCount: b.desktopMobilePromptLeaks.length, orphanedButtonRowCount: b.orphanedButtonRows.length,
-        oversizedFormControlCount: b.oversizedFormControls.length,
-        oversizedActionButtonCount: b.oversizedActionButtons.length,
-        divorcedLabelHintCount: b.divorcedLabelHints.length,
-        openTransientOverlayCount: b.openTransientOverlays.length,
-        deadZoneMenuRowCount: b.deadZoneMenuRows.length,
-        failedFontCount: b.failedFonts.length, surfaceRadii: b.surfaceRadii, nativeSelects,
-        clipped: b.clipped.slice(0, 20), offViewport: b.offViewport.slice(0, 20),
+        oversizedFormControlCount: b.oversizedFormControls.length, oversizedActionButtonCount: b.oversizedActionButtons.length,
+        divorcedLabelHintCount: b.divorcedLabelHints.length, openTransientOverlayCount: b.openTransientOverlays.length,
+        deadZoneMenuRowCount: b.deadZoneMenuRows.length, brokenMediaCount: b.brokenMedia.length,
+        fixedOverlayOcclusionCount: b.fixedOverlayOcclusions.length, failedFontCount: b.failedFonts.length,
+        surfaceRadii: b.surfaceRadii, nativeSelects, clipped: b.clipped.slice(0, 20), offViewport: b.offViewport.slice(0, 20),
         tinyTargets: b.tinyTargets.slice(0, 20), asymmetricInsets: b.asymmetricInsets.slice(0, 20),
         offCenterHeaders: b.offCenterHeaders, orphanedSignOutHeaders: b.orphanedSignOutHeaders,
         unhighlightedTabGroups: b.unhighlightedTabGroups, wrappedSegmentedControls: b.wrappedSegmentedControls,
-        iosZoomInputs: b.iosZoomInputs, unadaptedWideTables: b.unadaptedWideTables,
-        rawListTextareas: b.rawListTextareas, enumLeaks: b.enumLeaks, unexplainedKpiCards: b.unexplainedKpiCards,
-        squeezedWorkspaces: b.squeezedWorkspaces, desktopMobilePromptLeaks: b.desktopMobilePromptLeaks,
-        orphanedButtonRows: b.orphanedButtonRows, oversizedFormControls: b.oversizedFormControls.slice(0, 25),
-        oversizedActionButtons: b.oversizedActionButtons.slice(0, 20), divorcedLabelHints: b.divorcedLabelHints.slice(0, 25),
-        openTransientOverlays: b.openTransientOverlays.slice(0, 15), deadZoneMenuRows: b.deadZoneMenuRows.slice(0, 20),
-        failedFonts: b.failedFonts,
+        iosZoomInputs: b.iosZoomInputs, unadaptedWideTables: b.unadaptedWideTables, rawListTextareas: b.rawListTextareas,
+        enumLeaks: b.enumLeaks, unexplainedKpiCards: b.unexplainedKpiCards, squeezedWorkspaces: b.squeezedWorkspaces,
+        desktopMobilePromptLeaks: b.desktopMobilePromptLeaks, orphanedButtonRows: b.orphanedButtonRows,
+        oversizedFormControls: b.oversizedFormControls.slice(0, 25), oversizedActionButtons: b.oversizedActionButtons.slice(0, 20),
+        divorcedLabelHints: b.divorcedLabelHints.slice(0, 25), openTransientOverlays: b.openTransientOverlays.slice(0, 15),
+        deadZoneMenuRows: b.deadZoneMenuRows.slice(0, 20), brokenMedia: b.brokenMedia.slice(0, 20),
+        fixedOverlayOcclusions: b.fixedOverlayOcclusions.slice(0, 20), failedFonts: b.failedFonts,
       };
     }
 
     static _scanVisibleElements(vw, isMobile, minTargetPx, maxInsetDeltaPx, b) {
-      const surfaceSelector =
-        `${MODAL_SELECTOR}, [role='listbox'], [role='menu'], [role='tooltip'], [role='alert'], .popover, .toast, .notification, .card, .dropdown`;
+      const surfaceSelector = `${MODAL_SELECTOR}, [role='listbox'], [role='menu'], [role='tooltip'], [role='alert'], .popover, .toast, .notification, .card, .dropdown`;
       const enumLeakRe = /^[a-d]\s*[-:]\s+[A-Za-z]/;
       const rawListHintRe = /\b(?:one\s+per\s+line|per\s+line|targets?|hosts?|domains?|cidrs?|ips?|allowlist|whitelist)\b/i;
 
       for (const el of document.querySelectorAll("*")) {
-        if (!(el instanceof HTMLElement) || !DomGeometryAuditor._isVisible(el)) continue;
-        const style = getComputedStyle(el), rect = el.getBoundingClientRect(), tag = el.tagName.toLowerCase();
+        if (!(el instanceof HTMLElement)) continue;
+        const tag = el.tagName.toLowerCase();
+        if (tag === "img" && !el.dataset.brokenMediaAllowed && el.complete && el.naturalWidth === 0) {
+          const rawSrc = el.getAttribute("src"), srcset = el.getAttribute("srcset");
+          if (((rawSrc && rawSrc.trim()) || (srcset && srcset.trim()) || (rawSrc === null && el.currentSrc)) && el.getAttribute("width") !== "0" && el.getAttribute("height") !== "0" && !el.closest("[hidden], [aria-hidden='true'], [inert], template") && !DomGeometryAuditor._isStyleHidden(el) && (!el.parentElement || DomGeometryAuditor._isVisible(el.parentElement))) {
+            b.brokenMedia.push({ element: DomGeometryAuditor._describe(el), src: (el.currentSrc || rawSrc || "").slice(0, 80) });
+          }
+        }
+        if (!DomGeometryAuditor._isVisible(el)) continue;
+        const style = getComputedStyle(el), rect = el.getBoundingClientRect();
+        if (tag === "video" && !el.dataset.brokenMediaAllowed && (el.error || (!el.srcObject && ((el.networkState === 3 && Boolean((el.getAttribute("src") || "").trim() || el.querySelector("source[src]"))) || (el.readyState >= 1 && el.videoWidth === 0 && Boolean(el.currentSrc || (el.getAttribute("src") || "").trim())))))) {
+          b.brokenMedia.push({ element: DomGeometryAuditor._describe(el), errorCode: el.error ? el.error.code : el.networkState });
+        }
 
         if ((style.overflowX === "hidden" || style.overflowX === "clip") && style.textOverflow !== "ellipsis" && el.scrollWidth > el.clientWidth + 2 && !el.dataset.ellipsisAllowed) {
           b.clipped.push({ element: DomGeometryAuditor._describe(el), text: (el.innerText || "").trim().slice(0, 80), clientWidth: Math.round(el.clientWidth), scrollWidth: Math.round(el.scrollWidth) });
@@ -138,10 +143,7 @@
               const topGap = cr.top - rect.top, bottomGap = rect.bottom - cr.bottom;
               const leftGap = cr.left - rect.left, rightGap = rect.right - cr.right;
               if (Math.abs(topGap - bottomGap) > maxInsetDeltaPx || Math.abs(leftGap - rightGap) > maxInsetDeltaPx) {
-                b.asymmetricInsets.push({
-                  element: DomGeometryAuditor._describe(el),
-                  insets: { top: Math.round(topGap * 10) / 10, bottom: Math.round(bottomGap * 10) / 10, left: Math.round(leftGap * 10) / 10, right: Math.round(rightGap * 10) / 10 },
-                });
+                b.asymmetricInsets.push({ element: DomGeometryAuditor._describe(el), insets: { top: Math.round(topGap * 10) / 10, bottom: Math.round(bottomGap * 10) / 10, left: Math.round(leftGap * 10) / 10, right: Math.round(rightGap * 10) / 10 } });
               }
             }
           }
@@ -205,18 +207,13 @@
             overlaysOut.push({ element: DomGeometryAuditor._describe(panel), widthPx: Math.round(pr.width), heightPx: Math.round(pr.height), reason: "open-transient-menu" });
           }
         }
-        const hasScrollLockMarker =
-          document.body.classList.contains("modal-open") || document.documentElement.classList.contains("modal-open") ||
-          document.body.dataset.scrollLocked === "true";
-        if (hasScrollLockMarker) {
-          const anyModalVisible = Array.from(document.querySelectorAll(MODAL_SELECTOR)).some((m) => m instanceof HTMLElement && DomGeometryAuditor._isVisible(m));
-          if (!anyModalVisible) overlaysOut.push({ element: "body", reason: "orphaned-scroll-lock" });
+        const hasScrollLockMarker = document.body.classList.contains("modal-open") || document.documentElement.classList.contains("modal-open") || document.body.dataset.scrollLocked === "true";
+        if (hasScrollLockMarker && !Array.from(document.querySelectorAll(MODAL_SELECTOR)).some((m) => m instanceof HTMLElement && DomGeometryAuditor._isVisible(m))) {
+          overlaysOut.push({ element: "body", reason: "orphaned-scroll-lock" });
         }
       }
 
-      const menuRoots = document.querySelectorAll(
-        "[role='menu'], .dropdown-menu, .submenu, .sub-menu, [data-dropdown-menu], [data-submenu], header details[open], nav details[open]"
-      );
+      const menuRoots = document.querySelectorAll("[role='menu'], .dropdown-menu, .submenu, .sub-menu, [data-dropdown-menu], [data-submenu], header details[open], nav details[open]");
       const seenRows = new Set();
       const rowSelfClickableSel = "a, button, [role='menuitem'], [role='option'], [role='tab'], [role='treeitem'], [onclick], [hx-get], [hx-post]";
       for (const root of menuRoots) {
@@ -241,11 +238,78 @@
       }
     }
 
+    static _visibleRect(el, vw, vh) {
+      const r = el.getBoundingClientRect(), maxR = Math.min(vw, document.documentElement.clientWidth || vw), maxB = Math.min(vh, document.documentElement.clientHeight || vh);
+      let l = Math.max(0, r.left), t = Math.max(0, r.top), rt = Math.min(maxR, r.right), bt = Math.min(maxB, r.bottom);
+      for (let cur = el; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+        if (getComputedStyle(cur).position === "fixed") break;
+        const p = cur.parentElement;
+        if (!p || p === document.body || p === document.documentElement) break;
+        const ps = getComputedStyle(p), pr = (ps.overflowX !== "visible" || ps.overflowY !== "visible") ? p.getBoundingClientRect() : null;
+        if (pr && ps.overflowX !== "visible") { l = Math.max(l, pr.left); rt = Math.min(rt, pr.right); }
+        if (pr && ps.overflowY !== "visible") { t = Math.max(t, pr.top); bt = Math.min(bt, pr.bottom); }
+        if (rt <= l || bt <= t) return null;
+      }
+      return rt > l && bt > t ? { left: l, top: t, right: rt, bottom: bt, width: rt - l, height: bt - t } : null;
+    }
+
+    static _auditOverlayOcclusion(vw, vh, out) {
+      const overlays = [], modalSel = "dialog[open], [aria-modal='true'], .drawer, [data-drawer], .bottom-sheet";
+      const isBarBox = (box, cr, pos) => cr.width >= vw * 0.85 || (cr.height <= 180 && cr.width >= Math.min(vw * 0.72, Math.max(280, ((box.parentElement && box.parentElement.getBoundingClientRect().width) || vw) * 0.85)) && (pos === "sticky" || box.matches("header, nav, [role='banner'], [role='navigation'], [role='tablist'], .topbar, .navbar")));
+      for (const el of document.querySelectorAll("*")) {
+        if (!(el instanceof HTMLElement) || el.dataset.overlayOcclusionAllowed || !DomGeometryAuditor._isVisible(el)) continue;
+        const s = getComputedStyle(el);
+        if ((s.position !== "fixed" && s.position !== "sticky") || el.matches(TRANSIENT_MENU_SELECTOR) || el.closest(TRANSIENT_MENU_SELECTOR)) continue;
+        const r = el.getBoundingClientRect();
+        if ((s.pointerEvents !== "none" && r.width >= vw * 0.85 && r.height >= vh * 0.85) || el.matches(modalSel)) return;
+        if (s.pointerEvents !== "none") {
+          if (r.width >= 24 && r.height >= 20) overlays.push({ root: el, box: el, rect: r, isBar: isBarBox(el, r, s.position) });
+        } else {
+          for (const ch of el.querySelectorAll("*")) {
+            if (!(ch instanceof HTMLElement) || !DomGeometryAuditor._isVisible(ch)) continue;
+            const cs = getComputedStyle(ch), ps = ch.parentElement ? getComputedStyle(ch.parentElement) : null, cr = ch.getBoundingClientRect();
+            if ((cs.pointerEvents !== "none" && cr.width >= vw * 0.85 && cr.height >= vh * 0.85) || ch.matches(modalSel)) return;
+            if (ch.dataset.overlayOcclusionAllowed || ch.matches(TRANSIENT_MENU_SELECTOR) || ch.closest(TRANSIENT_MENU_SELECTOR)) continue;
+            if (cs.pointerEvents !== "none" && (!ps || ps.pointerEvents === "none") && cr.width >= 24 && cr.height >= 20) overlays.push({ root: el, box: ch, rect: cr, isBar: isBarBox(ch, cr, cs.position) });
+          }
+        }
+      }
+      if (!overlays.length) return;
+      const ctrlSel = "button, a[href], input:not([type='hidden']), select, textarea, [role='button'], [role='tab'], [role='switch']";
+      const targets = Array.from(document.querySelectorAll(`${ctrlSel}, img, [class*='avatar'], [data-avatar]`));
+      const seen = new Set(), docScrollable = document.documentElement.scrollHeight > vh + 4;
+      for (const tgt of targets) {
+        if (!(tgt instanceof HTMLElement) || seen.has(tgt) || tgt.dataset.overlayOcclusionAllowed || !DomGeometryAuditor._isVisible(tgt) || tgt.closest("[aria-hidden='true'], [inert]")) continue;
+        const tag = tgt.tagName.toLowerCase(), tr = tgt.getBoundingClientRect(), isCtrl = tgt.matches(ctrlSel);
+        if ((tag === "img" && (tr.width < 24 || tr.height < 24 || tr.width > 220 || tr.height > 220)) || (tag === "a" && tr.width > 360 && tr.height > 180)) continue;
+        if (!isCtrl && tag !== "img" && (tr.width < 24 || tr.height < 24 || tr.width > 160 || tr.height > 160 || tgt.querySelector("img, button, a[href], input, select, textarea"))) continue;
+        const vr = DomGeometryAuditor._visibleRect(tgt, vw, vh);
+        if (!vr) continue;
+        let hasScrollAnc = false, hasScrolledAnc = false;
+        for (let p = tgt.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+          const oy = getComputedStyle(p).overflowY;
+          if ((oy === "auto" || oy === "scroll") && p.scrollHeight > p.clientHeight + 4) { hasScrollAnc = true; if (p.scrollTop > 4) hasScrolledAnc = true; }
+        }
+        const scrolled = window.scrollY > 4 || hasScrolledAnc, scrollableFeed = docScrollable || hasScrollAnc;
+        for (const ov of overlays) {
+          if (ov.root.contains(tgt) || tgt.contains(ov.root)) continue;
+          if (ov.isBar && !((!scrolled && ov.rect.top <= 96 && ov.rect.bottom <= 220) || (!scrollableFeed && ov.rect.bottom >= vh - 24 && ov.rect.top >= vh - 160))) continue;
+          const ix0 = Math.max(ov.rect.left, vr.left), iy0 = Math.max(ov.rect.top, vr.top), ix1 = Math.min(ov.rect.right, vr.right), iy1 = Math.min(ov.rect.bottom, vr.bottom);
+          const iw = ix1 - ix0, ih = iy1 - iy0;
+          if (iw < 6 || ih < 6 || iw * ih < Math.min(180, vr.width * vr.height * 0.15)) continue;
+          const hit = document.elementFromPoint((ix0 + ix1) / 2, (iy0 + iy1) / 2);
+          if (hit && (ov.box === hit || ov.box.contains(hit) || ov.root.contains(hit)) && !tgt.contains(hit)) {
+            seen.add(tgt);
+            out.push({ overlay: DomGeometryAuditor._describe(ov.box), occluded: DomGeometryAuditor._describe(tgt), overlapPx: `${Math.round(iw)}x${Math.round(ih)}` });
+            break;
+          }
+        }
+      }
+    }
+
     static _auditDesktopProportions(vw, isMobile, out) {
       if (isMobile || vw < 1024) return;
-      const nonAncestors = Array.from(
-        document.querySelectorAll("main > *, section, [class*='hero'], [class*='profile'], [class*='summary']")
-      ).filter((el) => {
+      const nonAncestors = Array.from(document.querySelectorAll("main > *, section, [class*='hero'], [class*='profile'], [class*='summary']")).filter((el) => {
         if (!(el instanceof HTMLElement) || !DomGeometryAuditor._isVisible(el) || el.closest(`header, nav, footer, ${MODAL_SELECTOR}`)) return false;
         const r = el.getBoundingClientRect();
         return r.height >= 44 && r.height <= 640 && r.width >= 880 && r.width < vw * 0.96;
@@ -270,9 +334,7 @@
         const siblingAnchorMax = nonAncestors.reduce((mx, a) => (a === panel || a.contains(panel) || panel.contains(a) ? mx : Math.max(mx, a.getBoundingClientRect().width)), 0);
         if (siblingAnchorMax < 880 || pr.width / siblingAnchorMax >= 0.62) continue;
 
-        const controls = Array.from(
-          panel.querySelectorAll("input:not([type='hidden']), textarea, select, button, [role='switch'], [role='combobox']")
-        ).filter((c) => c instanceof HTMLElement && DomGeometryAuditor._isVisible(c));
+        const controls = Array.from(panel.querySelectorAll("input:not([type='hidden']), textarea, select, button, [role='switch'], [role='combobox']")).filter((c) => c instanceof HTMLElement && DomGeometryAuditor._isVisible(c));
         if (hasMultiColGrid || controls.some((c) => c.tagName.toLowerCase() === "textarea") || controls.length >= 5) {
           out.push({ element: DomGeometryAuditor._describe(panel), panelWidthPx: Math.round(pr.width), surroundingWidthPx: Math.round(siblingAnchorMax), viewportWidth: vw, controls: controls.length });
         }
@@ -301,9 +363,7 @@
       const seenRows = new Set();
       for (const form of document.querySelectorAll("form")) {
         if (!(form instanceof HTMLElement) || !DomGeometryAuditor._isVisible(form) || form.closest(`${MODAL_SELECTOR}, header, nav, aside, footer, table`)) continue;
-        const textInputs = Array.from(
-          form.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio'])")
-        ).filter((i) => i instanceof HTMLElement && DomGeometryAuditor._isVisible(i));
+        const textInputs = Array.from(form.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio'])")).filter((i) => i instanceof HTMLElement && DomGeometryAuditor._isVisible(i));
         if (!textInputs.length) continue;
         const maxInputW = Math.max(...textInputs.map((i) => i.getBoundingClientRect().width));
         if (maxInputW < 320) continue;
@@ -316,9 +376,7 @@
           if (row.closest("form") && row.closest("form") !== form) continue;
           const rr = row.getBoundingClientRect();
           if (rr.width < 320 || rr.width > 580 || rr.height > 96) continue;
-          const btns = Array.from(row.querySelectorAll("button, a[href], [role='button']")).filter(
-            (b) => b instanceof HTMLElement && DomGeometryAuditor._isVisible(b) && b.parentElement === row
-          );
+          const btns = Array.from(row.querySelectorAll("button, a[href], [role='button']")).filter((b) => b instanceof HTMLElement && DomGeometryAuditor._isVisible(b) && b.parentElement === row);
           if (btns.length < 1 || btns.length > 2) continue;
           const nonBtnKids = Array.from(row.children).filter((ch) => ch instanceof HTMLElement && DomGeometryAuditor._isVisible(ch) && !btns.includes(ch));
           const rowText = (row.innerText || row.textContent || "").replace(/\s+/g, " ").trim();
@@ -344,8 +402,7 @@
       const dayOrYearFieldRe = /(?:^|[\s._-])(?:birth_?day|dob_?day|day|birth_?year|dob_?year|year)(?:$|[\s._-])/i;
       const monthFieldRe = /(?:^|[\s._-])(?:birth_?month|dob_?month|month)(?:$|[\s._-])/i;
       if (vw >= 1024) {
-        const ctrlSel =
-          "input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='submit']):not([type='button']):not([type='reset']), select, [role='combobox'], [aria-haspopup='listbox']";
+        const ctrlSel = "input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='submit']):not([type='button']):not([type='reset']), select, [role='combobox'], [aria-haspopup='listbox']";
         for (const el of document.querySelectorAll(ctrlSel)) {
           if (!(el instanceof HTMLElement) || !DomGeometryAuditor._isVisible(el) || el.dataset.wideInputAllowed || DomGeometryAuditor._isSearchControl(el)) continue;
           const r = el.getBoundingClientRect();
@@ -398,9 +455,7 @@
         if (parent && parent.getBoundingClientRect().height <= 56 && parent.querySelector(toggleTargetSel)) continue;
 
         const lr = lbl.getBoundingClientRect();
-        const nestedHint = Array.from(lbl.querySelectorAll("small, span, em")).filter(
-          (c) => c instanceof HTMLElement && c.parentElement === lbl && DomGeometryAuditor._isVisible(c) && !c.querySelector("a, button")
-        ).pop();
+        const nestedHint = Array.from(lbl.querySelectorAll("small, span, em")).filter((c) => c instanceof HTMLElement && c.parentElement === lbl && DomGeometryAuditor._isVisible(c) && !c.querySelector("a, button")).pop();
         if (nestedHint && lr.width >= 260 && lr.height <= 44 && !seenNodes.has(lbl)) {
           const hintTxt = (nestedHint.textContent || "").trim();
           if (hintTxt && !counterRe.test(hintTxt) && !/count|limit/i.test(nestedHint.className || "")) {
@@ -431,11 +486,8 @@
 
     static _measurePrefixRight(lbl, hintEl, lr, fullTxt, hintTxt) {
       try {
-        const range = document.createRange();
-        range.setStart(lbl, 0);
-        range.setEndBefore(hintEl);
-        const tr = range.getBoundingClientRect();
-        if (tr.width > 0) return tr.right;
+        const range = document.createRange(); range.setStart(lbl, 0); range.setEndBefore(hintEl);
+        const tr = range.getBoundingClientRect(); if (tr.width > 0) return tr.right;
       } catch (_e) {}
       return lr.left + Math.max(1, fullTxt.length - hintTxt.length) * (parseFloat(getComputedStyle(lbl).fontSize || "14") * 0.62);
     }
@@ -474,27 +526,17 @@
     static _auditFonts(failedOut) {
       let loadedCount = 0;
       if (document.fonts && typeof document.fonts.forEach === "function") {
-        document.fonts.forEach((f) => {
-          if (f.status === "loaded") loadedCount += 1;
-          else if (f.status === "error") failedOut.push({ family: f.family, status: f.status });
-        });
+        document.fonts.forEach((f) => { if (f.status === "loaded") loadedCount += 1; else if (f.status === "error") failedOut.push({ family: f.family, status: f.status }); });
       }
-      const h1 = document.querySelector("h1");
-      const h1Style = h1 ? getComputedStyle(h1) : null;
-      const bodyStyle = getComputedStyle(document.body);
-      return {
-        bodyFont: bodyStyle.fontFamily, bodySize: bodyStyle.fontSize,
-        h1Font: h1Style ? h1Style.fontFamily : null, h1Size: h1Style ? h1Style.fontSize : null, loadedFaces: loadedCount,
-      };
+      const h1 = document.querySelector("h1"), h1Style = h1 ? getComputedStyle(h1) : null, bodyStyle = getComputedStyle(document.body);
+      return { bodyFont: bodyStyle.fontFamily, bodySize: bodyStyle.fontSize, h1Font: h1Style ? h1Style.fontFamily : null, h1Size: h1Style ? h1Style.fontSize : null, loadedFaces: loadedCount };
     }
 
     static _auditHeaderSymmetry(out, orphanedOut, maxDriftPx) {
       const signOutRe = /^(?:sign\s*out|log\s*out|\u0432\u044b\u0439\u0442\u0438|\u05d4\u05ea\u05e0\u05ea\u05e7)$/i;
       for (const hdr of document.querySelectorAll("header, [role='banner'], .topbar, .app-header, .navbar")) {
         if (!(hdr instanceof HTMLElement) || !DomGeometryAuditor._isVisible(hdr)) continue;
-        const signOutEl = Array.from(hdr.querySelectorAll("button, a")).find(
-          (c) => c instanceof HTMLElement && DomGeometryAuditor._isVisible(c) && signOutRe.test((c.textContent || "").trim())
-        );
+        const signOutEl = Array.from(hdr.querySelectorAll("button, a")).find((c) => c instanceof HTMLElement && DomGeometryAuditor._isVisible(c) && signOutRe.test((c.textContent || "").trim()));
         if (signOutEl) {
           const hasIdentityEl = Boolean(hdr.querySelector("[data-user-identity], .avatar, .user-chip, .user-name, .user-menu, .account-menu"));
           if (!hasIdentityEl && !/@\S+\.\S+/.test(hdr.innerText || "")) {
@@ -520,17 +562,12 @@
     static _auditTabsAndSegments(unhighlightedOut, wrappedOut) {
       for (const grp of document.querySelectorAll("[role='tablist'], .tabs, .seg, .segmented, .filter-tabs, .segmented-control, .page-nav")) {
         if (!(grp instanceof HTMLElement) || !DomGeometryAuditor._isVisible(grp)) continue;
-        const items = Array.from(grp.querySelectorAll("button, a, [role='tab']")).filter(
-          (el) => el instanceof HTMLElement && DomGeometryAuditor._isVisible(el) && el.parentElement === grp
-        );
+        const items = Array.from(grp.querySelectorAll("button, a, [role='tab']")).filter((el) => el instanceof HTMLElement && DomGeometryAuditor._isVisible(el) && el.parentElement === grp);
         if (items.length < 2) continue;
         const tops = items.map((el) => el.getBoundingClientRect().top);
         if (Math.max(...tops) - Math.min(...tops) > 8) wrappedOut.push({ group: DomGeometryAuditor._describe(grp), itemCount: items.length });
-        const rgbs = items.map((el) => DomGeometryAuditor._parseRgb(getComputedStyle(el).backgroundColor));
-        const textRgbs = items.map((el) => DomGeometryAuditor._parseRgb(getComputedStyle(el).color));
-        const weights = items.map((el) => getComputedStyle(el).fontWeight || "400");
-        const shadows = items.map((el) => getComputedStyle(el).boxShadow || "none");
-        const borders = items.map((el) => getComputedStyle(el).borderBottomColor + getComputedStyle(el).borderColor);
+      const rgbs = items.map((el) => DomGeometryAuditor._parseRgb(getComputedStyle(el).backgroundColor)), textRgbs = items.map((el) => DomGeometryAuditor._parseRgb(getComputedStyle(el).color));
+      const weights = items.map((el) => getComputedStyle(el).fontWeight || "400"), shadows = items.map((el) => getComputedStyle(el).boxShadow || "none"), borders = items.map((el) => getComputedStyle(el).borderBottomColor + getComputedStyle(el).borderColor);
         let maxBgDelta = 0, maxTextDelta = 0;
         for (let i = 1; i < rgbs.length; i++) {
           maxBgDelta = Math.max(maxBgDelta, DomGeometryAuditor._rgbDelta(rgbs[0], rgbs[i]));
@@ -558,51 +595,36 @@
     static _parseRgb(str) {
       if (!str || str === "transparent") return [0, 0, 0, 0];
       const m = str.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,/\s]+([\d.]+))?/);
-      if (m) {
-        const a = m[4] !== undefined ? Number(m[4]) : 1;
-        return [Number(m[1]) * a, Number(m[2]) * a, Number(m[3]) * a, a * 255];
-      }
+      if (m) { const a = m[4] !== undefined ? Number(m[4]) : 1; return [Number(m[1]) * a, Number(m[2]) * a, Number(m[3]) * a, a * 255]; }
       try {
-        if (!DomGeometryAuditor._colorCtx) {
-          const c = document.createElement("canvas");
-          c.width = 1;
-          c.height = 1;
-          DomGeometryAuditor._colorCtx = c.getContext("2d", { willReadFrequently: true });
-        }
+        if (!DomGeometryAuditor._colorCtx) { const c = document.createElement("canvas"); c.width = 1; c.height = 1; DomGeometryAuditor._colorCtx = c.getContext("2d", { willReadFrequently: true }); }
         const ctx = DomGeometryAuditor._colorCtx;
-        if (ctx) {
-          ctx.clearRect(0, 0, 1, 1);
-          ctx.fillStyle = str;
-          ctx.fillRect(0, 0, 1, 1);
-          const d = ctx.getImageData(0, 0, 1, 1).data, a = d[3] / 255;
-          return [d[0] * a, d[1] * a, d[2] * a, d[3]];
-        }
+        if (ctx) { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = str; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data, a = d[3] / 255; return [d[0] * a, d[1] * a, d[2] * a, d[3]]; }
       } catch (_e) {}
       return [0, 0, 0, 0];
     }
 
-    static _rgbDelta(a, b) {
-      return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) + Math.abs(a[3] - b[3]) * 0.5;
-    }
+    static _rgbDelta(a, b) { return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) + Math.abs(a[3] - b[3]) * 0.5; }
 
     static _hasHorizontalScrollAncestor(el) {
-      let cur = el.parentElement;
-      while (cur && cur !== document.body && cur !== document.documentElement) {
+      for (let cur = el.parentElement; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
         const ox = getComputedStyle(cur).overflowX;
         if ((ox === "auto" || ox === "scroll") && cur.scrollWidth > cur.clientWidth + 1) return true;
-        cur = cur.parentElement;
+      }
+      return false;
+    }
+
+    static _isStyleHidden(el) {
+      for (let cur = el; cur && cur instanceof HTMLElement; cur = cur.parentElement) {
+        const s = getComputedStyle(cur);
+        if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) return true;
       }
       return false;
     }
 
     static _isVisible(el) {
       const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return false;
-      for (let cur = el; cur && cur instanceof HTMLElement; cur = cur.parentElement) {
-        const s = getComputedStyle(cur);
-        if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) return false;
-      }
-      return true;
+      return r.width > 0 && r.height > 0 && !DomGeometryAuditor._isStyleHidden(el);
     }
 
     static _describe(el) {
