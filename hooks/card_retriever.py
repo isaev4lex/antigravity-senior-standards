@@ -30,6 +30,15 @@ MAX_RETRIEVED_DOMAIN_CARDS = 4
 RETRIEVAL_SCORE_THRESHOLD = 0.28
 
 CARD_TAG_RE = re.compile(r"\[CARD:([a-z0-9-]+)\]")
+LEGACY_MANDATE_INLINE_PROGRESS_RE = re.compile(
+    r"(?:open inline Markdown checklist|Progress:\s*K/\d+\s*\(M\s+left\)|"
+    r"always-open inline (?:Markdown )?(?:progress )?checklist)",
+    re.IGNORECASE,
+)
+NEGATED_CHECKPOINT_PROGRESS_RE = re.compile(
+    r"\b(?:removed|deleted|eliminated|never\s+(?:output|paste)|forbid\w*)\b[^\n]{0,65}inline Markdown",
+    re.IGNORECASE,
+)
 PRELOADED_SKILL_TAG_RE = re.compile(
     r"AUTO-SLASH \[(/[A-Za-z0-9_:-]+) (?:PROJECT SKILL PRELOADED|WORKSPACE [A-Z]+ CANON PRELOADED|CONTEXT DISCIPLINE)"
 )
@@ -253,8 +262,19 @@ class CardRetriever:
 
         ctx.has_prior_checkpoint = head_has_cp or (last_checkpoint_idx >= 0)
         if last_checkpoint_idx >= 0:
-            raw_cp_step = steps[last_checkpoint_idx].get("step_index")
+            cp_step = steps[last_checkpoint_idx]
+            raw_cp_step = cp_step.get("step_index")
             ctx.last_checkpoint_step_idx = int(raw_cp_step) if isinstance(raw_cp_step, int) else last_checkpoint_idx
+            rehydrated_cp = rehydrate_truncated_steps([cp_step], expanded, needed_fields=("content",))[0]
+            cp_txt = str(rehydrated_cp.get("content") or "")
+            if cp_txt and (
+                DialoguePolicy.check_no_inline_progress_checklist(cp_txt) is not None
+                or any(
+                    LEGACY_MANDATE_INLINE_PROGRESS_RE.search(ln) and not NEGATED_CHECKPOINT_PROGRESS_RE.search(ln)
+                    for ln in cp_txt.splitlines()
+                )
+            ):
+                ctx.has_legacy_inline_progress_history = True
         active_steps = steps[last_checkpoint_idx + 1 :] if last_checkpoint_idx >= 0 else steps
         cls._populate_window_context(active_steps, ctx, expanded)
         return ctx
@@ -290,8 +310,8 @@ class CardRetriever:
                     ctx.has_parent_session_vault = True
                 if "[NATIVE_PROGRESS_OVERRIDE]" in sys_txt:
                     ctx.has_native_progress_override = True
-                if "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in sys_txt and not (
-                    "never** paste duplicate" in sys_txt or "never paste duplicate" in sys_txt
+                if LEGACY_MANDATE_INLINE_PROGRESS_RE.search(sys_txt) and not NEGATED_CHECKPOINT_PROGRESS_RE.search(
+                    sys_txt
                 ):
                     ctx.has_legacy_inline_progress_history = True
             if is_user_turn_boundary(obj):
@@ -340,12 +360,10 @@ class CardRetriever:
                     if "never** paste duplicate" in content or "never paste duplicate" in content:
                         ctx.active_card_ids.add("core-kernel")
                     else:
-                        ctx.has_legacy_inline_progress_history = True
+                        ctx.active_card_ids.discard("core-kernel")
+                        if LEGACY_MANDATE_INLINE_PROGRESS_RE.search(content):
+                            ctx.has_legacy_inline_progress_history = True
             elif stype == "PLANNER_RESPONSE":
-                if ("\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441:" in content or "Progress:" in content) and (
-                    "\u25b6" in content or "\u25cb" in content
-                ):
-                    ctx.has_legacy_inline_progress_history = True
                 for tc in step.get("tool_calls") or []:
                     if isinstance(tc, dict) and tc.get("name") in ("write_file", "edit_file", "read_file"):
                         args = unwrap_transcript_args(tc.get("args"))

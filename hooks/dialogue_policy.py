@@ -16,7 +16,7 @@ from typing import Any
 from models import EM_DASH_CHAR, GateVerdict, is_background_worker_agent
 from turn_diff_tracker import is_safe_regular_file, read_current_turn_steps
 
-QUOTED_SPAN_RE = re.compile(r"(`[^`]*`|\"[^\"]*\"|'[^']*'|\u00ab[^\u00bb]*\u00bb)")
+QUOTED_SPAN_RE = re.compile(r"(`[^`\n]*`|\"[^\"\n]*\"|(?<!\w)'[^'\n]*'(?!\w)|\u00ab[^\u00bb\n]*\u00bb)")
 
 SYCOPHANTIC_OPENERS = (
     "\u043e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u0438\u0434\u0435\u044f", "\u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u0430\u044f \u0438\u0434\u0435\u044f", "\u043e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u043c\u044b\u0441\u043b\u044c", "\u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u0430\u044f \u043c\u044b\u0441\u043b\u044c",
@@ -29,20 +29,21 @@ SYCOPHANTIC_OPENERS = (
 
 FENCED_BLOCK_RE = re.compile(r"```([A-Za-z0-9_+-]*)[ \t]*\n([\s\S]*?)```")
 INLINE_QUOTE_SPAN_RE = re.compile(
-    r"(`[^`\n]*`|\"[^\"\n]*\"|(?<![A-Za-z0-9])'[^'\n]*'(?![A-Za-z0-9])|\u00ab[^\u00bb\n]*\u00bb)"
+    r"(`[^`\n]{2,}`|\"[^\"\n]*\"|(?<!\w)'[^'\n]*'(?!\w)|\u00ab[^\u00bb\n]*\u00bb)"
 )
 INLINE_PROGRESS_HEADER_RE = re.compile(
-    r"(?:^|\n)[ \t]*(?:>{0,2}[ \t]*)?(?:[-*+\u2022][ \t]+)?(?:#{1,4}[ \t]+)?(?:\*{1,3}|_{1,2})?(?:"
+    r"(?:^|\n)[ \t]*(?:>{0,2}[ \t]*)?(?:(?:[-*+\u2022]|\d+[.)])[ \t]+)?(?:#{1,6}[ \t]+)?(?:[*_]{1,3}[ \t]*)?(?:"
     r"\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441|Progress|\u0428\u0430\u0433\u0438|Steps|\u05d4\u05ea\u05e7\u05d3\u05de\u05d5\u05ea"
-    r")(?:\*{1,3}|_{1,2})?(?:"
-    r"[ \t]*:[ \t]*(?:\*{1,3}|_{1,2})?[ \t]*\(?\d+[ \t]*(?:/|\b(?:\u0438\u0437|of)\b)[ \t]*\d+\)?|"
-    r"[ \t]+\(?\d+[ \t]*/[ \t]*\d+\)?(?:[ \t]*\([^)\n]{1,60}\))?[ \t*_]*(?=$|\n)"
+    r")(?:[ \t]*[*_]{1,3})?(?:"
+    r"[ \t]*:[ \t]*(?:[*_]{1,3}[ \t]*)?\(?\d+[ \t]*(?:/|\b(?:\u0438\u0437|of)\b)[ \t]*\d+\)?|"
+    r"[ \t]+(?:[*_]{1,3}[ \t]*)?\(?\d+[ \t]*/[ \t]*\d+\)?(?:[ \t]*\([^)\n]{1,60}\))?[ \t*_]*(?=$|\n)"
     r")",
     re.IGNORECASE,
 )
 INLINE_GLYPH_STEP_LINE_RE = re.compile(
-    r"(?:^|\n)[ \t]*(?:>{0,2}[ \t]*)?(?:(?:[-*+\u2022]|\d+[.)])[ \t]+)?(?:\*{1,3}|_{1,2})?"
-    r"([✓✔☑✅▶►▷⏳🔄○◯◻☐⬜])\ufe0f?(?:\*{1,3}|_{1,2})?[ \t]+\S",
+    r"(?:^|\n)[ \t]*(?:>{0,2}[ \t]*)?(?:(?:[-*+\u2022]|\d+[.)])[ \t]+)?(?:[*_]{1,3}[ \t]*)?"
+    r"(?:`([✓✔☑✅▶►▷⏳🔄○◯◻☐⬜])\ufe0f?`(?![ \t]*[:\-\u2013=])|([✓✔☑✅▶►▷⏳🔄○◯◻☐⬜])\ufe0f?)"
+    r"(?:[ \t]*[*_]{1,3})?[ \t]+\S",
 )
 DONE_STEP_GLYPHS = frozenset({"✓", "✔", "☑", "✅"})
 ACTIVE_STEP_GLYPHS = frozenset({"▶", "►", "▷", "⏳", "🔄"})
@@ -618,7 +619,7 @@ class DialoguePolicy:
         unquoted = INLINE_QUOTE_SPAN_RE.sub(" ", stripped)
         if INLINE_PROGRESS_HEADER_RE.search(unquoted):
             return NATIVE_STEPS_ONLY_REASON
-        glyphs = INLINE_GLYPH_STEP_LINE_RE.findall(unquoted)
+        glyphs = [(g1 or g2) for g1, g2 in INLINE_GLYPH_STEP_LINE_RE.findall(unquoted)]
         if len(glyphs) >= 2:
             has_active = any(g in ACTIVE_STEP_GLYPHS for g in glyphs)
             has_mixed_done_pending = any(g in DONE_STEP_GLYPHS for g in glyphs) and any(

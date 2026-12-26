@@ -1,7 +1,7 @@
 {
   "name": "senior-standards",
   "displayName": "Senior Standards",
-  "version": "6.7.2",
+  "version": "6.7.3",
   "description": "Progressive rule-card retriever, Chief-Architect spec expansion & parallel subagent orchestration, loss-free Compaction/Parent-Session Memory Vault, and deterministic AST/security/DOM verification hooks for Google Antigravity (~1.5k-token cached core, zero-dependency Python stdlib).",
   "logo": "assets/logo.svg",
   "author": {

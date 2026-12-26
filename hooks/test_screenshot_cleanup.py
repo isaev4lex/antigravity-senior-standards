@@ -568,6 +568,8 @@ class TestScreenshotLifecycleCleanup(unittest.TestCase):
             "### **\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441 1/5**",
             "1. \u2713 Step one\n2. \u25b6\ufe0f **Step two**",
             "- \u2714\ufe0f Done A\n- **\u25b6** Running B\n- \u2b1c Pending C",
+            "- `\u25b6` **1. Check logs**\n- `\u25cb` 2. Build release",
+            "\u041e\u0442\u0432\u0435\u0442 Rin'\u0443 \u0433\u043e\u0442\u043e\u0432.\n\n**\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441: 3/3**\n\n\u041f\u0438\u0441\u044c\u043c\u043e Rin'\u0443 \u0443\u0448\u043b\u043e.",
         ):
             self.assertIn(
                 "NATIVE STEPS ONLY GATE",
@@ -688,6 +690,32 @@ class TestScreenshotLifecycleCleanup(unittest.TestCase):
                 fh.write(json.dumps({"step_index": 3, "type": "CHECKPOINT", "content": "summary"}) + "\n")
             clean_vault = CompactionMemoryVault.build_recovery_vault(tx_path, 3)
             self.assertIn("Verified TLS 1.3 cipher suite enforcement", clean_vault)
+
+            # 6) CHECKPOINT summary carrying legacy v6.6 "open inline Markdown checklist" directive triggers [NATIVE_PROGRESS_OVERRIDE]
+            cp_legacy = [
+                {
+                    "step_index": 1531,
+                    "type": "CHECKPOINT",
+                    "content": "- Answer directly with the open inline Markdown checklist (**\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441: 1/5 (\u043e\u0441\u0442\u0430\u043b\u043e\u0441\u044c 4)**)",
+                },
+                {
+                    "step_index": 1545,
+                    "type": "USER_INPUT",
+                    "source": "USER_EXPLICIT",
+                    "content": "\u0427\u0451 \u0442\u0430\u043c? \u041a\u0430\u043a \u0434\u0435\u043b\u0430?",
+                },
+            ]
+            with open(tx_path, "w", encoding="utf-8") as fh:
+                for st in cp_legacy:
+                    fh.write(json.dumps(st, ensure_ascii=False) + "\n")
+            cp_inv = RootCausePolicy.evaluate_pre_invocation(
+                {
+                    "invocationNum": 0,
+                    "transcriptPath": tx_path,
+                    "lastUserInput": "\u0427\u0451 \u0442\u0430\u043c? \u041a\u0430\u043a \u0434\u0435\u043b\u0430?",
+                }
+            )
+            self.assertIn("[NATIVE_PROGRESS_OVERRIDE]", json.dumps(cp_inv, ensure_ascii=False))
 
 
 if __name__ == "__main__":

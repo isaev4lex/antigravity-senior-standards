@@ -39,10 +39,12 @@ WHITESPACE_RUN_RE = re.compile(r"[ \t]{2,}")
 BLANK_LINES_RE = re.compile(r"\n{3,}")
 LEGACY_INLINE_PROGRESS_LINE_RE = re.compile(
     r"^[ \t]*(?:>{0,2}[ \t]*)?(?:"
-    r"(?:[-*+\u2022][ \t]+)?(?:#{1,4}[ \t]+)?(?:\*{1,3}|_{1,2})?(?:"
+    r"(?:(?:[-*+\u2022]|\d+[.)])[ \t]+)?(?:#{1,6}[ \t]+)?(?:[*_]{1,3}[ \t]*)?(?:"
     r"\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441|Progress|\u0428\u0430\u0433\u0438|Steps|\u05d4\u05ea\u05e7\u05d3\u05de\u05d5\u05ea"
-    r")(?:\*{1,3}|_{1,2})?(?:[ \t]*:[ \t]*(?:\*{1,3}|_{1,2})?[ \t]*|[ \t]+)\(?\d+[ \t]*(?:/|\b(?:\u0438\u0437|of)\b)[ \t]*\d+\)?[^\n]*|"
-    r"(?:(?:[-*+\u2022]|\d+[.)])[ \t]+)?(?:\*{1,3}|_{1,2})?[✓✔☑✅▶►▷⏳🔄○◯◻☐⬜]\ufe0f?(?:\*{1,3}|_{1,2})?[ \t]+[^\n]+"
+    r")(?:[ \t]*[*_]{1,3})?(?:[ \t]*:[ \t]*(?:[*_]{1,3}[ \t]*)?|[ \t]+(?:[*_]{1,3}[ \t]*)?)\(?\d+[ \t]*(?:/|\b(?:\u0438\u0437|of)\b)[ \t]*\d+\)?[^\n]*|"
+    r"(?:(?:[-*+\u2022]|\d+[.)])[ \t]+)?(?:[*_]{1,3}[ \t]*)?"
+    r"(?:`[✓✔☑✅▶►▷⏳🔄○◯◻☐⬜]\ufe0f?`(?![ \t]*[:\-\u2013=])|[✓✔☑✅▶►▷⏳🔄○◯◻☐⬜]\ufe0f?)"
+    r"(?:[ \t]*[*_]{1,3})?[ \t]+[^\n]+"
     r")[ \t]*$",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -377,11 +379,13 @@ class CompactionMemoryVault:
 
         text = str(obj.get("content") or "").strip()
         if text and not tcs:
-            scrubbed = (
-                LEGACY_INLINE_PROGRESS_LINE_RE.sub("", text)
-                if DialoguePolicy.check_no_inline_progress_checklist(text) is not None
-                else text
-            )
+            if DialoguePolicy.check_no_inline_progress_checklist(text) is not None:
+                chunks = re.split(r"(```[\s\S]*?```)", text)
+                scrubbed = "".join(
+                    LEGACY_INLINE_PROGRESS_LINE_RE.sub("", c) if i % 2 == 0 else c for i, c in enumerate(chunks)
+                )
+            else:
+                scrubbed = text
             cleaned_deliv = BLANK_LINES_RE.sub("\n", scrubbed).strip()
             if len(cleaned_deliv) >= 180:
                 deliverables.append((step_num, cleaned_deliv))
