@@ -22,12 +22,14 @@ from test_runtime_policies import (
     TestDialogueAndLiveSteerPolicies,
     TestZeroAiFootprintPolicy,
 )
+from test_screenshot_cleanup import TestScreenshotLifecycleCleanup
 from token_policy import TokenEfficiencyPolicy
 
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXPORTED_SUITES = (
     TestAntiHallucinationShield,
     TestDialogueAndLiveSteerPolicies,
+    TestScreenshotLifecycleCleanup,
     TestZeroAiFootprintPolicy,
 )
 
@@ -81,6 +83,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "operator_autonomy_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "progress_visibility_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "root_cause_policy.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "screenshot_cleanup_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "slash_command_router.py"),
             os.path.join(PLUGIN_DIR, "hooks", "stalled_reply_verifier.py"),
             os.path.join(PLUGIN_DIR, "hooks", "stop_gate.py"),
@@ -93,6 +96,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "scripts", "test.py"),
             os.path.join(PLUGIN_DIR, "scripts", "package_release.py"),
             os.path.join(PLUGIN_DIR, "hooks", "test_runtime_policies.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "test_screenshot_cleanup.py"),
             os.path.join(PLUGIN_DIR, "hooks", "test_guard.py"),
             os.path.join(
                 PLUGIN_DIR, "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js"

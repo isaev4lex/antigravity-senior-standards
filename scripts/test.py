@@ -67,6 +67,7 @@ def _verify_release_packager() -> None:
             "hooks/autonomous_orchestration_policy.py",
             "hooks/compaction_vault.py",
             "hooks/progress_visibility_policy.py",
+            "hooks/screenshot_cleanup_policy.py",
             "hooks/stalled_reply_verifier.py",
         )
         for art in artifacts:

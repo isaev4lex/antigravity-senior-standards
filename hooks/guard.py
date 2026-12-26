@@ -27,6 +27,7 @@ from file_policy import FileAuthoringPolicy
 from hallucination_guard import LongFileReadGuard
 from models import GateVerdict, HookPayloadReader, resolve_tool_path
 from root_cause_policy import RootCausePolicy
+from screenshot_cleanup_policy import ScreenshotCleanupPolicy
 from shell_policy import ShellCommandPolicy, SubagentRoutingPolicy
 from stop_gate import TurnCompletionGate
 from token_policy import TokenEfficiencyPolicy
@@ -85,6 +86,8 @@ class GuardDispatcher:
             verdict = cls._evaluate_edit_file(args, payload, last_user, cwd)
         elif name == "call_mcp_tool" or name.startswith("mcp_chrome-bridge_local_chrome_"):
             verdict = BrowserAndWorkspacePolicy.evaluate_pre_tool(name, args, payload)
+            if verdict.allowed:
+                verdict = ScreenshotCleanupPolicy.evaluate_pre_tool(name, args, payload)
         elif name == "update_steps":
             verdict = DialoguePolicy.evaluate_update_steps(args, last_user)
         elif name == "update_focus":

@@ -23,6 +23,7 @@ from models import (
     has_completed_workflow_finish, is_background_worker_agent, resolve_tool_path, unwrap_transcript_args,
 )
 from root_cause_policy import MANDATE_TAG, RootCausePolicy
+from screenshot_cleanup_policy import ScreenshotCleanupPolicy
 from slash_command_router import SlashCommandAutoRouter
 from task_watchdog_policy import BackgroundTaskWatchdogPolicy
 from turn_diff_tracker import (
@@ -120,10 +121,14 @@ class TurnCompletionGate:
         turn_steps = read_current_turn_steps(expanded)
         if not payload.get("fullyIdle", True):
             return BackgroundTaskWatchdogPolicy.evaluate_while_busy(payload, turn_steps) or {"decision": "allow"}
-        if not turn_steps or has_completed_workflow_finish(turn_steps):
+        if not turn_steps:
+            return {"decision": "allow"}
+        raw_user_input = str(payload.get("lastUserInput") or "")
+        cwd = str(payload.get("cwd") or "")
+        if has_completed_workflow_finish(turn_steps):
+            ScreenshotCleanupPolicy.cleanup_on_turn_allow(turn_steps, raw_user_input, expanded, cwd=cwd, is_worker=True)
             return {"decision": "allow"}
 
-        raw_user_input = str(payload.get("lastUserInput") or "")
         is_worker = is_background_worker_agent(raw_user_input, expanded)
         is_exhaustive = not is_worker and CampaignExecutionPolicy.is_active_exhaustive_session(
             raw_user_input, expanded
@@ -131,9 +136,11 @@ class TurnCompletionGate:
         max_gates = MAX_EXHAUSTIVE_STOP_CONTINUATIONS if is_exhaustive else MAX_STOP_CONTINUATIONS_PER_TURN
         exec_num = int(payload.get("executionNum") or 0)
         if max(exec_num, cls._count_prior_stop_gates(turn_steps)) >= max_gates:
+            ScreenshotCleanupPolicy.cleanup_on_turn_allow(
+                turn_steps, raw_user_input, expanded, cwd=cwd, is_worker=is_worker
+            )
             return {"decision": "allow"}
 
-        cwd = str(payload.get("cwd") or "")
         state = cls._collect_turn_state(turn_steps, cwd=cwd)
         latest_tokens = cls._latest_context_tokens(turn_steps)
         emergency_high_context = latest_tokens >= HIGH_CONTEXT_TOKEN_CEILING
@@ -152,9 +159,11 @@ class TurnCompletionGate:
             return cls._continue_preserving_reply(slash_handoff_issue, turn_steps)
 
         if emergency_high_context:
-            if state.needs_chrome_detach and not is_worker:
-                BrowserWorkflowPolicy.auto_detach_turn_tabs(state.active_chrome_tabs, expanded)
-            return {"decision": "allow"}
+            return ScreenshotCleanupPolicy.finalize_turn_allow(
+                needs_chrome_detach=state.needs_chrome_detach, active_chrome_tabs=state.active_chrome_tabs,
+                turn_steps=turn_steps, raw_user_input=raw_user_input, transcript_path=expanded,
+                cwd=cwd, is_worker=is_worker,
+            )
 
         checks = [
             None if is_worker else BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(turn_steps, raw_user_input),
@@ -304,10 +313,11 @@ class TurnCompletionGate:
         if swallowed_issue:
             return {"decision": "continue", "reason": swallowed_issue}
 
-        if state.needs_chrome_detach and not is_worker:
-            BrowserWorkflowPolicy.auto_detach_turn_tabs(state.active_chrome_tabs, transcript_path)
-
-        return {"decision": "allow"}
+        return ScreenshotCleanupPolicy.finalize_turn_allow(
+            needs_chrome_detach=state.needs_chrome_detach, active_chrome_tabs=state.active_chrome_tabs,
+            turn_steps=turn_steps, raw_user_input=raw_user_input, transcript_path=transcript_path,
+            cwd=cwd, is_worker=is_worker,
+        )
 
     @classmethod
     def _verify_chrome_form_gates(

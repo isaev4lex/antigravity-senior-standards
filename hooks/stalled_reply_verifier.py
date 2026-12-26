@@ -28,7 +28,7 @@ BG_TASK_TERMINAL_STATUS_RE = re.compile(
     re.IGNORECASE,
 )
 SUBAGENT_CREATED_ID_RE = re.compile(
-    r'Created\s+the\s+following\s+subagent:[\s\S]{0,280}?"conversationId"\s*:\s*"([0-9a-fA-F-]{36})"',
+    r'Created\s+the\s+following\s+subagents?:[\s\S]{0,600}?"conversationId"\s*:\s*"([0-9a-fA-F-]{36})"',
     re.IGNORECASE,
 )
 SUBAGENT_SYS_SENDER_RE = re.compile(r"\bsender=([0-9a-fA-F-]{36})\b", re.IGNORECASE)
