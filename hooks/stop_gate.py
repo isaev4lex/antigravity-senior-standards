@@ -27,7 +27,8 @@ from screenshot_cleanup_policy import ScreenshotCleanupPolicy
 from slash_command_router import SlashCommandAutoRouter
 from task_watchdog_policy import BackgroundTaskWatchdogPolicy
 from turn_diff_tracker import (
-    TurnDiffTracker, is_project_executable_code, is_project_ui_file, is_safe_regular_file, read_current_turn_steps,
+    TurnDiffTracker, collect_completed_subagent_edits, is_project_executable_code,
+    is_project_ui_file, is_safe_regular_file, read_current_turn_steps,
 )
 from visual_qa_verifier import VisualAndReplyVerifier
 
@@ -37,19 +38,17 @@ HIGH_CONTEXT_TOKEN_CEILING = 850000
 SOFT_DIALOGUE_LINT_CEILING = 320000
 
 IMAGE_EXTENSIONS = frozenset(
-    {".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".avif", ".bmp", ".tiff", ".tif", ".svg"}
+    {".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".avif", ".bmp", ".tiff", ".tif"}
 )
 CHROME_PASSIVE_TOOLS = frozenset({"chrome_detach", "chrome_status", "chrome_list_tabs"})
 CHROME_INSPECT_TOOLS = frozenset({"chrome_read_page", "chrome_get_page_text", "chrome_find"})
 CHROME_TAB_ID_IN_GENERIC_RE = re.compile(r'"tabId"\s*:\s*(\d+)')
 SNAPSHOT_INVALID_CONTROL_RE = re.compile(
-    r"(?:\[(?:ref_\d+)\][^\n\\]{0,160}\(invalid\)|"
-    r"\b(?:Phone is required|Please enter your location|This field is required)\b)",
+    r"(?:\[(?:ref_\d+)\][^\n\\]{0,160}\(invalid\)|\b(?:Phone is required|Please enter your location|This field is required)\b)",
     re.IGNORECASE,
 )
 NON_SUBMIT_TREE_ROLE_RE = re.compile(
-    r'(?:^|[\n"]|\\n)[ \t]*(?:checkbox|radio|combobox|option|textbox|searchbox|switch|tab)'
-    r'[ \t]+\\?"[^"\\\n]*\\?"[ \t]+\[(ref_\d+)\]',
+    r'(?:^|[\n"]|\\n)[ \t]*(?:checkbox|radio|combobox|option|textbox|searchbox|switch|tab)[ \t]+\\?"[^"\\\n]*\\?"[ \t]+\[(ref_\d+)\]',
     re.IGNORECASE,
 )
 HUMAN_GATE_BLOCKER_RE = re.compile(
@@ -105,7 +104,12 @@ class TurnCompletionGate:
     )
     KEEP_DAEMON_OPT_IN_PHRASES = (
         "leave running", "keep running", "start server", "dev server", "run server", "daemon", "background",
-        "\u043e\u0441\u0442\u0430\u0432\u044c \u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c", "\u0437\u0430\u043f\u0443\u0441\u0442\u0438 \u0441\u0435\u0440\u0432\u0435\u0440", "\u043f\u043e\u0434\u043d\u0438\u043c\u0438 \u0441\u0435\u0440\u0432\u0435\u0440", "\u0432 \u0444\u043e\u043d", "\u0434\u0435\u043c\u043e\u043d",
+        "accessible from phone", "from my phone",
+        "\u043e\u0441\u0442\u0430\u0432\u044c \u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c", "\u0437\u0430\u043f\u0443\u0441\u0442\u0438 \u0441\u0435\u0440\u0432\u0435\u0440",
+        "\u043f\u043e\u0434\u043d\u0438\u043c\u0438 \u0441\u0435\u0440\u0432\u0435\u0440", "\u0432 \u0444\u043e\u043d", "\u0434\u0435\u043c\u043e\u043d",
+        "\u0434\u043e\u0441\u0442\u0443\u043f\u043d\u044b\u043c \u0441 \u0442\u0435\u043b\u0435\u0444\u043e\u043d\u0430",
+        "\u043e\u0442\u043a\u0440\u044b\u0442\u044c \u0441 \u0442\u0435\u043b\u0435\u0444\u043e\u043d\u0430",
+        "\u0441\u043c\u043e\u0442\u0440\u0435\u0442\u044c \u0441 \u0442\u0435\u043b\u0435\u0444\u043e\u043d\u0430",
     )
 
     @classmethod
@@ -113,10 +117,8 @@ class TurnCompletionGate:
         if payload.get("terminationReason") != "NO_TOOL_CALL":
             return {"decision": "allow"}
         transcript_path = str(payload.get("transcriptPath") or "").strip()
-        if not transcript_path:
-            return {"decision": "allow"}
-        expanded = os.path.expanduser(transcript_path)
-        if not is_safe_regular_file(expanded):
+        expanded = os.path.expanduser(transcript_path) if transcript_path else ""
+        if not expanded or not is_safe_regular_file(expanded):
             return {"decision": "allow"}
         turn_steps = read_current_turn_steps(expanded)
         if not payload.get("fullyIdle", True):
@@ -130,58 +132,50 @@ class TurnCompletionGate:
             return {"decision": "allow"}
 
         is_worker = is_background_worker_agent(raw_user_input, expanded)
-        is_exhaustive = not is_worker and CampaignExecutionPolicy.is_active_exhaustive_session(
-            raw_user_input, expanded
-        )
+        is_exhaustive = not is_worker and CampaignExecutionPolicy.is_active_exhaustive_session(raw_user_input, expanded)
         max_gates = MAX_EXHAUSTIVE_STOP_CONTINUATIONS if is_exhaustive else MAX_STOP_CONTINUATIONS_PER_TURN
-        exec_num = int(payload.get("executionNum") or 0)
-        if max(exec_num, cls._count_prior_stop_gates(turn_steps)) >= max_gates:
-            ScreenshotCleanupPolicy.cleanup_on_turn_allow(
-                turn_steps, raw_user_input, expanded, cwd=cwd, is_worker=is_worker
-            )
+        if max(int(payload.get("executionNum") or 0), cls._count_prior_stop_gates(turn_steps)) >= max_gates:
+            ScreenshotCleanupPolicy.cleanup_on_turn_allow(turn_steps, raw_user_input, expanded, cwd=cwd, is_worker=is_worker)
             return {"decision": "allow"}
 
-        state = cls._collect_turn_state(turn_steps, cwd=cwd)
+        state = cls._collect_turn_state(turn_steps, cwd=cwd, transcript_path=expanded, is_worker=is_worker)
         latest_tokens = cls._latest_context_tokens(turn_steps)
         emergency_high_context = latest_tokens >= HIGH_CONTEXT_TOKEN_CEILING
-        soft_dialogue_skip = latest_tokens >= SOFT_DIALOGUE_LINT_CEILING
+        issues: list[str] = []
         if state.modified_files and not emergency_high_context:
             disk_issue = state.diff_tracker.audit_all_on_stop(raw_user_input)
             if disk_issue:
-                return cls._continue_preserving_reply(disk_issue, turn_steps)
-
-        infra_reply_issue = InfraSecurityPolicy.verify_reply_commands(turn_steps, state.modified_files, raw_user_input, is_worker)
-        if infra_reply_issue:
-            return cls._continue_preserving_reply(infra_reply_issue, turn_steps)
-
-        slash_handoff_issue = SlashCommandAutoRouter.verify_no_slash_command_buck_passing(turn_steps, raw_user_input)
-        if slash_handoff_issue:
-            return cls._continue_preserving_reply(slash_handoff_issue, turn_steps)
+                issues.append(disk_issue)
+        for early in (
+            InfraSecurityPolicy.verify_reply_commands(turn_steps, state.modified_files, raw_user_input, is_worker),
+            SlashCommandAutoRouter.verify_no_slash_command_buck_passing(turn_steps, raw_user_input),
+        ):
+            if early:
+                issues.append(early)
 
         if emergency_high_context:
+            if issues:
+                return cls._continue_with_aggregated_issues(issues, turn_steps)
             return ScreenshotCleanupPolicy.finalize_turn_allow(
                 needs_chrome_detach=state.needs_chrome_detach, active_chrome_tabs=state.active_chrome_tabs,
-                turn_steps=turn_steps, raw_user_input=raw_user_input, transcript_path=expanded,
-                cwd=cwd, is_worker=is_worker,
+                turn_steps=turn_steps, raw_user_input=raw_user_input, transcript_path=expanded, cwd=cwd, is_worker=is_worker,
             )
 
-        checks = [
-            None if is_worker else DialoguePolicy.verify_no_inline_progress_checklist(turn_steps),
-            None if is_worker else BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(turn_steps, raw_user_input),
-            None if is_worker else DialoguePolicy.verify_pending_user_action_visible(turn_steps),
-            None if is_worker else OperatorAutonomyPolicy.verify(turn_steps, state.diff_tracker, raw_user_input),
-            None
-            if is_worker
-            else FactualPrecisionPolicy.verify(
-                turn_steps,
-                raw_user_input,
-                expanded,
-                has_inspection_tool_call=state.has_inspection_tool_call,
-                latest_tokens=latest_tokens,
-            ),
-        ]
-        if not soft_dialogue_skip:
-            checks.extend((
+        if not is_worker:
+            for chk in (
+                DialoguePolicy.verify_no_inline_progress_checklist(turn_steps),
+                BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(turn_steps, raw_user_input),
+                DialoguePolicy.verify_pending_user_action_visible(turn_steps),
+                OperatorAutonomyPolicy.verify(turn_steps, state.diff_tracker, raw_user_input),
+                FactualPrecisionPolicy.verify(
+                    turn_steps, raw_user_input, expanded,
+                    has_inspection_tool_call=state.has_inspection_tool_call, latest_tokens=latest_tokens,
+                ),
+            ):
+                if chk:
+                    issues.append(chk)
+        if latest_tokens < SOFT_DIALOGUE_LINT_CEILING:
+            for chk in (
                 DialoguePolicy.verify_last_response_no_flattery(turn_steps),
                 DialoguePolicy.verify_evidence_before_verdict(turn_steps),
                 DialoguePolicy.verify_disruptive_command_warnings(turn_steps),
@@ -189,14 +183,13 @@ class TurnCompletionGate:
                 DialoguePolicy.verify_explanation_clarity(turn_steps),
                 DialoguePolicy.verify_no_permission_stalling(turn_steps, raw_user_input),
                 CitationLinkVerifier.verify_last_response(turn_steps),
-            ))
-        for issue in checks:
-            if issue:
-                return cls._continue_preserving_reply(issue, turn_steps)
+            ):
+                if chk:
+                    issues.append(chk)
 
         return cls._evaluate_runtime_completion_gates(
             state, turn_steps, raw_user_input, latest_tokens,
-            is_worker=is_worker, transcript_path=expanded, cwd=str(payload.get("cwd") or ""),
+            prior_issues=issues, is_worker=is_worker, transcript_path=expanded, cwd=cwd,
         )
 
     @classmethod
@@ -207,68 +200,65 @@ class TurnCompletionGate:
         raw_user_input: str,
         latest_tokens: int = 0,
         *,
+        prior_issues: list[str] | None = None,
         is_worker: bool = False,
         transcript_path: str = "",
         cwd: str = "",
     ) -> dict[str, Any]:
         last_user_input = raw_user_input.lower()
         skip_verification = any(phrase in last_user_input for phrase in cls.OPT_OUT_PHRASES)
+        human_blocked = cls._last_response_reports_human_blocker(turn_steps)
+        issues = list(prior_issues or [])
 
         if not skip_verification and state.last_code_edit_idx is not None:
             if state.last_code_verify_idx is None or state.last_code_verify_idx < state.last_code_edit_idx:
-                return cls._continue_preserving_reply(
+                issues.append(
                     f"SENIOR-STANDARDS CODE VERIFICATION GATE: You modified code file '{state.last_edited_code_file}' "
                     "without running any syntax, unit, resilience, or live verification check AFTER your final code "
-                    "edit. Verify your final changes end-to-end before reporting done.",
-                    turn_steps,
+                    "edit. Verify your final changes end-to-end before reporting done."
                 )
 
-        subagent_audit_issue = (
-            None
-            if skip_verification
-            else AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
-                turn_steps,
-                state.modified_files,
-                raw_user_input,
-                is_worker=is_worker,
-                cwd=cwd,
-                transcript_path=transcript_path,
+        if not skip_verification:
+            subagent_issue = AutonomousOrchestrationPolicy.verify_subagent_audit_on_stop(
+                turn_steps, state.modified_files, raw_user_input,
+                is_worker=is_worker, cwd=cwd, transcript_path=transcript_path,
             )
-        )
-        if subagent_audit_issue:
-            return cls._continue_preserving_reply(subagent_audit_issue, turn_steps)
+            if subagent_issue:
+                issues.append(subagent_issue)
 
         if not skip_verification and not is_worker and state.last_ui_edit_idx is not None:
             if state.last_visual_inspect_idx is None or state.last_visual_inspect_idx < state.last_ui_edit_idx:
-                return cls._continue_preserving_reply(
-                    VisualAndReplyVerifier.visual_qa_gate_reason(state.last_edited_ui_file), turn_steps
+                issues.append(VisualAndReplyVerifier.visual_qa_gate_reason(state.last_edited_ui_file))
+            else:
+                dual_issue = VisualAndReplyVerifier.verify_dual_viewport_qa(
+                    turn_steps, state.last_ui_edit_idx, cwd=cwd, last_edited_ui_file=state.last_edited_ui_file, transcript_path=transcript_path
                 )
-            dual_issue = VisualAndReplyVerifier.verify_dual_viewport_qa(
-                turn_steps, state.last_ui_edit_idx, cwd=cwd
-            )
-            if dual_issue:
-                return cls._continue_preserving_reply(dual_issue, turn_steps)
-        coverage_issue = None if (skip_verification or is_worker) else EvidenceCoveragePolicy.verify(turn_steps)
-        if coverage_issue:
-            return cls._continue_preserving_reply(coverage_issue, turn_steps)
+                if dual_issue:
+                    issues.append(dual_issue)
+
+        if not skip_verification and not is_worker:
+            cov_issue = EvidenceCoveragePolicy.verify(turn_steps)
+            if cov_issue:
+                issues.append(cov_issue)
 
         allow_persistent_daemon = any(p in last_user_input for p in cls.KEEP_DAEMON_OPT_IN_PHRASES)
         daemon_issue = BackgroundTaskWatchdogPolicy.evaluate_daemon_and_preview_lifecycle(
-            turn_steps,
-            state.last_daemon_start_idx,
-            state.last_task_kill_idx,
-            allow_persistent_daemon=allow_persistent_daemon,
-            is_worker=is_worker,
+            turn_steps, state.last_daemon_start_idx, state.last_task_kill_idx,
+            allow_persistent_daemon=allow_persistent_daemon, is_worker=is_worker,
         )
         if daemon_issue:
-            return cls._continue_preserving_reply(daemon_issue, turn_steps)
+            issues.append(daemon_issue)
 
-        human_blocked = cls._last_response_reports_human_blocker(turn_steps)
-        plan_close_issue = None if skip_verification else ProgressVisibilityPolicy.verify_plan_closed_on_stop(
-            turn_steps, raw_user_input, is_worker=is_worker, human_blocked=human_blocked, transcript_path=transcript_path
-        )
-        if plan_close_issue:
-            return cls._continue_preserving_reply(plan_close_issue, turn_steps)
+        if not skip_verification:
+            plan_issue = ProgressVisibilityPolicy.verify_plan_closed_on_stop(
+                turn_steps, raw_user_input, is_worker=is_worker, human_blocked=human_blocked, transcript_path=transcript_path
+            )
+            if plan_issue:
+                issues.append(plan_issue)
+
+        if issues:
+            return cls._continue_with_aggregated_issues(issues, turn_steps)
+
         form_issue = cls._verify_chrome_form_gates(state, turn_steps, skip_verification, human_blocked)
         if form_issue is not None:
             return form_issue
@@ -290,11 +280,7 @@ class TurnCompletionGate:
         if search_issue is not None:
             return search_issue
 
-        if (
-            not skip_verification
-            and not state.has_inspection_tool_call
-            and RootCausePolicy.is_recurring_failure_prompt(raw_user_input)
-        ):
+        if not skip_verification and not state.has_inspection_tool_call and RootCausePolicy.is_recurring_failure_prompt(raw_user_input):
             return cls._continue_preserving_reply(
                 "SENIOR-STANDARDS RECURRING-BUG AUDIT GATE: The user reported a recurring or multi-time bug and you "
                 "answered from memory with ZERO code/system inspection tool calls. Never assume your earlier patch "
@@ -303,11 +289,7 @@ class TurnCompletionGate:
                 turn_steps,
             )
 
-        empty_reply_issue = (
-            None
-            if is_worker
-            else VisualAndReplyVerifier.verify_non_empty_final_reply(turn_steps, raw_user_input)
-        )
+        empty_reply_issue = None if is_worker else VisualAndReplyVerifier.verify_non_empty_final_reply(turn_steps, raw_user_input)
         if empty_reply_issue:
             return {"decision": "continue", "reason": empty_reply_issue}
         swallowed_issue = None if is_worker else cls._swallowed_answer_issue(turn_steps)
@@ -316,17 +298,26 @@ class TurnCompletionGate:
 
         return ScreenshotCleanupPolicy.finalize_turn_allow(
             needs_chrome_detach=state.needs_chrome_detach, active_chrome_tabs=state.active_chrome_tabs,
-            turn_steps=turn_steps, raw_user_input=raw_user_input, transcript_path=transcript_path,
-            cwd=cwd, is_worker=is_worker,
+            turn_steps=turn_steps, raw_user_input=raw_user_input, transcript_path=transcript_path, cwd=cwd, is_worker=is_worker,
+        )
+
+    @classmethod
+    def _continue_with_aggregated_issues(cls, issues: list[str], turn_steps: list[dict[str, Any]]) -> dict[str, str]:
+        deduped: list[str] = []
+        for item in issues:
+            if item and item not in deduped:
+                deduped.append(item)
+        if len(deduped) == 1:
+            return cls._continue_preserving_reply(deduped[0], turn_steps)
+        numbered = "\n".join(f"{idx}. {msg}" for idx, msg in enumerate(deduped, 1))
+        return cls._continue_preserving_reply(
+            f"MULTIPLE STOP GATES FAILED - FIX ALL IN ONE PASS:\n{numbered}",
+            turn_steps,
         )
 
     @classmethod
     def _verify_chrome_form_gates(
-        cls,
-        state: TurnAuditState,
-        turn_steps: list[dict[str, Any]],
-        skip_verification: bool,
-        human_blocked: bool,
+        cls, state: TurnAuditState, turn_steps: list[dict[str, Any]], skip_verification: bool, human_blocked: bool
     ) -> dict[str, Any] | None:
         if skip_verification or human_blocked:
             return None
@@ -356,11 +347,8 @@ class TurnCompletionGate:
         cls, state: TurnAuditState, turn_steps: list[dict[str, Any]], skip_verification: bool
     ) -> dict[str, Any] | None:
         if (
-            not skip_verification
-            and state.chrome_inspected_page
-            and state.page_has_search_ui
-            and not state.chrome_typed_in_page
-            and cls._last_response_claims_ui_absence(turn_steps)
+            not skip_verification and state.chrome_inspected_page and state.page_has_search_ui
+            and not state.chrome_typed_in_page and cls._last_response_claims_ui_absence(turn_steps)
         ):
             return cls._continue_preserving_reply(
                 "SENIOR-STANDARDS UI SEARCH EXHAUSTION GATE: You claimed a field, form, or capability is "
@@ -395,11 +383,7 @@ class TurnCompletionGate:
         if last_gate_idx < 0:
             return None
         pre_max = max(
-            (
-                len(str(s.get("content") or "").strip())
-                for s in turn_steps[:last_gate_idx]
-                if s.get("type") == "PLANNER_RESPONSE"
-            ),
+            (len(str(s.get("content") or "").strip()) for s in turn_steps[:last_gate_idx] if s.get("type") == "PLANNER_RESPONSE"),
             default=0,
         )
         final_len = 0
@@ -417,7 +401,9 @@ class TurnCompletionGate:
         return None
 
     @classmethod
-    def _collect_turn_state(cls, turn_steps: list[dict[str, Any]], cwd: str = "") -> TurnAuditState:
+    def _collect_turn_state(
+        cls, turn_steps: list[dict[str, Any]], cwd: str = "", *, transcript_path: str = "", is_worker: bool = False
+    ) -> TurnAuditState:
         state = TurnAuditState()
         pending_tids: list[int] = []
         last_chrome_tid = -1
@@ -473,6 +459,17 @@ class TurnCompletionGate:
                 if res_step is not None and cls._was_rejected_before_effect(extracted, res_step):
                     continue
                 cls._record_tool_call(state, idx, tc, extracted, cwd=cwd, result_errored=cls._is_step_error(res_step))
+
+        if not is_worker and transcript_path:
+            for comp_idx, child_fp, is_ui, is_code, _is_fw in collect_completed_subagent_edits(turn_steps, transcript_path, cwd=cwd):
+                if (is_ui or is_code) and child_fp not in state.modified_files:
+                    state.modified_files.append(child_fp)
+                if is_ui and (state.last_ui_edit_idx is None or comp_idx >= state.last_ui_edit_idx):
+                    state.last_ui_edit_idx = comp_idx
+                    state.last_edited_ui_file = os.path.basename(child_fp)
+                if is_code and (state.last_code_edit_idx is None or comp_idx >= state.last_code_edit_idx):
+                    state.last_code_edit_idx = comp_idx
+                    state.last_edited_code_file = os.path.basename(child_fp)
         return state
 
     @staticmethod
@@ -517,7 +514,7 @@ class TurnCompletionGate:
         exempt = (MANDATE_TAG, "[CARD:", "AUTO-SLASH [", "[COMPACTION_MEMORY_VAULT:", "[PARENT_SESSION_MEMORY_VAULT:")
         if any(tag in content for tag in exempt):
             return False
-        return "Stop hook blocked termination:" in content or "SENIOR-STANDARDS" in content
+        return "Stop hook blocked termination:" in content or "MULTIPLE STOP GATES FAILED" in content or "SENIOR-STANDARDS" in content
 
     @classmethod
     def _count_prior_stop_gates(cls, turn_steps: list[dict[str, Any]]) -> int:
@@ -585,7 +582,10 @@ class TurnCompletionGate:
 
         if name == "read_file":
             state.has_inspection_tool_call = True
-            _, ext = os.path.splitext(str(args.get("Path") or "").lower())
+            raw_read = str(args.get("Path") or "")
+            if "/.user_uploaded/" in raw_read.replace("\\", "/").lower():
+                return
+            _, ext = os.path.splitext(raw_read.lower())
             if ext in IMAGE_EXTENSIONS and not result_errored:
                 state.last_visual_inspect_idx = idx
 

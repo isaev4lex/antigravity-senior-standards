@@ -18,6 +18,7 @@ from card_retriever import CardRetriever
 from codebase_scale_policy import CodebaseScalePolicy
 from models import GateVerdict, is_background_worker_agent, resolve_tool_path, unwrap_transcript_args
 from turn_diff_tracker import (
+    collect_completed_subagent_edits,
     is_project_executable_code,
     is_project_ui_file,
     is_safe_regular_file,
@@ -29,6 +30,9 @@ MIN_SOLO_MULTI_FILE_CODE_EDITS = 5
 MIN_SOLO_APP_OR_MISSION_FILES = 4
 MIN_GREENFIELD_FULL_WRITES = 2
 MIN_SOLO_HIGH_STAKES_CODE_EDITS = 2
+UI_MARKUP_OR_STYLE_EXTS = frozenset({".html", ".htm", ".css", ".scss", ".sass", ".less", ".vue", ".svelte"})
+FRONTEND_SCRIPT_EXTS = frozenset({".js", ".mjs", ".ts", ".jsx", ".tsx"})
+UI_ASSET_SUBDIRS = frozenset({"css", "styles", "style", "scss", "js", "scripts", "ts"})
 CRITIC_ROLE_RE = re.compile(
     r"\b(?:auditor|critic|review\w*|verifier|adversarial|psychology\s+qa)\b",
     re.IGNORECASE,
@@ -103,7 +107,11 @@ GREENFIELD_OR_MULTI_DELIVERABLE_RE = re.compile(
     r"\b(?:build|create|develop|design|architect)\s+(?:an?\s+|the\s+|our\s+)?(?:complete\s+|full\s+|interactive\s+|new\s+)?"
     r"(?:website|web\s+app(?:lication)?|study\s+portal|learning\s+(?:portal|platform|site|app)|"
     r"training\s+(?:portal|platform|simulator)|simulator|interactive\s+platform|multi[- ]page\s+(?:site|app))\b|"
-    r"\b(?:\u0441\u043e\u0437\u0434\u0430\w*|\u0440\u0430\u0437\u0440\u0430\u0431\u043e\u0442\u0430\w*|\u0441\u0434\u0435\u043b\u0430\u0439|\u043f\u0440\u043e\u0434\u0443\u043c\u0430\u0439|\u043f\u043e\u0441\u0442\u0440\u043e\u0439)\b"
+    r"\b(?:\u0441\u043e\u0437\u0434\u0430\w*|\u0440\u0430\u0437\u0440\u0430\u0431\u043e\u0442\u0430\w*|"
+    r"\u0441\u0434\u0435\u043b\u0430\u0439(?!\s+(?:\u044d\u0442\u043e\u0442\s+|\u043d\u0430\u0448\s+)?"
+    r"(?:\u0441\u0430\u0439\u0442|\u043f\u043e\u0440\u0442\u0430\u043b|\u043f\u043b\u0430\u0442\u0444\u043e\u0440\u043c\w*|\u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\w*)"
+    r"\s+[\u0430-\u044f\u0451-]+(?:\u044b\u043c|\u0438\u043c|\u043e\u0439|\u0435\u0439|\u0435\u0435)\b)|"
+    r"\u043f\u0440\u043e\u0434\u0443\u043c\u0430\u0439|\u043f\u043e\u0441\u0442\u0440\u043e\u0439)\b"
     r"[^\n.!?]{0,75}\b(?:\u0441\u0430\u0439\u0442(?:\s+\u0443\u0447\u0435\u0431\u043d\u0438\u043a)?|\u0432\u0435\u0431[-\s]?\u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\w*|"
     r"\u043f\u043e\u0440\u0442\u0430\u043b\w*|\u043f\u043b\u0430\u0442\u0444\u043e\u0440\u043c\w*|\u0442\u0440\u0435\u043d\u0430\u0436[\u0435\u0451]\u0440\w*|"
     r"\u0441\u0438\u043c\u0443\u043b\u044f\u0442\u043e\u0440\w*|\u0443\u0447\u0435\u0431\u043d\u0438\u043a\w*)\b|"
@@ -262,8 +270,11 @@ class AutonomousOrchestrationPolicy:
         if not turn_steps:
             return GateVerdict(True)
 
-        prior_distinct, used_subagent = cls._collect_pre_tool_solo_progress(turn_steps, target_low, cwd=cwd)
-        if used_subagent or any(p.lower() == target_low for p in prior_distinct):
+        collapse_ui = not bool(GREENFIELD_OR_MULTI_DELIVERABLE_RE.search(effective_user or ""))
+        prior_distinct, used_subagent, target_in_prior_unit = cls._collect_pre_tool_solo_progress(
+            turn_steps, target_apps[0], cwd=cwd, collapse_cohesive_ui=collapse_ui
+        )
+        if used_subagent or target_in_prior_unit or any(p.lower() == target_low for p in prior_distinct):
             return GateVerdict(True)
         if len(prior_distinct) < MIN_PRETOOL_SOLO_PROJECT_FILES - 1:
             return GateVerdict(True)
@@ -273,65 +284,94 @@ class AutonomousOrchestrationPolicy:
         return GateVerdict(
             False,
             f"SENIOR-STANDARDS PROACTIVE MULTI-AGENT ORCHESTRATION GATE: You already modified "
-            f"{len(prior_distinct)} distinct project code/UI files ({preview}) solo in this turn and are "
+            f"{len(prior_distinct)} distinct project code/UI units ({preview}) solo in this turn and are "
             f"attempting a {len(prior_distinct) + 1}th ('{base}') with 0 subagents invoked! Do NOT grind "
-            "5+ project files serially in a single thread: dispatch 2-6 parallel specialist subagents "
+            "5+ independent project modules serially in a single thread: dispatch 2-6 parallel specialist subagents "
             "(`invoke_subagent(TypeName='self', Model='inherit', Role=..., Prompt=...)` or `run_workflow` "
-            "with `model='inherit'`) with strictly disjoint file ownership across the remaining modules, "
+            "with `model='inherit'`) with strictly disjoint file ownership across orthogonal tracks, "
             "then run Wave-2 cold-eyes adversarial review (`principal-auditor` + Cognitive/UX Psychology "
             "Critic) before finishing.",
         )
 
     @classmethod
     def _collect_pre_tool_solo_progress(
-        cls, turn_steps: list[dict[str, Any]], target_low: str, *, cwd: str = ""
-    ) -> tuple[list[str], bool]:
-        prior_distinct: list[str] = []
-        seen_low: set[str] = set()
-
+        cls, turn_steps: list[dict[str, Any]], target_app: str, *, cwd: str = "", collapse_cohesive_ui: bool = False,
+    ) -> tuple[list[str], bool, bool]:
+        target_low = target_app.lower()
+        prior_candidates: list[str] = []
+        full_write_ui_count = 0
         for idx, step in enumerate(turn_steps):
-            if step.get("type") != "PLANNER_RESPONSE":
+            if step.get("type") != "PLANNER_RESPONSE" or not isinstance(step.get("tool_calls"), list):
                 continue
-            tcs = step.get("tool_calls")
-            if not isinstance(tcs, list):
-                continue
+            tcs = step["tool_calls"]
             results: list[dict[str, Any]] = []
             probe = idx + 1
             while probe < len(turn_steps) and turn_steps[probe].get("type") == "GENERIC":
                 results.append(turn_steps[probe])
                 probe += 1
-            is_in_progress_step = len(results) < len(tcs)
-
+            is_in_progress = len(results) < len(tcs)
             for pos, tc in enumerate(tcs):
-                if not isinstance(tc, dict):
-                    continue
-                if pos < len(results) and str(results[pos].get("status") or "").upper() == "ERROR":
-                    continue
-                if cls._is_non_browser_subagent_call(tc):
-                    return (prior_distinct, True)
-
+                if isinstance(tc, dict) and not (pos < len(results) and str(results[pos].get("status") or "").upper() == "ERROR"):
+                    if cls._is_non_browser_subagent_call(tc):
+                        return ([], True, False)
             for pos, tc in enumerate(tcs):
-                if not isinstance(tc, dict):
-                    continue
-                if pos < len(results) and str(results[pos].get("status") or "").upper() == "ERROR":
+                if not isinstance(tc, dict) or (pos < len(results) and str(results[pos].get("status") or "").upper() == "ERROR"):
                     continue
                 tname = str(tc.get("name") or "")
                 if tname not in ("write_file", "edit_file"):
                     continue
-                targs = unwrap_transcript_args(tc.get("args"))
-                raw_p = str(targs.get("Path") or "").strip('"')
-                if not raw_p:
-                    continue
-                _, cand_apps, _ = cls._classify_modified_files([raw_p], cwd=cwd)
+                raw_p = str(unwrap_transcript_args(tc.get("args")).get("Path") or "").strip('"')
+                _, cand_apps, _ = cls._classify_modified_files([raw_p], cwd=cwd) if raw_p else ([], [], [])
                 if not cand_apps:
                     continue
-                cand_low = cand_apps[0].lower()
-                if is_in_progress_step and pos >= len(results) and cand_low == target_low:
+                if is_in_progress and pos >= len(results) and cand_apps[0].lower() == target_low:
                     break
-                if cand_low not in seen_low:
-                    seen_low.add(cand_low)
-                    prior_distinct.append(cand_apps[0])
-        return (prior_distinct, False)
+                if tname == "write_file" and is_project_ui_file(cand_apps[0], cwd=cwd):
+                    full_write_ui_count += 1
+                prior_candidates.append(cand_apps[0])
+
+        eff_collapse = collapse_cohesive_ui or full_write_ui_count < 3
+        ui_roots = {
+            cls._normalize_ui_dir(os.path.dirname(p.replace("\\", "/").lower()))
+            for p in (prior_candidates + [target_app])
+            if eff_collapse and os.path.splitext(p.lower())[1] in UI_MARKUP_OR_STYLE_EXTS
+        }
+        prior_units: dict[str, str] = {}
+        for cand in prior_candidates:
+            prior_units.setdefault(cls._cohesive_unit_key(cand, cwd, ui_roots, eff_collapse), cand)
+        target_unit = cls._cohesive_unit_key(target_app, cwd, ui_roots, eff_collapse)
+        return (list(prior_units.values()), False, target_unit in prior_units)
+
+    @staticmethod
+    def _normalize_ui_dir(norm_dir: str) -> str:
+        parent = os.path.dirname(norm_dir)
+        return parent if (parent and os.path.basename(norm_dir) in UI_ASSET_SUBDIRS) else norm_dir
+
+    @classmethod
+    def _cohesive_unit_key(cls, norm_path: str, cwd: str, ui_roots: set[str], collapse_ui: bool) -> str:
+        low = norm_path.replace("\\", "/").lower()
+        if not collapse_ui:
+            return low
+        ext = os.path.splitext(low)[1]
+        ui_root = cls._normalize_ui_dir(os.path.dirname(low))
+        if ext in UI_MARKUP_OR_STYLE_EXTS and is_project_ui_file(norm_path, cwd=cwd):
+            return f"ui-markup:{ui_root}"
+        if ext in FRONTEND_SCRIPT_EXTS and (
+            is_project_ui_file(norm_path, cwd=cwd) or ui_root in ui_roots or cls._dir_has_ui_markup_on_disk(norm_path)
+        ):
+            return f"ui-script:{ui_root}"
+        return low
+
+    @staticmethod
+    def _dir_has_ui_markup_on_disk(norm_path: str) -> bool:
+        raw_dir = os.path.dirname(norm_path)
+        ui_dir = os.path.dirname(raw_dir) if os.path.basename(raw_dir).lower() in UI_ASSET_SUBDIRS else raw_dir
+        try:
+            return os.path.isdir(ui_dir) and any(
+                os.path.splitext(fn.lower())[1] in UI_MARKUP_OR_STYLE_EXTS for fn in os.listdir(ui_dir)
+            )
+        except OSError:
+            return False
 
     @staticmethod
     def _is_non_browser_subagent_call(tc: dict[str, Any]) -> bool:
@@ -354,14 +394,8 @@ class AutonomousOrchestrationPolicy:
 
     @classmethod
     def verify_subagent_audit_on_stop(
-        cls,
-        turn_steps: list[dict[str, Any]],
-        modified_files: list[str],
-        raw_user_input: str = "",
-        *,
-        is_worker: bool = False,
-        cwd: str = "",
-        transcript_path: str = "",
+        cls, turn_steps: list[dict[str, Any]], modified_files: list[str], raw_user_input: str = "",
+        *, is_worker: bool = False, cwd: str = "", transcript_path: str = "",
     ) -> str | None:
         effective_input = raw_user_input or ""
         if transcript_path:
@@ -379,6 +413,7 @@ class AutonomousOrchestrationPolicy:
                 prod_app_files,
                 high_stakes_files if len(high_stakes_files) >= MIN_SOLO_HIGH_STAKES_CODE_EDITS else [],
                 cwd=cwd,
+                transcript_path=transcript_path,
             )
         )
         needs_high_stakes_audit = len(high_stakes_files) >= MIN_SOLO_HIGH_STAKES_CODE_EDITS
@@ -473,27 +508,23 @@ class AutonomousOrchestrationPolicy:
 
     @classmethod
     def _inspect_subagent_activity(
-        cls,
-        turn_steps: list[dict[str, Any]],
-        prod_app_files: list[str],
-        high_stakes_files: list[str],
-        *,
-        cwd: str = "",
+        cls, turn_steps: list[dict[str, Any]], prod_app_files: list[str],
+        high_stakes_files: list[str], *, cwd: str = "", transcript_path: str = "",
     ) -> tuple[bool, bool, bool, int]:
         app_set = {p.lower() for p in prod_app_files}
         hs_set = {p.lower() for p in high_stakes_files}
         first_touch_app: dict[str, int] = {}
         first_touch_hs: dict[str, int] = {}
         full_write_app_first: dict[str, int] = {}
+        child_app_touches: dict[str, int] = {}
+        child_hs_touches: dict[str, int] = {}
         subagent_call_indices: list[int] = []
         critic_call_indices: list[int] = []
 
         for idx, step in enumerate(turn_steps):
-            if step.get("type") != "PLANNER_RESPONSE":
+            if step.get("type") != "PLANNER_RESPONSE" or not isinstance(step.get("tool_calls"), list):
                 continue
-            tool_calls = step.get("tool_calls")
-            if not isinstance(tool_calls, list):
-                continue
+            tool_calls = step["tool_calls"]
             generic_results: list[dict[str, Any]] = []
             probe = idx + 1
             while probe < len(turn_steps) and turn_steps[probe].get("type") == "GENERIC":
@@ -508,17 +539,21 @@ class AutonomousOrchestrationPolicy:
                 if res is not None and str(res.get("status") or "").upper() == "ERROR":
                     continue
                 cls._record_step_tool(
-                    idx,
-                    tc,
-                    cwd,
-                    app_set,
-                    hs_set,
-                    first_touch_app,
-                    first_touch_hs,
-                    full_write_app_first,
-                    subagent_call_indices,
-                    critic_call_indices,
+                    idx, tc, cwd, app_set, hs_set, first_touch_app, first_touch_hs,
+                    full_write_app_first, subagent_call_indices, critic_call_indices,
                 )
+
+        if transcript_path:
+            for comp_idx, child_fp, _is_ui, _is_code, is_fw in collect_completed_subagent_edits(turn_steps, transcript_path, cwd=cwd):
+                norm_c = resolve_tool_path(child_fp, cwd).replace("\\", "/").lower()
+                if norm_c in app_set:
+                    first_touch_app.setdefault(norm_c, comp_idx)
+                    if is_fw:
+                        full_write_app_first.setdefault(norm_c, comp_idx)
+                    child_app_touches[norm_c] = max(child_app_touches.get(norm_c, -1), comp_idx)
+                if norm_c in hs_set:
+                    first_touch_hs.setdefault(norm_c, comp_idx)
+                    child_hs_touches[norm_c] = max(child_hs_touches.get(norm_c, -1), comp_idx)
 
         used_any = bool(subagent_call_indices)
         fw_count = len(full_write_app_first)
@@ -526,43 +561,37 @@ class AutonomousOrchestrationPolicy:
             return (False, False, False, fw_count)
         audited_hs = False
         if first_touch_hs and critic_call_indices:
+            last_critic = max(critic_call_indices)
             max_hs_first = max(first_touch_hs.values())
-            audited_hs = any(c_idx > max_hs_first for c_idx in critic_call_indices) or any(
-                sum(1 for t_idx in first_touch_hs.values() if t_idx < c_idx) >= MIN_SOLO_HIGH_STAKES_CODE_EDITS
-                for c_idx in critic_call_indices
-            )
+            post_critic_child_hs = sum(1 for c_i in child_hs_touches.values() if c_i > last_critic)
+            if post_critic_child_hs == 0:
+                audited_hs = any(c_idx > max_hs_first for c_idx in critic_call_indices) or any(
+                    sum(1 for t_idx in first_touch_hs.values() if t_idx < c_idx) >= MIN_SOLO_HIGH_STAKES_CODE_EDITS
+                    for c_idx in critic_call_indices
+                )
         audited_app = False
         if first_touch_app and critic_call_indices:
+            last_critic = max(critic_call_indices)
             max_app_first = max(first_touch_app.values())
-            audited_app = any(c_idx > max_app_first for c_idx in critic_call_indices)
-            if not audited_app:
-                last_critic = max(critic_call_indices)
-                post_critic_full_writes = sum(
-                    1 for fw_idx in full_write_app_first.values() if fw_idx > last_critic
-                )
-                if post_critic_full_writes < MIN_SOLO_APP_OR_MISSION_FILES:
-                    audited_app = any(
-                        (sum(1 for t_idx in first_touch_app.values() if t_idx < c_idx) >= MIN_SOLO_APP_OR_MISSION_FILES)
-                        or (
-                            any(w_idx < c_idx for w_idx in subagent_call_indices)
-                            and any(t_idx < c_idx for t_idx in first_touch_app.values())
-                        )
-                        for c_idx in critic_call_indices
+            post_critic_new_builds = sum(1 for fw_idx in full_write_app_first.values() if fw_idx > last_critic) + sum(
+                1 for ch_idx in child_app_touches.values() if ch_idx > last_critic
+            )
+            if post_critic_new_builds < MIN_SOLO_APP_OR_MISSION_FILES:
+                audited_app = any(c_idx > max_app_first for c_idx in critic_call_indices) or any(
+                    (sum(1 for t_idx in first_touch_app.values() if t_idx < c_idx) >= MIN_SOLO_APP_OR_MISSION_FILES)
+                    or (
+                        any(w_idx < c_idx for w_idx in subagent_call_indices)
+                        and any(t_idx < c_idx for t_idx in first_touch_app.values())
                     )
+                    for c_idx in critic_call_indices
+                )
         return (used_any, audited_hs, audited_app, fw_count)
 
     @staticmethod
     def _record_step_tool(
-        idx: int,
-        tc: dict[str, Any],
-        cwd: str,
-        app_set: set[str],
-        hs_set: set[str],
-        first_touch_app: dict[str, int],
-        first_touch_hs: dict[str, int],
-        full_write_app_first: dict[str, int],
-        subagent_call_indices: list[int],
-        critic_call_indices: list[int],
+        idx: int, tc: dict[str, Any], cwd: str, app_set: set[str], hs_set: set[str],
+        first_touch_app: dict[str, int], first_touch_hs: dict[str, int], full_write_app_first: dict[str, int],
+        subagent_call_indices: list[int], critic_call_indices: list[int],
     ) -> None:
         tname = str(tc.get("name") or "")
         targs = unwrap_transcript_args(tc.get("args"))

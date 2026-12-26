@@ -23,11 +23,13 @@ from test_runtime_policies import (
     TestZeroAiFootprintPolicy,
 )
 from test_screenshot_cleanup import TestScreenshotLifecycleCleanup
+from test_v68_cognitive_and_dom_physics import TestCognitiveArchitectureAndDomPhysics
 from token_policy import TokenEfficiencyPolicy
 
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXPORTED_SUITES = (
     TestAntiHallucinationShield,
+    TestCognitiveArchitectureAndDomPhysics,
     TestDialogueAndLiveSteerPolicies,
     TestScreenshotLifecycleCleanup,
     TestZeroAiFootprintPolicy,
@@ -97,6 +99,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "scripts", "package_release.py"),
             os.path.join(PLUGIN_DIR, "hooks", "test_runtime_policies.py"),
             os.path.join(PLUGIN_DIR, "hooks", "test_screenshot_cleanup.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "test_v68_cognitive_and_dom_physics.py"),
             os.path.join(PLUGIN_DIR, "hooks", "test_guard.py"),
             os.path.join(
                 PLUGIN_DIR, "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js"

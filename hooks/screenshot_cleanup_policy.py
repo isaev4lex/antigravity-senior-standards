@@ -31,7 +31,7 @@ UUID_DIR_RE = re.compile(
     re.IGNORECASE,
 )
 SAVED_SCREENSHOT_OUT_RE = re.compile(
-    r"Saved screenshot to ([^\r\n]+?)\s+\(image/[a-z0-9.+-]+\)",
+    r"Saved screenshot to ([^\r\n]+?)\s+\(image/[a-z0-9.+-]+(?:,\s*\d+x\d+)?\)",
     re.IGNORECASE,
 )
 USER_UPLOADED_PATH_STRIP_RE = re.compile(

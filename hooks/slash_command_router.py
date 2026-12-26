@@ -19,27 +19,23 @@ from codebase_scale_policy import CodebaseScalePolicy
 from workspace_canon_policy import WorkspaceCanonPolicy
 
 MAX_SKILL_FRONTMATTER_BYTES = 2048
-MAX_SKILL_PRELOAD_CHARS = 8800
+MAX_SKILL_PRELOAD_CHARS = 5600
 MAX_DYNAMIC_SKILLS_PER_TURN = 2
 COMPACT_ADVISORY_TOKEN_THRESHOLD = 165000
+CAREER_SKILL_CUE_RE = re.compile(r"\b(?:cv|resume|rezumeshka|job[- ]?search|career|linkedin)\b", re.IGNORECASE)
 
-INTERNAL_SKIP_SKILLS = frozenset(
-    {
-        "security-review", "product-ui-ux-qa", "production-engineering", "project-guru", "conversations",
-        "swarm_monitor", "swarm_pane", "swarm_narrator", "native_swarm", "chrome-bridge",
-    }
-)
-
-GENERIC_TRIGGER_STOPLIST = frozenset(
-    {
-        "security", "cybersecurity", "review", "project", "projects", "design", "frontend", "backend",
-        "python", "django", "fastapi", "docker", "linux", "macos", "windows", "server", "servers",
-        "plugin", "plugins", "system", "google", "claude", "import", "history", "linkedin", "github",
-        "resume", "interviews", "applications", "android", "wordpress", "joomla", "guitar",
-        "translation", "translations", "personal", "company", "other", "local", "guide", "chrome",
-        "bridge", "workflow", "workflows", "automation",
-    }
-)
+INTERNAL_SKIP_SKILLS = frozenset({
+    "security-review", "product-ui-ux-qa", "production-engineering", "project-guru", "conversations",
+    "swarm_monitor", "swarm_pane", "swarm_narrator", "native_swarm", "chrome-bridge",
+})
+GENERIC_TRIGGER_STOPLIST = frozenset({
+    "security", "cybersecurity", "review", "project", "projects", "design", "frontend", "backend",
+    "python", "django", "fastapi", "docker", "linux", "macos", "windows", "server", "servers",
+    "plugin", "plugins", "system", "google", "claude", "import", "history", "linkedin", "github",
+    "resume", "interviews", "applications", "android", "wordpress", "joomla", "guitar",
+    "translation", "translations", "personal", "company", "other", "local", "guide", "chrome",
+    "bridge", "workflow", "workflows", "automation",
+})
 
 EXPLICIT_LEADING_SLASH_RE = re.compile(r"(?:^|\s)/([a-z0-9][a-z0-9_-]{1,36})\b", re.IGNORECASE)
 
@@ -239,7 +235,9 @@ class SlashCommandAutoRouter:
 
         cls._route_engineering_modes(user_input, explicit_cmds, is_career_search, recurring_bug, plugin_root, directives)
         cls._route_orchestration_modes(user_input, explicit_cmds, is_career_search, payload, directives)
-        cls._route_dynamic_installed_skills(user_input, explicit_cmds, payload, directives, active_skill_tags)
+        cls._route_dynamic_installed_skills(
+            user_input, explicit_cmds, payload, directives, active_skill_tags, is_career_search=is_career_search
+        )
         if not is_career_search:
             whole_mission = bool(BROAD_MULTI_DOMAIN_MISSION_RE.search(user_input) or CodebaseScalePolicy.is_whole_codebase_mission(user_input))
             is_multi_track = AutonomousOrchestrationPolicy.is_multi_track_orchestration_prompt(user_input)
@@ -267,13 +265,8 @@ class SlashCommandAutoRouter:
 
     @classmethod
     def _route_engineering_modes(
-        cls,
-        user_input: str,
-        explicit_cmds: set[str],
-        is_career_search: bool,
-        recurring_bug: bool,
-        plugin_root: str,
-        directives: list[str],
+        cls, user_input: str, explicit_cmds: set[str], is_career_search: bool,
+        recurring_bug: bool, plugin_root: str, directives: list[str],
     ) -> None:
         if is_career_search:
             return
@@ -301,11 +294,12 @@ class SlashCommandAutoRouter:
             ui_md = os.path.join(plugin_root, "skills", "product-ui-ux-qa", "SKILL.md")
             auditor_js = os.path.join(plugin_root, "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js")
             directives.append(
-                f"AUTO-SLASH [/product-ui-ux-qa ACTIVATED]: Frontend/UI authoring scope detected. Follow '{ui_md}': "
-                "preserve existing fonts/palette/flat-surface laws, keep forms/settings in ~540-640px centered columns "
-                "(never >660px stretched inputs, >330px numeric fields, >420px brick CTAs, or >180px divorced right-edge "
-                f"label hints) while multi-pane workspaces use ~880-1152px, auto-close transient menus/popovers on link click/nav/Esc, walk flows interactively via chrome_click, run '{auditor_js}' (all 26 metrics === 0) at "
-                "1440px + 390px, and critically read EVERY captured PNG with read_file."
+                f"AUTO-SLASH [/product-ui-ux-qa ACTIVATED]: Follow '{ui_md}': preserve typography/palette/tokens, "
+                "center forms at ~540-640px (inputs <=660px, buttons <=420px, inline hints <=180px) vs ~880-1152px "
+                "workspaces, enforce elastic height:auto + appearance:none on multi-line controls and unbroken modal "
+                "flex/min-height:0 scroll chains, auto-close transient overlays, exercise states via chrome_click, "
+                f"run chrome_eval(tabId=..., expressionFile='{auditor_js}') (zero inline JS paste; all 26 metrics === 0) "
+                "at 1440px + 390px, and inspect full below-the-fold 390px (fullPage=true or scrolled) + 1440px PNGs via read_file."
             )
 
         if "production-engineering" not in explicit_cmds and PRODUCTION_ENGINEERING_RE.search(user_input):
@@ -326,12 +320,8 @@ class SlashCommandAutoRouter:
 
     @classmethod
     def _route_orchestration_modes(
-        cls,
-        user_input: str,
-        explicit_cmds: set[str],
-        is_career_search: bool,
-        payload: dict[str, Any],
-        directives: list[str],
+        cls, user_input: str, explicit_cmds: set[str], is_career_search: bool,
+        payload: dict[str, Any], directives: list[str],
     ) -> None:
         if "plan" not in explicit_cmds and not is_career_search and PLAN_FIRST_EXPLICIT_RE.search(user_input):
             directives.append(
@@ -439,38 +429,43 @@ class SlashCommandAutoRouter:
 
     @classmethod
     def _route_dynamic_installed_skills(
-        cls,
-        user_input: str,
-        explicit_cmds: set[str],
-        payload: dict[str, Any],
-        directives: list[str],
-        active_skill_tags: set[str] | None = None,
+        cls, user_input: str, explicit_cmds: set[str], payload: dict[str, Any],
+        directives: list[str], active_skill_tags: set[str] | None = None, *, is_career_search: bool = False,
     ) -> None:
         loaded_tags = active_skill_tags or set()
         workspaces = cls._collect_workspace_paths(payload)
         candidates = cls._discover_external_skill_files(workspaces)
-        scored: list[tuple[int, str, str]] = []
+        scored: list[tuple[int, str, str, bool]] = []
 
         for skill_path in candidates:
             meta = cls._read_skill_frontmatter(skill_path)
             if not meta or meta["disabled"]:
                 continue
-            name = meta["name"]
-            if f"/{name}" in loaded_tags:
+            name, desc = meta["name"], meta["description"]
+            if f"/{name}" in loaded_tags or name.lower() in INTERNAL_SKIP_SKILLS or name.lower() in explicit_cmds:
                 continue
-            if name.lower() in INTERNAL_SKIP_SKILLS or name.lower() in explicit_cmds:
-                continue
-            score = cls._score_external_skill(name, meta["description"], skill_path, user_input, workspaces)
+            score, is_ws_local, token_score = cls._evaluate_external_skill_match(
+                name, desc, skill_path, user_input, workspaces
+            )
             if score > 0:
-                scored.append((score, name, skill_path))
+                should_inline = (
+                    is_ws_local
+                    or token_score > 0
+                    or (is_career_search and bool(CAREER_SKILL_CUE_RE.search(f"{name} {desc}")))
+                )
+                scored.append((score, name, skill_path, should_inline))
 
         scored.sort(key=lambda item: (-item[0], item[1]))
-        for _score, name, skill_path in scored[:MAX_DYNAMIC_SKILLS_PER_TURN]:
+        for _score, name, skill_path, should_inline in scored[:MAX_DYNAMIC_SKILLS_PER_TURN]:
+            if not should_inline:
+                directives.append(
+                    f"AUTO-SLASH [/{name} PROJECT SKILL AVAILABLE]: Workspace matches '{skill_path}' - "
+                    f"call read_file on it first ONLY if this task touches {name}."
+                )
+                continue
             body = cls._read_safe_skill_excerpt(skill_path)
             if body:
-                directives.append(
-                    f"AUTO-SLASH [/{name} PROJECT SKILL PRELOADED FROM {skill_path}]:\n{body}"
-                )
+                directives.append(f"AUTO-SLASH [/{name} PROJECT SKILL PRELOADED FROM {skill_path}]:\n{body}")
 
     @staticmethod
     def _collect_workspace_paths(payload: dict[str, Any]) -> list[str]:
@@ -555,20 +550,23 @@ class SlashCommandAutoRouter:
 
     @classmethod
     def _score_external_skill(
-        cls,
-        name: str,
-        description: str,
-        skill_path: str,
-        user_input: str,
-        workspaces: list[str],
+        cls, name: str, description: str, skill_path: str, user_input: str, workspaces: list[str],
     ) -> int:
+        return cls._evaluate_external_skill_match(name, description, skill_path, user_input, workspaces)[0]
+
+    @classmethod
+    def _evaluate_external_skill_match(
+        cls, name: str, description: str, skill_path: str, user_input: str, workspaces: list[str],
+    ) -> tuple[int, bool, int]:
+        del name
         best_path_score = 0
+        is_workspace_local = False
         norm_md = os.path.normcase(os.path.realpath(skill_path))
         for ws in workspaces:
             for rel_dir in (os.path.join(".agents", "skills"), os.path.join(".agent", "skills")):
-                ws_skills_root = os.path.join(ws, rel_dir) + os.sep
-                if norm_md.startswith(ws_skills_root):
+                if norm_md.startswith(os.path.join(ws, rel_dir) + os.sep):
                     best_path_score = max(best_path_score, 130)
+                    is_workspace_local = True
 
         for raw_path in SKILL_PATH_IN_DESC_RE.findall(description):
             clean_raw = raw_path.rstrip(".,;:)'\"*").rstrip("\\/")
@@ -584,8 +582,7 @@ class SlashCommandAutoRouter:
 
         token_score = 0
         for clause_m in SKILL_LOAD_CLAUSE_RE.finditer(description):
-            clause = clause_m.group(1)
-            for tok in DISTINCT_IDENTIFIER_RE.findall(clause):
+            for tok in DISTINCT_IDENTIFIER_RE.findall(clause_m.group(1)):
                 low = tok.lower().strip("._-")
                 if len(low) < 4 or low in GENERIC_TRIGGER_STOPLIST:
                     continue
@@ -594,27 +591,27 @@ class SlashCommandAutoRouter:
                     or (any(c.isupper() for c in tok[1:]) and any(c.islower() for c in tok))
                     or len(low) >= 8
                 )
-                if not is_distinct:
-                    continue
-                if re.search(rf"(?<![A-Za-z0-9_-]){re.escape(tok)}(?![A-Za-z0-9_-])", user_input, re.IGNORECASE):
+                if is_distinct and re.search(rf"(?<![A-Za-z0-9_-]){re.escape(tok)}(?![A-Za-z0-9_-])", user_input, re.IGNORECASE):
                     token_score = max(token_score, 90)
 
-        return best_path_score + token_score
+        return (best_path_score + token_score, is_workspace_local, token_score)
 
     @staticmethod
     def _read_safe_skill_excerpt(skill_path: str) -> str:
         try:
             with open(skill_path, "r", encoding="utf-8", errors="replace") as fh:
-                content = fh.read(MAX_SKILL_PRELOAD_CHARS + 256)
+                content = fh.read(MAX_SKILL_PRELOAD_CHARS + MAX_SKILL_FRONTMATTER_BYTES + 2048)
+                more_exists = bool(fh.read(1))
         except OSError:
             return ""
         if content.startswith("---"):
             end_idx = content.find("\n---", 3)
             if end_idx >= 0:
                 content = content[end_idx + 4 :].lstrip()
-        if len(content) <= MAX_SKILL_PRELOAD_CHARS:
+        if not more_exists and len(content) <= MAX_SKILL_PRELOAD_CHARS:
             return content.strip()
-        clipped = content[:MAX_SKILL_PRELOAD_CHARS].rsplit("\n", 1)[0].strip()
+        window = content[:MAX_SKILL_PRELOAD_CHARS]
+        clipped = (window.rsplit("\n", 1)[0] if "\n" in window else window).strip()
         return f"{clipped}\n\n[... read full skill via read_file('{skill_path}') if deeper sections are needed]"
 
     @classmethod

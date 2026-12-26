@@ -11,51 +11,28 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from browser_patterns import (
-    AUTH_REDIRECT_URL_RE,
-    BROWSER_DELEGATION_OPTOUT_RE,
-    BUTTON_DIAL_PICKER_RE,
-    CHROME_DIRECT_PREFIX,
-    COMBOBOX_TREE_LINE_RE,
-    COUNTRY_LABEL_RE,
-    DIAL_CODE_HINT_RE,
-    FENCED_CODE_STRIP_RE,
-    FIND_ROLE_JSON_RE,
-    HUMAN_ONLY_BROWSER_EXEMPT_RE,
-    LAZY_BROWSER_DELEGATION_RE,
-    LEADING_PLUS_DIAL_RE,
-    LOCAL_DEV_HOST_RE,
-    NON_SUBMIT_ROLE_LINE_RE,
-    ON_PAGE_SEARCH_CONTROL_RE,
-    OPTION_TREE_LINE_RE,
-    PHONE_LABEL_RE,
-    PHONE_TEXTBOX_LINE_RE,
-    PURE_LETTERS_NAME_RE,
-    SEARCH_COMBOBOX_LABEL_RE,
-    SNAPSHOT_TAB_ID_RE,
-    UI_ABSENCE_CLAIM_RE,
-    WEBMAIL_EVAL_EXEMPT_HOST_RE,
+    AUTH_REDIRECT_URL_RE, BROWSER_DELEGATION_OPTOUT_RE, BUTTON_DIAL_PICKER_RE, CHROME_DIRECT_PREFIX,
+    COMBOBOX_TREE_LINE_RE, COUNTRY_LABEL_RE, DIAL_CODE_HINT_RE, FENCED_CODE_STRIP_RE, FIND_ROLE_JSON_RE,
+    HUMAN_ONLY_BROWSER_EXEMPT_RE, LAZY_BROWSER_DELEGATION_RE, LEADING_PLUS_DIAL_RE, LOCAL_DEV_HOST_RE,
+    NON_SUBMIT_ROLE_LINE_RE, ON_PAGE_SEARCH_CONTROL_RE, OPTION_TREE_LINE_RE, PHONE_LABEL_RE,
+    PHONE_TEXTBOX_LINE_RE, PURE_LETTERS_NAME_RE, SEARCH_COMBOBOX_LABEL_RE, SNAPSHOT_TAB_ID_RE,
+    UI_ABSENCE_CLAIM_RE, WEBMAIL_EVAL_EXEMPT_HOST_RE,
 )
-from models import GateVerdict, is_user_turn_boundary, rehydrate_truncated_steps, unwrap_transcript_args
+from models import GateVerdict, is_user_turn_boundary, rehydrate_truncated_steps, resolve_tool_path, unwrap_transcript_args
 
 MAX_SERIAL_SINGLE_TAB_DISTINCT_PATHS = 4
 MAX_CONSECUTIVE_SINGLE_TAB_EVALS = 7
 MAX_TRANSCRIPT_SCAN_BYTES = 393216
+AUDITOR_SCRIPT_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js")
+)
 DOM_AUDIT_TRIGGER_TOKENS = (
-    "DomGeometryAuditor",
-    "pageHorizontalOverflowPx",
-    "squeezedWorkspaceCount",
-    "orphanedButtonRowCount",
+    "DomGeometryAuditor", "pageHorizontalOverflowPx", "squeezedWorkspaceCount", "orphanedButtonRowCount",
     "oversizedFormControlCount", "openTransientOverlayCount", "brokenMediaCount", "fixedOverlayOcclusionCount",
 )
 DOM_AUDIT_REQUIRED_TOKENS = (
-    "class DomGeometryAuditor",
-    "_auditDesktopProportions",
-    "_auditFormActionBalance",
-    "_auditFormControlPsychology",
-    "_auditDivorcedLabelHints",
-    "_auditFonts",
-    "oversizedFormControlCount",
-    "oversizedActionButtonCount",
+    "class DomGeometryAuditor", "_auditDesktopProportions", "_auditFormActionBalance", "_auditFormControlPsychology",
+    "_auditDivorcedLabelHints", "_auditFonts", "oversizedFormControlCount", "oversizedActionButtonCount",
     "divorcedLabelHintCount", "_auditInteractionErgonomics", "openTransientOverlayCount", "deadZoneMenuRowCount",
     "_auditOverlayOcclusion", "brokenMediaCount", "fixedOverlayOcclusionCount",
 )
@@ -67,13 +44,9 @@ HARDCODED_ZERO_METRIC_RE = re.compile(
 )
 
 __all__ = [
-    "BrowserAndWorkspacePolicy",
-    "BrowserWorkflowPolicy",
-    "COMBOBOX_TREE_LINE_RE",
-    "FormControlState",
-    "ON_PAGE_SEARCH_CONTROL_RE",
-    "OPTION_TREE_LINE_RE",
-    "UI_ABSENCE_CLAIM_RE",
+    "AUDITOR_SCRIPT_PATH", "BrowserAndWorkspacePolicy", "BrowserWorkflowPolicy",
+    "COMBOBOX_TREE_LINE_RE", "FormControlState", "ON_PAGE_SEARCH_CONTROL_RE",
+    "OPTION_TREE_LINE_RE", "UI_ABSENCE_CLAIM_RE",
 ]
 
 
@@ -158,7 +131,7 @@ class BrowserWorkflowPolicy:
                 return raw.lower()
             clean_path = parts.path.rstrip("/") or "/"
             return f"{parts.scheme.lower()}://{parts.netloc.lower()}{clean_path}"
-        except Exception:
+        except ValueError:
             return raw.lower()
 
     @classmethod
@@ -168,7 +141,7 @@ class BrowserWorkflowPolicy:
         mcp_args: dict[str, Any],
         payload: dict[str, Any],
     ) -> GateVerdict:
-        stub_verdict = cls._check_dom_auditor_integrity(mcp_tool, mcp_args)
+        stub_verdict = cls._check_dom_auditor_integrity(mcp_tool, mcp_args, cwd=str(payload.get("cwd") or ""))
         if not stub_verdict.allowed:
             return stub_verdict
 
@@ -285,10 +258,8 @@ class BrowserWorkflowPolicy:
             state.option_refs.add((tid, match.group(2)))
         for match in NON_SUBMIT_ROLE_LINE_RE.finditer(content):
             state.option_refs.add((tid, match.group(1)))
-
         for _match in BUTTON_DIAL_PICKER_RE.finditer(content):
             state.tabs_with_country_picker.add(tid)
-
         for match in PHONE_TEXTBOX_LINE_RE.finditer(content):
             state.phone_textbox_refs.add((tid, match.group(2)))
 
@@ -426,7 +397,10 @@ class BrowserWorkflowPolicy:
                 and chrome_calls[0][0] == "chrome_eval"
                 and isinstance(target_tab, int)
                 and chrome_calls[0][1].get("tabId") == target_tab
-                and not cls._is_exempt_eval_expression(str(chrome_calls[0][1].get("expression") or ""))
+                and not cls._is_exempt_eval_expression(
+                    str(chrome_calls[0][1].get("expression") or ""),
+                    str(chrome_calls[0][1].get("expressionFile") or ""),
+                )
             ):
                 consecutive_single_evals += 1
             else:
@@ -443,18 +417,9 @@ class BrowserWorkflowPolicy:
                 and not LOCAL_DEV_HOST_RE.match(cur_host)
             ):
                 key_tid = cls._clean_tid(target_tab)
-                prior_urls = [
-                    u for idx_t, urls in nav_history_by_tab.items()
-                    if idx_t in (key_tid, -1)
-                    for u in urls
-                ]
-                returned_to_hub = (
-                    len(prior_urls) >= 2
-                    and norm_cur in prior_urls[:-1]
-                    and prior_urls[-1] != norm_cur
-                )
-                distinct_visited = set(prior_urls) | {norm_cur}
-                if returned_to_hub or len(distinct_visited) >= MAX_SERIAL_SINGLE_TAB_DISTINCT_PATHS:
+                prior_urls = [u for idx_t, urls in nav_history_by_tab.items() if idx_t in (key_tid, -1) for u in urls]
+                returned_to_hub = len(prior_urls) >= 2 and norm_cur in prior_urls[:-1] and prior_urls[-1] != norm_cur
+                if returned_to_hub or len(set(prior_urls) | {norm_cur}) >= MAX_SERIAL_SINGLE_TAB_DISTINCT_PATHS:
                     return GateVerdict(
                         False,
                         "PARALLEL MULTI-TAB WAVE GATE: Stop crawling multiple URLs sequentially inside a single "
@@ -466,11 +431,12 @@ class BrowserWorkflowPolicy:
 
         tab_host = latest_host_by_tab.get(cls._clean_tid(target_tab), "") or latest_host_by_tab.get(-1, "")
         cur_expr = str(mcp_args.get("expression") or "")
+        cur_expr_file = str(mcp_args.get("expressionFile") or "")
         if (
             mcp_tool == "chrome_eval"
             and consecutive_single_evals >= MAX_CONSECUTIVE_SINGLE_TAB_EVALS
             and not WEBMAIL_EVAL_EXEMPT_HOST_RE.search(tab_host.split(":")[0])
-            and not cls._is_exempt_eval_expression(cur_expr)
+            and not cls._is_exempt_eval_expression(cur_expr, cur_expr_file)
         ):
             return GateVerdict(
                 False,
@@ -482,26 +448,41 @@ class BrowserWorkflowPolicy:
 
         return GateVerdict(True)
 
-    @staticmethod
-    def _check_dom_auditor_integrity(mcp_tool: str, mcp_args: dict[str, Any]) -> GateVerdict:
+    @classmethod
+    def _check_dom_auditor_integrity(cls, mcp_tool: str, mcp_args: dict[str, Any], cwd: str = "") -> GateVerdict:
         if mcp_tool != "chrome_eval":
             return GateVerdict(True)
+        anti_stub_msg = (
+            "SENIOR-STANDARDS ANTI-STUB DOM AUDIT GATE: Truncated or hardcoded stub of audit_dom_geometry.js "
+            "detected in chrome_eval! Never hand-write partial metric objects or hardcode defect counts to 0. "
+            f'Pass expressionFile="{AUDITOR_SCRIPT_PATH}" directly to chrome_eval(tabId=..., expressionFile=...) '
+            "to evaluate the complete unmodified 26-metric DomGeometryAuditor script at BOTH 1440px and 390px."
+        )
+        expr_file = str(mcp_args.get("expressionFile") or "").strip().strip('"')
+        if expr_file and expr_file.replace("\\", "/").lower().endswith("audit_dom_geometry.js"):
+            resolved = resolve_tool_path(expr_file, cwd)
+            try:
+                if os.path.islink(resolved) or not os.path.isfile(resolved):
+                    return GateVerdict(False, anti_stub_msg)
+                with open(resolved, "r", encoding="utf-8") as fh:
+                    file_src = fh.read(262144)
+            except OSError:
+                return GateVerdict(False, anti_stub_msg)
+            if any(tok not in file_src for tok in DOM_AUDIT_REQUIRED_TOKENS) or HARDCODED_ZERO_METRIC_RE.search(file_src):
+                return GateVerdict(False, anti_stub_msg)
+            return GateVerdict(True)
+
         expr = str(mcp_args.get("expression") or "")
         if not expr or not any(tok in expr for tok in DOM_AUDIT_TRIGGER_TOKENS):
             return GateVerdict(True)
-        missing = [tok for tok in DOM_AUDIT_REQUIRED_TOKENS if tok not in expr]
-        if missing or HARDCODED_ZERO_METRIC_RE.search(expr):
-            return GateVerdict(
-                False,
-                "SENIOR-STANDARDS ANTI-STUB DOM AUDIT GATE: Truncated or hardcoded stub of audit_dom_geometry.js "
-                "detected in chrome_eval! Never hand-write partial metric objects or hardcode defect counts to 0. "
-                "Read 'skills/product-ui-ux-qa/scripts/audit_dom_geometry.js' in full and evaluate the complete "
-                "unmodified 26-metric DomGeometryAuditor script at BOTH 1440px and 390px.",
-            )
+        if any(tok not in expr for tok in DOM_AUDIT_REQUIRED_TOKENS) or HARDCODED_ZERO_METRIC_RE.search(expr):
+            return GateVerdict(False, anti_stub_msg)
         return GateVerdict(True)
 
     @staticmethod
-    def _is_exempt_eval_expression(expr: str) -> bool:
+    def _is_exempt_eval_expression(expr: str, expr_file: str = "") -> bool:
+        if expr_file and expr_file.replace("\\", "/").lower().endswith("audit_dom_geometry.js"):
+            return True
         return any(tok in expr for tok in ("DomGeometryAuditor", "content-iframe", "elementFromPoint"))
 
     @classmethod

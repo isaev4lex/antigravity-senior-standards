@@ -8,6 +8,7 @@ Universal anti-hang safeguards for remote SSH sockets and post-timeout backgroun
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import os
 import re
 from typing import Any
@@ -19,13 +20,24 @@ LOCALHOST_URL_PORT_RE = re.compile(
     r"^https?://(?:localhost|127\.0\.0\.1|\[::1\]):(\d{2,5})(?:[/?#]|$)",
     re.IGNORECASE,
 )
+DELIVERED_PREVIEW_URL_RE = re.compile(
+    r"https?://(?:localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+    r"172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):(\d{2,5})\b",
+    re.IGNORECASE,
+)
 LOCAL_SERVER_CMD_RE = re.compile(
+    r"(?:"
     r"\b(?:http\.server|runserver|uvicorn|gunicorn|vite|next\s+(?:dev|start)|"
-    r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|preview|serve)|flask\s+run)\b",
+    r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|preview|serve)|flask\s+run|"
+    r"npx\s+(?:serve|http-server|live-server)|php\s+-S|caddy\s+run)\b|"
+    r"\b(?:serve[_a-z0-9-]*|[_a-z0-9-]*server[_a-z0-9-]*|[_a-z0-9-]*portal[_a-z0-9-]*)\.(?:py|mjs|js|ts)\b|"
+    r"\b(?:python3?|node|bun|deno|go\s+run)\b[^\n;|&]{0,120}(?:--port\b|--host\s+0\.0\.0\.0|\b0\.0\.0\.0:\d{3,5})"
+    r")",
     re.IGNORECASE,
 )
 CMD_PORT_NUM_RE = re.compile(
-    r"(?:--port[=\s]+|-p\s+|(?:127\.0\.0\.1|localhost|0\.0\.0\.0):|http\.server\s+)(\d{3,5})\b",
+    r"(?:--port[=\s]+|-p\s+|-l\s+|\bPORT=|(?:127\.0\.0\.1|localhost|0\.0\.0\.0):|"
+    r"(?:http\.server|(?:serve[_a-z0-9-]*|[_a-z0-9-]*server[_a-z0-9-]*|[_a-z0-9-]*portal[_a-z0-9-]*)\.(?:py|mjs|js|ts))\s+)(\d{3,5})\b",
     re.IGNORECASE,
 )
 CHROME_OPEN_TAB_ID_RE = re.compile(r'"tabId"\s*:\s*(\d+)')
@@ -60,6 +72,16 @@ MANAGE_TASK_STATUS_RE = re.compile(
 MANAGE_TASK_CANCELLED_RE = re.compile(r'Task "([^"]+/task-\d+)" cancelled\.')
 TIMER_MESSAGE_WAKEUP_RE = re.compile(r"\[Message\]\s+timestamp=[^\s]+\s+sender=([^\s]+/task-\d+)")
 BOUND_TASK_ID_RE = re.compile(r"^(?:[^\s]+/task-\d+|[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,})$")
+
+
+@dataclass
+class _DaemonPreviewTelemetry:
+    started_preview_ports: set[int] = field(default_factory=set)
+    started_local_server: bool = False
+    open_local_ports: set[int] = field(default_factory=set)
+    preview_task_ids: set[str] = field(default_factory=set)
+    other_daemon_task_ids: set[str] = field(default_factory=set)
+    killed_task_ids: set[str] = field(default_factory=set)
 
 
 class BackgroundTaskWatchdogPolicy:
@@ -219,28 +241,14 @@ class BackgroundTaskWatchdogPolicy:
         }
 
     @classmethod
-    def evaluate_daemon_and_preview_lifecycle(
-        cls,
-        turn_steps: list[dict[str, Any]],
-        last_daemon_start_idx: int | None,
-        last_task_kill_idx: int | None,
-        *,
-        allow_persistent_daemon: bool = False,
-        is_worker: bool = False,
-    ) -> str | None:
-        if last_daemon_start_idx is None:
-            return None
-        started_preview_ports: set[int] = set()
-        started_local_server = False
+    def _collect_daemon_and_tab_ports(cls, turn_steps: list[dict[str, Any]]) -> _DaemonPreviewTelemetry:
+        tel = _DaemonPreviewTelemetry()
         open_ports_by_tab: dict[int, int] = {}
         listed_ports_by_tab: dict[int, int] = {}
         used_tab_ids: set[int] = set()
         closed_tab_ids: set[int] = set()
         pending_ports: list[int | None] = []
         pending_daemon_kinds: list[str | None] = []
-        preview_task_ids: set[str] = set()
-        other_daemon_task_ids: set[str] = set()
-        killed_task_ids: set[str] = set()
 
         for step in turn_steps:
             stype = step.get("type")
@@ -249,12 +257,12 @@ class BackgroundTaskWatchdogPolicy:
                 dkind = pending_daemon_kinds.pop(0) if pending_daemon_kinds else None
                 m_bg = BG_TASK_STARTED_RE.search(content)
                 if m_bg and dkind == "preview":
-                    preview_task_ids.add(m_bg.group(1))
+                    tel.preview_task_ids.add(m_bg.group(1))
                 elif m_bg and dkind == "other":
-                    other_daemon_task_ids.add(m_bg.group(1))
+                    tel.other_daemon_task_ids.add(m_bg.group(1))
                 m_can = MANAGE_TASK_CANCELLED_RE.search(content)
                 if m_can:
-                    killed_task_ids.add(m_can.group(1))
+                    tel.killed_task_ids.add(m_can.group(1))
                 for tm in CHROME_TAB_AND_LOCALHOST_RE.finditer(content):
                     tid_s, port_s = (tm.group(1), tm.group(2)) if tm.group(1) else (tm.group(4), tm.group(3))
                     listed_ports_by_tab[int(tid_s)] = int(port_s)
@@ -279,9 +287,9 @@ class BackgroundTaskWatchdogPolicy:
                 ):
                     cmd_str = str(targs.get("CommandLine") or "")
                     if LOCAL_SERVER_CMD_RE.search(cmd_str):
-                        started_local_server = True
+                        tel.started_local_server = True
                         for pm in CMD_PORT_NUM_RE.finditer(cmd_str):
-                            started_preview_ports.add(int(pm.group(1)))
+                            tel.started_preview_ports.add(int(pm.group(1)))
                         pending_daemon_kinds.append("preview")
                     else:
                         pending_daemon_kinds.append("other")
@@ -290,7 +298,7 @@ class BackgroundTaskWatchdogPolicy:
                 if tname == "manage_task" and str(targs.get("Action") or "").strip().lower() == "kill":
                     ktid = str(targs.get("TaskId") or "").strip().strip('"')
                     if ktid:
-                        killed_task_ids.add(ktid)
+                        tel.killed_task_ids.add(ktid)
                     continue
                 extracted = BrowserWorkflowPolicy.extract_chrome_call(tname, targs)
                 if extracted is None:
@@ -318,34 +326,73 @@ class BackgroundTaskWatchdogPolicy:
                             m_open = LOCALHOST_URL_PORT_RE.match(str(raw_u or "").strip())
                             pending_ports.append(int(m_open.group(1)) if m_open else None)
 
+        final_reply_text = ""
+        for step in reversed(turn_steps):
+            if step.get("type") == "PLANNER_RESPONSE":
+                if not step.get("tool_calls"):
+                    final_reply_text = str(step.get("content") or "")
+                break
+        prose_without_fences = re.sub(r"```[\s\S]*?```", " ", final_reply_text)
+        srv_noun = r"(?:server|daemon|process|service|\u0441\u0435\u0440\u0432\u0435\u0440\w*|\u0434\u0435\u043c\u043e\u043d\w*|\u043f\u0440\u043e\u0446\u0435\u0441\u0441\w*)"
+        stop_verb = r"(?:stopped|killed|shut\s*down|terminated|\u043e\u0441\u0442\u0430\u043d\u043e\u0432\w*|\u043f\u043e\u0433\u0430\u0441\w*|\u0432\u044b\u043a\u043b\u044e\u0447\w*|\u0437\u0430\u0432\u0435\u0440\u0448\w*)"
+        stopped_note_re = re.compile(
+            rf"\b(?:{srv_noun}[^\r\n;]{{0,55}}\b{stop_verb}|{stop_verb}[^\r\n;]{{0,55}}\b{srv_noun})\b",
+            re.IGNORECASE,
+        )
+        delivered_ports = {
+            int(m.group(1))
+            for clause in re.split(r"[\r\n;]+|\.\s+", prose_without_fences)
+            if not stopped_note_re.search(clause)
+            for m in DELIVERED_PREVIEW_URL_RE.finditer(clause)
+        }
         reused_ports = {
             port for tid, port in listed_ports_by_tab.items() if tid in used_tab_ids and tid not in closed_tab_ids
         }
-        open_local_ports = set(open_ports_by_tab.values()) | {p for p in pending_ports if p is not None} | reused_ports
-        backed_ports = (
-            (open_local_ports & started_preview_ports)
-            if started_preview_ports
-            else (open_local_ports if started_local_server else set())
+        tel.open_local_ports = (
+            set(open_ports_by_tab.values())
+            | {p for p in pending_ports if p is not None}
+            | reused_ports
+            | delivered_ports
         )
-        has_task_ids = bool(preview_task_ids or other_daemon_task_ids)
+        return tel
+
+    @classmethod
+    def evaluate_daemon_and_preview_lifecycle(
+        cls,
+        turn_steps: list[dict[str, Any]],
+        last_daemon_start_idx: int | None,
+        last_task_kill_idx: int | None,
+        *,
+        allow_persistent_daemon: bool = False,
+        is_worker: bool = False,
+    ) -> str | None:
+        if last_daemon_start_idx is None:
+            return None
+        tel = cls._collect_daemon_and_tab_ports(turn_steps)
+        backed_ports = (
+            (tel.open_local_ports & tel.started_preview_ports)
+            if tel.started_preview_ports
+            else (tel.open_local_ports if tel.started_local_server else set())
+        )
+        has_task_ids = bool(tel.preview_task_ids or tel.other_daemon_task_ids)
         if has_task_ids:
-            preview_killed = bool(preview_task_ids) and preview_task_ids.issubset(killed_task_ids)
-            unkilled_other = bool(other_daemon_task_ids - killed_task_ids)
-            unkilled_preview = bool(preview_task_ids - killed_task_ids)
+            preview_killed = bool(tel.preview_task_ids) and tel.preview_task_ids.issubset(tel.killed_task_ids)
+            unkilled_other = bool(tel.other_daemon_task_ids - tel.killed_task_ids)
+            unkilled_preview = bool(tel.preview_task_ids - tel.killed_task_ids)
         else:
             global_killed = last_task_kill_idx is not None and last_task_kill_idx >= last_daemon_start_idx
             preview_killed = global_killed
-            unkilled_other = not started_local_server and not global_killed
-            unkilled_preview = started_local_server and not global_killed
+            unkilled_other = not tel.started_local_server and not global_killed
+            unkilled_preview = tel.started_local_server and not global_killed
 
         if backed_ports and preview_killed and not is_worker:
             ports_csv = ", ".join(str(p) for p in sorted(backed_ports))
             return (
                 f"SENIOR-STANDARDS LIVE PREVIEW SERVER GATE: You stopped the local HTTP/dev server on port(s) "
-                f"[{ports_csv}] while leaving Chrome preview tab(s) open on localhost:{ports_csv} (causing "
-                "ERR_CONNECTION_REFUSED when the user clicks or reloads)! Restart the local preview server with "
-                "IsDaemon=true so the delivered preview tab works live (and include 1-line start/stop commands in "
-                "your reply), or close temporary scratch tabs if no live preview is being delivered."
+                f"[{ports_csv}] while delivering or leaving Chrome preview tab(s) open on port(s) {ports_csv} "
+                "(causing ERR_CONNECTION_REFUSED when the user clicks or opens the link)! Restart the local preview "
+                "server with IsDaemon=true so the delivered preview URL/tab works live (and include 1-line start/stop "
+                "commands in your reply), or close temporary scratch tabs if no live preview is being delivered."
             )
         if not allow_persistent_daemon and (unkilled_other or (not backed_ports and unkilled_preview)):
             return (

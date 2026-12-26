@@ -24,11 +24,16 @@ from models import is_user_turn_boundary, rehydrate_truncated_steps, unwrap_tran
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CARDS_DIR = os.path.join(PLUGIN_ROOT, "cards")
-MAX_TRANSCRIPT_WINDOW_BYTES = 1048576
+MAX_TRANSCRIPT_WINDOW_BYTES = 4 * 1024 * 1024
+HEAD_TRANSCRIPT_SCAN_BYTES = 262144
 STICKY_USER_TURNS = 8
 MAX_RETRIEVED_DOMAIN_CARDS = 4
 RETRIEVAL_SCORE_THRESHOLD = 0.28
-
+INJECTED_BLOCK_HEADERS = (
+    "\n\n[CARD:", "\n\nAUTO-SLASH [", "\n\n[COMPACTION_MEMORY_VAULT:",
+    "\n\n[PARENT_SESSION_MEMORY_VAULT:", "\n\n[POST_COMPACTION_",
+    "\n\n[NATIVE_PROGRESS_", "\n\n[SENIOR_STANDARDS_",
+)
 CARD_TAG_RE = re.compile(r"\[CARD:([a-z0-9-]+)\]")
 LEGACY_MANDATE_INLINE_PROGRESS_RE = re.compile(
     r"(?:open inline Markdown checklist|Progress:\s*K/\d+\s*\(M\s+left\)|"
@@ -40,7 +45,7 @@ NEGATED_CHECKPOINT_PROGRESS_RE = re.compile(
     re.IGNORECASE,
 )
 PRELOADED_SKILL_TAG_RE = re.compile(
-    r"AUTO-SLASH \[(/[A-Za-z0-9_:-]+) (?:PROJECT SKILL PRELOADED|WORKSPACE [A-Z]+ CANON PRELOADED|CONTEXT DISCIPLINE)"
+    r"AUTO-SLASH \[(/[A-Za-z0-9_:-]+) (?:PROJECT SKILL (?:PRELOADED|AVAILABLE)|WORKSPACE [A-Z]+ CANON PRELOADED|CONTEXT DISCIPLINE)"
 )
 WORD_TOKEN_RE = re.compile(r"[A-Za-z0-9_\u0400-\u04FF\u0590-\u05FF]{2,}")
 USER_REQ_BODY_RE = re.compile(r"<USER_REQUEST>([\s\S]*?)</USER_REQUEST>")
@@ -148,6 +153,16 @@ def _tokenize_bm25(text: str) -> tuple[str, ...]:
     return tuple(tokens)
 
 
+def _extract_complete_tags(pattern: re.Pattern[str], content: str) -> list[str]:
+    if "<truncated " not in content:
+        return pattern.findall(content)
+    safe_prefix = content.split("<truncated ", 1)[0]
+    return [
+        m.group(1) for m in pattern.finditer(safe_prefix)
+        if any(hdr in safe_prefix[m.end() :] for hdr in INJECTED_BLOCK_HEADERS)
+    ]
+
+
 def _parse_bracket_list(raw: str) -> tuple[str, ...]:
     inner = raw.strip().strip("[]")
     if not inner:
@@ -193,16 +208,13 @@ def load_all_cards() -> list[RuleCard]:
         bm25_terms = _tokenize_bm25(f"{cid.replace('-', ' ')} {when} {' '.join(concepts)}")
         cards.append(
             RuleCard(
-                card_id=cid,
-                when=when,
-                concepts=concepts,
+                card_id=cid, when=when, concepts=concepts,
                 tools=_parse_bracket_list(meta.get("tools", "")),
                 paths=_parse_bracket_list(meta.get("paths", "")),
                 code=_parse_bracket_list(meta.get("code", "")),
                 pinned=meta.get("pinned", "false").lower() == "true",
                 checked_by=tuple(c.strip() for c in (meta.get("checked_by") or "").split(",") if c.strip()),
-                body=body.strip(),
-                bm25_terms=bm25_terms,
+                body=body.strip(), bm25_terms=bm25_terms,
             )
         )
 
@@ -236,8 +248,10 @@ class CardRetriever:
             head_has_cp = False
             with open(expanded, "rb") as fh:
                 if size > MAX_TRANSCRIPT_WINDOW_BYTES:
-                    head_chunk = fh.read(131072)
+                    head_chunk = fh.read(HEAD_TRANSCRIPT_SCAN_BYTES)
                     head_has_cp = b'"CHECKPOINT"' in head_chunk
+                    if b"[PARENT_SESSION_MEMORY_VAULT:parent=" in head_chunk:
+                        ctx.has_parent_session_vault = True
                     fh.seek(size - MAX_TRANSCRIPT_WINDOW_BYTES)
                     fh.readline()
                 raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
@@ -281,16 +295,17 @@ class CardRetriever:
 
     @classmethod
     def _populate_window_context(
-        cls,
-        active_steps: list[dict[str, Any]],
-        ctx: TranscriptWindowContext,
-        transcript_path: str = "",
+        cls, active_steps: list[dict[str, Any]], ctx: TranscriptWindowContext, transcript_path: str = "",
     ) -> None:
-        vault_tag = (
-            f"[COMPACTION_MEMORY_VAULT:cp={ctx.last_checkpoint_step_idx}]"
-            if ctx.last_checkpoint_step_idx >= 0
-            else ""
-        )
+        if transcript_path:
+            sys_idx = [i for i, s in enumerate(active_steps) if s.get("type") == "SYSTEM_MESSAGE"]
+            if sys_idx:
+                rehyd = rehydrate_truncated_steps([active_steps[i] for i in sys_idx], transcript_path, ("content",))
+                active_steps = list(active_steps)
+                for pos, step_obj in zip(sys_idx, rehyd):
+                    active_steps[pos] = step_obj
+
+        vault_tag = f"[COMPACTION_MEMORY_VAULT:cp={ctx.last_checkpoint_step_idx}]" if ctx.last_checkpoint_step_idx >= 0 else ""
         user_indices: list[int] = []
         for idx, obj in enumerate(active_steps):
             stype = obj.get("type")
@@ -303,17 +318,7 @@ class CardRetriever:
                     if p_txt and DialoguePolicy.check_no_inline_progress_checklist(p_txt) is not None:
                         ctx.has_legacy_inline_progress_history = True
             elif stype == "SYSTEM_MESSAGE":
-                sys_txt = str(obj.get("content") or "")
-                if vault_tag and vault_tag in sys_txt:
-                    ctx.has_vault_for_last_checkpoint = True
-                if "[PARENT_SESSION_MEMORY_VAULT:parent=" in sys_txt:
-                    ctx.has_parent_session_vault = True
-                if "[NATIVE_PROGRESS_OVERRIDE]" in sys_txt:
-                    ctx.has_native_progress_override = True
-                if LEGACY_MANDATE_INLINE_PROGRESS_RE.search(sys_txt) and not NEGATED_CHECKPOINT_PROGRESS_RE.search(
-                    sys_txt
-                ):
-                    ctx.has_legacy_inline_progress_history = True
+                cls._record_system_message_state(str(obj.get("content") or ""), vault_tag, ctx)
             if is_user_turn_boundary(obj):
                 user_indices.append(idx)
 
@@ -323,51 +328,31 @@ class CardRetriever:
 
         last_user_idx = user_indices[-1]
         if len(user_indices) >= 2:
-            prev_idx = user_indices[-2]
-            prev_slice = active_steps[prev_idx:last_user_idx]
+            prev_slice = active_steps[user_indices[-2] : last_user_idx]
             if transcript_path:
-                prev_slice = rehydrate_truncated_steps(
-                    prev_slice, transcript_path, needed_fields=("content", "tool_calls")
-                )
+                prev_slice = rehydrate_truncated_steps(prev_slice, transcript_path, ("content", "tool_calls"))
             raw_prev = str(prev_slice[0].get("content") or "")
             m_req = USER_REQ_BODY_RE.search(raw_prev) if "<USER_REQUEST>" in raw_prev else None
             ctx.prev_user_input = (m_req.group(1).strip() if m_req else raw_prev.strip())[:1600]
             for prev_step in prev_slice[1:]:
-                if prev_step.get("type") != "PLANNER_RESPONSE":
-                    continue
-                for tc in prev_step.get("tool_calls") or ():
-                    if isinstance(tc, dict) and tc.get("name") in ("write_file", "edit_file"):
-                        ctx.prev_turn_had_file_edits = True
-                        break
-                if ctx.prev_turn_had_file_edits:
+                if prev_step.get("type") == "PLANNER_RESPONSE" and any(
+                    isinstance(tc, dict) and tc.get("name") in ("write_file", "edit_file")
+                    for tc in (prev_step.get("tool_calls") or ())
+                ):
+                    ctx.prev_turn_had_file_edits = True
                     break
 
         sticky_start = user_indices[-STICKY_USER_TURNS] if len(user_indices) >= STICKY_USER_TURNS else 0
         sticky_slice = active_steps[sticky_start:]
         if transcript_path:
-            sticky_slice = rehydrate_truncated_steps(
-                sticky_slice, transcript_path, needed_fields=("content",)
-            )
+            sticky_slice = rehydrate_truncated_steps(sticky_slice, transcript_path, ("content", "tool_calls"))
         for step in sticky_slice:
             stype = step.get("type")
             content = str(step.get("content") or "")
-            if stype == "SYSTEM_MESSAGE":
-                ctx.active_card_ids.update(CARD_TAG_RE.findall(content))
-                ctx.active_skill_tags.update(PRELOADED_SKILL_TAG_RE.findall(content))
-                if "[NATIVE_PROGRESS_OVERRIDE]" in content:
-                    ctx.has_native_progress_override = True
-                if "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in content:
-                    if "never** paste duplicate" in content or "never paste duplicate" in content:
-                        ctx.active_card_ids.add("core-kernel")
-                    else:
-                        ctx.active_card_ids.discard("core-kernel")
-                        if LEGACY_MANDATE_INLINE_PROGRESS_RE.search(content):
-                            ctx.has_legacy_inline_progress_history = True
-            elif stype == "PLANNER_RESPONSE":
+            if stype == "PLANNER_RESPONSE":
                 for tc in step.get("tool_calls") or []:
                     if isinstance(tc, dict) and tc.get("name") in ("write_file", "edit_file", "read_file"):
-                        args = unwrap_transcript_args(tc.get("args"))
-                        p = str(args.get("Path") or "").strip('"')
+                        p = str(unwrap_transcript_args(tc.get("args")).get("Path") or "").strip('"')
                         if p and p not in ctx.recent_files:
                             ctx.recent_files.append(p)
             elif stype == "GENERIC" and ("Traceback" in content or step.get("status") == "ERROR"):
@@ -376,24 +361,51 @@ class CardRetriever:
         ctx.recent_files = ctx.recent_files[-6:]
         turn_slice = active_steps[last_user_idx + 1 :]
         if transcript_path:
-            turn_slice = rehydrate_truncated_steps(
-                turn_slice, transcript_path, needed_fields=frozenset({"tool_calls"})
-            )
+            turn_slice = rehydrate_truncated_steps(turn_slice, transcript_path, ("tool_calls",))
         for step in turn_slice:
-            stype = step.get("type")
-            content = str(step.get("content") or "")
+            stype, content = step.get("type"), str(step.get("content") or "")
             if stype == "PLANNER_RESPONSE":
                 ctx.is_fresh_turn_0 = False
-                for tc in step.get("tool_calls") or []:
-                    if isinstance(tc, dict):
-                        ctx.current_turn_tool_calls.append(tc)
-            elif stype == "SYSTEM_MESSAGE" and (
-                "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in content
-                or "[CARD:" in content
-                or "[COMPACTION_MEMORY_VAULT:" in content
-                or "[NATIVE_PROGRESS_OVERRIDE]" in content
+                ctx.current_turn_tool_calls.extend(tc for tc in (step.get("tool_calls") or []) if isinstance(tc, dict))
+            elif stype == "SYSTEM_MESSAGE" and any(
+                tag in content
+                for tag in (
+                    "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]", "[CARD:", "[COMPACTION_MEMORY_VAULT:",
+                    "[PARENT_SESSION_MEMORY_VAULT:", "[NATIVE_PROGRESS_OVERRIDE]",
+                )
             ):
                 ctx.is_fresh_turn_0 = False
+
+    @staticmethod
+    def _record_system_message_state(sys_txt: str, vault_tag: str, ctx: TranscriptWindowContext) -> None:
+        if vault_tag and vault_tag in sys_txt:
+            ctx.has_vault_for_last_checkpoint = True
+        if "[PARENT_SESSION_MEMORY_VAULT:parent=" in sys_txt:
+            ctx.has_parent_session_vault = True
+        if "[NATIVE_PROGRESS_OVERRIDE]" in sys_txt:
+            ctx.has_native_progress_override = True
+        ctx.active_card_ids.update(_extract_complete_tags(CARD_TAG_RE, sys_txt))
+        ctx.active_skill_tags.update(_extract_complete_tags(PRELOADED_SKILL_TAG_RE, sys_txt))
+        if "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in sys_txt:
+            is_modern = (
+                "never** paste duplicate" in sys_txt
+                or "never paste duplicate" in sys_txt
+                or not LEGACY_MANDATE_INLINE_PROGRESS_RE.search(sys_txt)
+            )
+            if is_modern:
+                safe_head = sys_txt.split("<truncated ", 1)[0]
+                mandate_tail = (
+                    safe_head.split("[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]", 1)[1]
+                    if "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in safe_head
+                    else ""
+                )
+                if "<truncated " not in sys_txt or any(hdr in mandate_tail for hdr in INJECTED_BLOCK_HEADERS):
+                    ctx.active_card_ids.add("core-kernel")
+            else:
+                ctx.active_card_ids.discard("core-kernel")
+                ctx.has_legacy_inline_progress_history = True
+        elif LEGACY_MANDATE_INLINE_PROGRESS_RE.search(sys_txt) and not NEGATED_CHECKPOINT_PROGRESS_RE.search(sys_txt):
+            ctx.has_legacy_inline_progress_history = True
 
     @classmethod
     def synthesize_proposal_followup_input(

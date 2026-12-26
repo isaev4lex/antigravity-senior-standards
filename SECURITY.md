@@ -2,7 +2,7 @@
 
 ## Security Guarantees
 
-**Senior Standards** runs 100% locally inside your user profile (`~/.gemini/config/plugins/senior-standards` on macOS/Linux; `%USERPROFILE%\.gemini\config\plugins\senior-standards` on Windows) using only the Python 3.9+ standard library:
+**Senior Standards** runs 100% locally inside your user profile (`~/.gemini/config/plugins/senior-standards` on macOS/Linux; `%USERPROFILE%\.gemini\config\plugins\senior-standards` on Windows) using only the Python 3.10+ standard library:
 
 - **Zero Telemetry & Zero Network Calls:** No hook, script, rule, or skill ever opens a network socket or transmits prompts, file paths, or code externally.
 - **Zero Third-Party Dependencies:** `0` PyPI packages and `0` npm packages - eliminating supply-chain attack surface.
@@ -17,7 +17,7 @@
 
 | Version | Supported | Platforms |
 | :--- | :--- | :--- |
-| `6.2.x` | Yes | macOS, Linux, Windows (Python 3.9+) |
+| `6.8.x` | Yes | macOS, Linux, Windows (Python 3.10+) |
 
 ## Reporting a Vulnerability
 

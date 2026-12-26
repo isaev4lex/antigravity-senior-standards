@@ -14,11 +14,12 @@ from typing import Any
 from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, is_pause_or_readonly_prompt
 from card_retriever import CONCEPT_PATTERNS, INLINE_NEGATED_POLL_RE, CardRetriever, load_all_cards
 from codebase_scale_policy import CodebaseScalePolicy
-from compaction_vault import CompactionMemoryVault
+from compaction_vault import CompactionMemoryVault, _clip_utf8_head_tail
 from models import is_background_worker_agent
 from slash_command_router import PURE_TRANSLATE_OR_EXPLAIN_RE, SlashCommandAutoRouter
 
 MANDATE_TAG = "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]"
+MAX_PRE_INVOCATION_UTF8_BYTES = 38000
 NATIVE_PROGRESS_OVERRIDE_BLOCK = (
     "[NATIVE_PROGRESS_OVERRIDE] PROGRESS UI RULE UPDATE (SUPERSEDES ALL EARLIER TURNS IN THIS CHAT): "
     "NEVER output inline Markdown progress blocks ('\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441: K/N' / "
@@ -140,8 +141,13 @@ class RootCausePolicy:
         if not last_user or not ctx.is_fresh_turn_0:
             return {}
 
+        progress_override = (
+            NATIVE_PROGRESS_OVERRIDE_BLOCK
+            if (ctx.has_legacy_inline_progress_history and not ctx.has_native_progress_override)
+            else ""
+        )
         vault_chunks: list[str] = []
-        if not ctx.has_parent_session_vault:
+        if not ctx.has_parent_session_vault and not ctx.has_prior_checkpoint:
             p_vault = CompactionMemoryVault.build_parent_session_vault(transcript_path)
             if p_vault:
                 vault_chunks.append(p_vault)
@@ -151,18 +157,16 @@ class RootCausePolicy:
             )
             if c_vault:
                 vault_chunks.append(c_vault)
-        if ctx.has_legacy_inline_progress_history and not ctx.has_native_progress_override:
-            vault_chunks.append(NATIVE_PROGRESS_OVERRIDE_BLOCK)
         vault_block = "\n\n".join(vault_chunks)
 
         if PURE_TRANSLATE_OR_EXPLAIN_RE.search(last_user) or is_pause_or_readonly_prompt(last_user):
-            return cls._wrap_injected_blocks([vault_block]) if vault_block else {}
+            return cls._assemble_bounded_pre_invocation([], vault_block, progress_override)
         if META_QUOTED_PROMPT_RE.search(last_user):
-            return cls._wrap_injected_blocks([vault_block]) if vault_block else {}
+            return cls._assemble_bounded_pre_invocation([], vault_block, progress_override)
         effective_user = CardRetriever.synthesize_proposal_followup_input(last_user, ctx)
         if effective_user == last_user and len(last_user) <= 20 and TRIVIAL_ACK_RE.match(last_user):
             if not CampaignExecutionPolicy.is_active_exhaustive_session(last_user, transcript_path):
-                return cls._wrap_injected_blocks([vault_block]) if vault_block else {}
+                return cls._assemble_bounded_pre_invocation([], vault_block, progress_override)
 
         formal_opt_in = bool(FORMAL_DOC_OPT_IN_RE.search(effective_user))
         factual_challenge = bool(FACTUAL_OR_MEMORY_CHALLENGE_RE.search(effective_user))
@@ -192,11 +196,10 @@ class RootCausePolicy:
                     picked_cards.append(c)
                     break
 
-        blocks: list[str] = [vault_block] if vault_block else []
-        blocks.extend(CardRetriever.format_card(c) for c in picked_cards)
+        active_blocks: list[str] = [CardRetriever.format_card(c) for c in picked_cards]
         if factual_challenge or (ctx.has_prior_checkpoint and formal_opt_in):
             if ctx.latest_tokens >= 300000 and ctx.recent_files:
-                blocks.append(
+                active_blocks.append(
                     "[POST_COMPACTION_GROUND_TRUTH_MANDATE] HIGH-CONTEXT GROUND-TRUTH GUARD: Never guess from "
                     "'<CONTEXT_SUMMARY>'! Because active context exceeds 300K tokens, reason directly in ONE pass "
                     "over the verbatim primary-source outputs already loaded in this post-checkpoint window (calling "
@@ -204,7 +207,7 @@ class RootCausePolicy:
                     "(Actor -> Action -> Exact Object -> Time) step in strict monotonic t1 < t2 < t3 order."
                 )
             else:
-                blocks.append(
+                active_blocks.append(
                     "[POST_COMPACTION_GROUND_TRUTH_MANDATE] LOSSY-MEMORY GUARD: Never draft, revise, or defend "
                     "chronological/legal/technical facts from compacted '<CONTEXT_SUMMARY>' memory alone! Before "
                     "writing, call read_file / run_command to re-read ALL foundational primary documents on disk "
@@ -216,7 +219,7 @@ class RootCausePolicy:
         for campaign_block in CampaignExecutionPolicy.build_pre_invocation_directives(
             last_user, transcript_path, active_card_ids=ctx.active_card_ids
         ):
-            blocks.append(campaign_block)
+            active_blocks.append(campaign_block)
 
         is_recurring = cls.is_recurring_failure_prompt(effective_user)
         for slash_block in SlashCommandAutoRouter.build_auto_slash_directives(
@@ -226,11 +229,42 @@ class RootCausePolicy:
             recurring_bug=is_recurring,
             active_skill_tags=ctx.active_skill_tags,
         ):
-            blocks.append(slash_block)
+            active_blocks.append(slash_block)
 
-        if not blocks:
+        return cls._assemble_bounded_pre_invocation(active_blocks, vault_block, progress_override)
+
+    @classmethod
+    def _assemble_bounded_pre_invocation(
+        cls,
+        active_blocks: list[str],
+        vault_block: str,
+        progress_override: str = "",
+    ) -> dict[str, Any]:
+        ordered_active = ([progress_override] if progress_override else []) + [b for b in active_blocks if b]
+        if not ordered_active and not vault_block:
             return {}
-        return cls._wrap_injected_blocks(blocks)
+        if not ordered_active:
+            clipped_vault = _clip_utf8_head_tail(
+                vault_block, MAX_PRE_INVOCATION_UTF8_BYTES, "[vault clipped to 38KB ceiling]"
+            )
+            return cls._wrap_injected_blocks([clipped_vault])
+
+        active_joined = "\n\n".join(ordered_active)
+        active_bytes = len(active_joined.encode("utf-8"))
+        if not vault_block:
+            if active_bytes > MAX_PRE_INVOCATION_UTF8_BYTES:
+                active_joined = _clip_utf8_head_tail(active_joined, MAX_PRE_INVOCATION_UTF8_BYTES)
+            return cls._wrap_injected_blocks([active_joined])
+
+        vault_budget = MAX_PRE_INVOCATION_UTF8_BYTES - active_bytes - 2
+        if vault_budget < 512:
+            if active_bytes > MAX_PRE_INVOCATION_UTF8_BYTES:
+                active_joined = _clip_utf8_head_tail(active_joined, MAX_PRE_INVOCATION_UTF8_BYTES)
+            return cls._wrap_injected_blocks([active_joined])
+        clipped_vault = _clip_utf8_head_tail(
+            vault_block, vault_budget, "[vault clipped to fit 38KB PreInvocation ceiling]"
+        )
+        return cls._wrap_injected_blocks([active_joined, clipped_vault])
 
     @staticmethod
     def _wrap_injected_blocks(blocks: list[str]) -> dict[str, Any]:
