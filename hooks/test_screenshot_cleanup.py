@@ -540,6 +540,155 @@ class TestScreenshotLifecycleCleanup(unittest.TestCase):
             self.assertTrue(os.path.isfile(reply_cited), "45m TTL must preserve reply-cited screenshot")
             self.assertTrue(os.path.isfile(url_encoded_art), "45m TTL must preserve URL-encoded artifact image")
 
+    def test_blocks_inline_text_progress_checklists_across_legacy_chats_pre_tool_stop_and_vault(self) -> None:
+        from compaction_vault import CompactionMemoryVault
+        from dialogue_policy import DialoguePolicy
+        from root_cause_policy import RootCausePolicy
+
+        bad_ru = (
+            "**\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441: 1/5 (\u043e\u0441\u0442\u0430\u043b\u043e\u0441\u044c 4)**\n"
+            "- \u2713 \u0417\u0430\u0432\u0435\u0440\u0448\u0438\u0442\u044c Stage S5 ORPO-v2\n"
+            "- \u25b6 **\u041f\u0440\u043e\u0433\u043d\u0430\u0442\u044c \u0431\u0435\u043d\u0447\u043c\u0430\u0440\u043a E1-E6**\n"
+            "- \u25cb \u0421\u043e\u0431\u0440\u0430\u0442\u044c GGUF/MLX\n\n"
+            "\u041f\u0440\u043e\u0432\u0435\u0440\u044f\u044e \u0436\u0438\u0432\u043e\u0439 \u0441\u0442\u0430\u0442\u0443\u0441 `task-1503`."
+        )
+        bad_glyphs_only = (
+            "- \u2713 Read source modules\n"
+            "- \u25b6 Running benchmark wave\n"
+            "- \u25cb Publish release"
+        )
+        self.assertIn("NATIVE STEPS ONLY GATE", str(DialoguePolicy.check_no_inline_progress_checklist(bad_ru) or ""))
+        self.assertIn(
+            "NATIVE STEPS ONLY GATE", str(DialoguePolicy.check_no_inline_progress_checklist(bad_glyphs_only) or "")
+        )
+        # Contraction-sandwich, bold-colon, colon-less header, numbered & emoji-variation-selector variants MUST be caught
+        for variant in (
+            "I'm checking task-1503.\n\n**Progress: 1/5**\n\nLet's inspect the logs.",
+            "**\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441:** 1/5 (\u043e\u0441\u0442\u0430\u043b\u043e\u0441\u044c 4)",
+            "### **\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441 1/5**",
+            "1. \u2713 Step one\n2. \u25b6\ufe0f **Step two**",
+            "- \u2714\ufe0f Done A\n- **\u25b6** Running B\n- \u2b1c Pending C",
+        ):
+            self.assertIn(
+                "NATIVE STEPS ONLY GATE",
+                str(DialoguePolicy.check_no_inline_progress_checklist(variant) or ""),
+                f"Missed variant: {variant}",
+            )
+        # Quoting in backticks, RFC prose, or uniform hollow-circle sub-bullets must NEVER false-positive
+        for clean_sample in (
+            "Removed inline `\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441: 1/5` headers so only `update_steps` renders.",
+            "`- \u2713 Step 1`\n`- \u25b6 Step 2`",
+            "Steps 1/2 of the RFC handshake require mutual TLS authentication.",
+            "  \u25cb Option A: SQLite WAL\n  \u25cb Option B: PostgreSQL",
+        ):
+            self.assertIsNone(
+                DialoguePolicy.check_no_inline_progress_checklist(clean_sample),
+                f"False positive on: {clean_sample}",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp_root:
+            logs_dir = os.path.join(
+                tmp_root, "brain", "840545bf-06c1-446c-b233-0cc43b34892f", ".system_generated", "logs"
+            )
+            os.makedirs(logs_dir, exist_ok=True)
+            tx_path = os.path.join(logs_dir, "transcript.jsonl")
+            full_path = os.path.join(logs_dir, "transcript_full.jsonl")
+
+            # 1) PreInvocation injects [NATIVE_PROGRESS_OVERRIDE] in uncompacted legacy chat even on status check!
+            legacy_history = [
+                {"step_index": 1, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Train AppSec model"},
+                {"step_index": 2, "type": "PLANNER_RESPONSE", "content": bad_ru + "\n" + ("Detail " * 40)},
+                {
+                    "step_index": 3,
+                    "type": "USER_INPUT",
+                    "source": "USER_EXPLICIT",
+                    "content": "\u0427\u0451 \u0442\u0430\u043c? \u041a\u0430\u043a \u0434\u0435\u043b\u0430? \u0412\u0441\u0451 \u0438\u0434\u0451\u0442 \u043d\u043e\u0440\u043c?",
+                },
+            ]
+            with open(tx_path, "w", encoding="utf-8") as fh:
+                for st in legacy_history:
+                    fh.write(json.dumps(st, ensure_ascii=False) + "\n")
+            pre_inv = RootCausePolicy.evaluate_pre_invocation(
+                {
+                    "invocationNum": 0,
+                    "transcriptPath": tx_path,
+                    "lastUserInput": "\u0427\u0451 \u0442\u0430\u043c? \u041a\u0430\u043a \u0434\u0435\u043b\u0430? \u0412\u0441\u0451 \u0438\u0434\u0451\u0442 \u043d\u043e\u0440\u043c?",
+                }
+            )
+            injected_text = json.dumps(pre_inv, ensure_ascii=False)
+            self.assertIn("[NATIVE_PROGRESS_OVERRIDE]", injected_text)
+
+            # 2) PreToolUse blocks inline checklist on tool-calling turn (even on update_focus / manage_task)
+            turn_with_bad_prose = legacy_history + [
+                {
+                    "step_index": 4,
+                    "type": "PLANNER_RESPONSE",
+                    "content": bad_ru,
+                    "tool_calls": [
+                        {"name": "update_focus", "args": {"focus": "Checking benchmark"}},
+                        {"name": "manage_task", "args": {"Action": "status", "TaskId": "t1"}},
+                    ],
+                }
+            ]
+            with open(tx_path, "w", encoding="utf-8") as fh:
+                for st in turn_with_bad_prose:
+                    fh.write(json.dumps(st, ensure_ascii=False) + "\n")
+            pre_res = GuardDispatcher.run_pre_tool(
+                {
+                    "transcriptPath": tx_path,
+                    "lastUserInput": "\u0427\u0451 \u0442\u0430\u043c?",
+                    "toolCall": {"name": "update_focus", "args": {"focus": "Checking benchmark"}},
+                }
+            )
+            self.assertEqual(pre_res.get("decision"), "deny")
+            self.assertIn("NATIVE STEPS ONLY GATE", str(pre_res.get("reason") or ""))
+
+            # 3) Stop hook blocks inline checklist even above 320K tokens (480K high-context pre-checkpoint turn!)
+            high_ctx_zero_tool = legacy_history + [
+                {
+                    "step_index": 4,
+                    "type": "PLANNER_RESPONSE",
+                    "input_tokens": 80000,
+                    "cache_read_tokens": 400000,
+                    "content": bad_ru,
+                }
+            ]
+            with open(tx_path, "w", encoding="utf-8") as fh:
+                for st in high_ctx_zero_tool:
+                    fh.write(json.dumps(st, ensure_ascii=False) + "\n")
+            stop_res = TurnCompletionGate.evaluate_stop(
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "transcriptPath": tx_path,
+                    "fullyIdle": True,
+                    "lastUserInput": "\u0427\u0451 \u0442\u0430\u043c?",
+                }
+            )
+            self.assertEqual(stop_res.get("decision"), "continue")
+            self.assertIn("NATIVE STEPS ONLY GATE", str(stop_res.get("reason") or ""))
+
+            # 4) CompactionMemoryVault strips legacy inline progress lines from pre-compaction deliverables
+            with open(full_path, "w", encoding="utf-8") as fh:
+                for st in legacy_history:
+                    fh.write(json.dumps(st, ensure_ascii=False) + "\n")
+                fh.write(json.dumps({"step_index": 10, "type": "CHECKPOINT", "content": "summary"}) + "\n")
+            vault = CompactionMemoryVault.build_recovery_vault(tx_path, 10)
+            self.assertNotIn("\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441: 1/5", vault)
+            self.assertNotIn("\u25b6", vault)
+
+            # 5) Clean `- ✅` audit report without active/pending steps MUST be preserved in CompactionMemoryVault
+            clean_audit = (
+                "- \u2705 Verified TLS 1.3 cipher suite enforcement across all ingress listeners\n"
+                "- \u2705 Verified row-level security WITH CHECK clauses across all tenant tables\n"
+                "- \u2705 Verified constant-time HMAC token comparison and replay nonce cache\n"
+            )
+            with open(full_path, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 1, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Run security audit"}) + "\n")
+                fh.write(json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "content": clean_audit}, ensure_ascii=False) + "\n")
+                fh.write(json.dumps({"step_index": 3, "type": "CHECKPOINT", "content": "summary"}) + "\n")
+            clean_vault = CompactionMemoryVault.build_recovery_vault(tx_path, 3)
+            self.assertIn("Verified TLS 1.3 cipher suite enforcement", clean_vault)
+
 
 if __name__ == "__main__":
     unittest.main()

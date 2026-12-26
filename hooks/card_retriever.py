@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from campaign_policy import is_pause_or_readonly_prompt
+from dialogue_policy import DialoguePolicy
 from card_lexicon import (
     CONCEPT_PATTERNS,
     CROSS_CONCEPT_INTERACTIONS,
@@ -116,6 +117,8 @@ class TranscriptWindowContext:
     last_error: str = ""
     prev_user_input: str = ""
     prev_turn_had_file_edits: bool = False
+    has_legacy_inline_progress_history: bool = False
+    has_native_progress_override: bool = False
     current_turn_tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -275,12 +278,22 @@ class CardRetriever:
                 tok = int(obj.get("input_tokens") or 0) + int(obj.get("cache_read_tokens") or 0)
                 if tok > 0:
                     ctx.latest_tokens = tok
+                if not ctx.has_legacy_inline_progress_history:
+                    p_txt = str(obj.get("content") or "")
+                    if p_txt and DialoguePolicy.check_no_inline_progress_checklist(p_txt) is not None:
+                        ctx.has_legacy_inline_progress_history = True
             elif stype == "SYSTEM_MESSAGE":
                 sys_txt = str(obj.get("content") or "")
                 if vault_tag and vault_tag in sys_txt:
                     ctx.has_vault_for_last_checkpoint = True
                 if "[PARENT_SESSION_MEMORY_VAULT:parent=" in sys_txt:
                     ctx.has_parent_session_vault = True
+                if "[NATIVE_PROGRESS_OVERRIDE]" in sys_txt:
+                    ctx.has_native_progress_override = True
+                if "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in sys_txt and not (
+                    "never** paste duplicate" in sys_txt or "never paste duplicate" in sys_txt
+                ):
+                    ctx.has_legacy_inline_progress_history = True
             if is_user_turn_boundary(obj):
                 user_indices.append(idx)
 
@@ -321,9 +334,18 @@ class CardRetriever:
             if stype == "SYSTEM_MESSAGE":
                 ctx.active_card_ids.update(CARD_TAG_RE.findall(content))
                 ctx.active_skill_tags.update(PRELOADED_SKILL_TAG_RE.findall(content))
+                if "[NATIVE_PROGRESS_OVERRIDE]" in content:
+                    ctx.has_native_progress_override = True
                 if "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in content:
-                    ctx.active_card_ids.add("core-kernel")
+                    if "never** paste duplicate" in content or "never paste duplicate" in content:
+                        ctx.active_card_ids.add("core-kernel")
+                    else:
+                        ctx.has_legacy_inline_progress_history = True
             elif stype == "PLANNER_RESPONSE":
+                if ("\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441:" in content or "Progress:" in content) and (
+                    "\u25b6" in content or "\u25cb" in content
+                ):
+                    ctx.has_legacy_inline_progress_history = True
                 for tc in step.get("tool_calls") or []:
                     if isinstance(tc, dict) and tc.get("name") in ("write_file", "edit_file", "read_file"):
                         args = unwrap_transcript_args(tc.get("args"))
@@ -351,6 +373,7 @@ class CardRetriever:
                 "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]" in content
                 or "[CARD:" in content
                 or "[COMPACTION_MEMORY_VAULT:" in content
+                or "[NATIVE_PROGRESS_OVERRIDE]" in content
             ):
                 ctx.is_fresh_turn_0 = False
 

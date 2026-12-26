@@ -28,6 +28,31 @@ SYCOPHANTIC_OPENERS = (
 )
 
 FENCED_BLOCK_RE = re.compile(r"```([A-Za-z0-9_+-]*)[ \t]*\n([\s\S]*?)```")
+INLINE_QUOTE_SPAN_RE = re.compile(
+    r"(`[^`\n]*`|\"[^\"\n]*\"|(?<![A-Za-z0-9])'[^'\n]*'(?![A-Za-z0-9])|\u00ab[^\u00bb\n]*\u00bb)"
+)
+INLINE_PROGRESS_HEADER_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:>{0,2}[ \t]*)?(?:[-*+\u2022][ \t]+)?(?:#{1,4}[ \t]+)?(?:\*{1,3}|_{1,2})?(?:"
+    r"\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441|Progress|\u0428\u0430\u0433\u0438|Steps|\u05d4\u05ea\u05e7\u05d3\u05de\u05d5\u05ea"
+    r")(?:\*{1,3}|_{1,2})?(?:"
+    r"[ \t]*:[ \t]*(?:\*{1,3}|_{1,2})?[ \t]*\(?\d+[ \t]*(?:/|\b(?:\u0438\u0437|of)\b)[ \t]*\d+\)?|"
+    r"[ \t]+\(?\d+[ \t]*/[ \t]*\d+\)?(?:[ \t]*\([^)\n]{1,60}\))?[ \t*_]*(?=$|\n)"
+    r")",
+    re.IGNORECASE,
+)
+INLINE_GLYPH_STEP_LINE_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:>{0,2}[ \t]*)?(?:(?:[-*+\u2022]|\d+[.)])[ \t]+)?(?:\*{1,3}|_{1,2})?"
+    r"([✓✔☑✅▶►▷⏳🔄○◯◻☐⬜])\ufe0f?(?:\*{1,3}|_{1,2})?[ \t]+\S",
+)
+DONE_STEP_GLYPHS = frozenset({"✓", "✔", "☑", "✅"})
+ACTIVE_STEP_GLYPHS = frozenset({"▶", "►", "▷", "⏳", "🔄"})
+PENDING_STEP_GLYPHS = frozenset({"○", "◯", "◻", "☐", "⬜"})
+NATIVE_STEPS_ONLY_REASON = (
+    "SENIOR-STANDARDS NATIVE STEPS ONLY GATE: Never paste inline Markdown progress checklists "
+    "('\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441: K/N' / 'Progress: K/N' or '- \u2713 / \u25b6 / \u25cb' step "
+    "lists) in chat prose! Display task progress EXCLUSIVELY via the native `update_steps` and `update_focus` tools "
+    "(Antigravity's built-in expandable steps card), and keep chat text strictly to concise plain-language status or findings."
+)
 SHELL_FENCE_LANGS = frozenset(
     {"", "bash", "sh", "zsh", "shell", "console", "text", "txt", "cmd", "powershell"}
 )
@@ -87,6 +112,13 @@ class DialoguePolicy:
             flattery_err = cls.check_no_flattery(latest_text)
             if flattery_err:
                 return GateVerdict(False, flattery_err)
+            if (
+                not is_background_worker_agent(str(payload.get("lastUserInput") or ""), expanded)
+                and cls._count_prior_inline_progress_denials(turn_steps, latest) < 2
+            ):
+                inline_prog_err = cls.check_no_inline_progress_checklist(latest_text)
+                if inline_prog_err:
+                    return GateVerdict(False, inline_prog_err)
             from progress_visibility_policy import ProgressVisibilityPolicy
 
             return ProgressVisibilityPolicy.evaluate_pre_tool(
@@ -186,6 +218,29 @@ class DialoguePolicy:
         return last_text
 
     @classmethod
+    def verify_no_inline_progress_checklist(cls, turn_steps: list[dict[str, Any]]) -> str | None:
+        return cls.check_no_inline_progress_checklist(cls._last_planner_text(turn_steps))
+
+    @staticmethod
+    def _count_prior_inline_progress_denials(
+        turn_steps: list[dict[str, Any]], latest_planner: dict[str, Any]
+    ) -> int:
+        denials = 0
+        for idx, step in enumerate(turn_steps):
+            if step is latest_planner or step.get("type") != "PLANNER_RESPONSE" or not step.get("tool_calls"):
+                continue
+            probe = idx + 1
+            while probe < len(turn_steps) and turn_steps[probe].get("type") in ("GENERIC", "SYSTEM_MESSAGE", "CHECKPOINT"):
+                g_step = turn_steps[probe]
+                if g_step.get("type") == "GENERIC" and "NATIVE STEPS ONLY GATE" in (
+                    f"{g_step.get('error') or ''}\n{str(g_step.get('content') or '')[:400]}"
+                ):
+                    denials += 1
+                    break
+                probe += 1
+        return denials
+
+    @classmethod
     def verify_last_response_no_flattery(cls, turn_steps: list[dict[str, Any]]) -> str | None:
         last_text = cls._last_planner_text(turn_steps)
         if not last_text:
@@ -193,6 +248,9 @@ class DialoguePolicy:
         flat_err = cls.check_no_flattery(last_text)
         if flat_err:
             return flat_err
+        inline_prog_err = cls.check_no_inline_progress_checklist(last_text)
+        if inline_prog_err:
+            return inline_prog_err
         if EM_DASH_CHAR in FENCED_BLOCK_RE.sub(" ", last_text):
             return (
                 "ZERO EM-DASH GATE: Literal em-dash character (U+2014) found in your final response. "
@@ -550,6 +608,24 @@ class DialoguePolicy:
                 "metrics, and component-by-component evidence come FIRST, and place the overall 'everything "
                 "works / all good / ready' conclusion strictly as the FINAL closing line at the very bottom."
             )
+        return None
+
+    @staticmethod
+    def check_no_inline_progress_checklist(text: str) -> str | None:
+        if not text:
+            return None
+        stripped = FENCED_BLOCK_RE.sub(" ", text)
+        unquoted = INLINE_QUOTE_SPAN_RE.sub(" ", stripped)
+        if INLINE_PROGRESS_HEADER_RE.search(unquoted):
+            return NATIVE_STEPS_ONLY_REASON
+        glyphs = INLINE_GLYPH_STEP_LINE_RE.findall(unquoted)
+        if len(glyphs) >= 2:
+            has_active = any(g in ACTIVE_STEP_GLYPHS for g in glyphs)
+            has_mixed_done_pending = any(g in DONE_STEP_GLYPHS for g in glyphs) and any(
+                g in PENDING_STEP_GLYPHS for g in glyphs
+            )
+            if has_active or has_mixed_done_pending:
+                return NATIVE_STEPS_ONLY_REASON
         return None
 
     @staticmethod

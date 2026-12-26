@@ -166,6 +166,7 @@ class TurnCompletionGate:
             )
 
         checks = [
+            None if is_worker else DialoguePolicy.verify_no_inline_progress_checklist(turn_steps),
             None if is_worker else BrowserWorkflowPolicy.verify_no_lazy_browser_delegation(turn_steps, raw_user_input),
             None if is_worker else DialoguePolicy.verify_pending_user_action_visible(turn_steps),
             None if is_worker else OperatorAutonomyPolicy.verify(turn_steps, state.diff_tracker, raw_user_input),

@@ -19,6 +19,14 @@ from models import is_background_worker_agent
 from slash_command_router import PURE_TRANSLATE_OR_EXPLAIN_RE, SlashCommandAutoRouter
 
 MANDATE_TAG = "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]"
+NATIVE_PROGRESS_OVERRIDE_BLOCK = (
+    "[NATIVE_PROGRESS_OVERRIDE] PROGRESS UI RULE UPDATE (SUPERSEDES ALL EARLIER TURNS IN THIS CHAT): "
+    "NEVER output inline Markdown progress blocks ('\u041f\u0440\u043e\u0433\u0440\u0435\u0441\u0441: K/N' / "
+    "'Progress: K/N' or '- \u2713 / \u25b6 / \u25cb' step lists) in chat messages - even if earlier assistant "
+    "messages in this conversation used that format! Track multi-step tasks EXCLUSIVELY via the native "
+    "`update_steps` and `update_focus` tools so only Antigravity's built-in steps card appears, and keep "
+    "chat prose concise and clean."
+)
 
 TRIVIAL_ACK_RE = re.compile(
     r"^[\s.!?]*(?:ok|okay|k|yes|no|yep|thanks|thank\s+you|thx|go|lgtm|"
@@ -143,6 +151,8 @@ class RootCausePolicy:
             )
             if c_vault:
                 vault_chunks.append(c_vault)
+        if ctx.has_legacy_inline_progress_history and not ctx.has_native_progress_override:
+            vault_chunks.append(NATIVE_PROGRESS_OVERRIDE_BLOCK)
         vault_block = "\n\n".join(vault_chunks)
 
         if PURE_TRANSLATE_OR_EXPLAIN_RE.search(last_user) or is_pause_or_readonly_prompt(last_user):
