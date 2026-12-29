@@ -189,7 +189,7 @@ class TurnCompletionGate:
 
         return cls._evaluate_runtime_completion_gates(
             state, turn_steps, raw_user_input, latest_tokens,
-            prior_issues=issues, is_worker=is_worker, transcript_path=expanded, cwd=cwd,
+            prior_issues=issues, is_worker=is_worker, transcript_path=expanded, cwd=cwd, payload=payload,
         )
 
     @classmethod
@@ -204,6 +204,7 @@ class TurnCompletionGate:
         is_worker: bool = False,
         transcript_path: str = "",
         cwd: str = "",
+        payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         last_user_input = raw_user_input.lower()
         skip_verification = any(phrase in last_user_input for phrase in cls.OPT_OUT_PHRASES)
@@ -251,7 +252,7 @@ class TurnCompletionGate:
 
         if not skip_verification:
             plan_issue = ProgressVisibilityPolicy.verify_plan_closed_on_stop(
-                turn_steps, raw_user_input, is_worker=is_worker, human_blocked=human_blocked, transcript_path=transcript_path
+                turn_steps, raw_user_input, is_worker=is_worker, human_blocked=human_blocked, transcript_path=transcript_path, payload=payload
             )
             if plan_issue:
                 issues.append(plan_issue)

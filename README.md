@@ -6,7 +6,7 @@
 
 Progressive rule-card routing and deterministic code/UI verification hooks for **Google Antigravity** (`macOS`, `Linux`, `Windows`), implemented entirely in the Python 3.10+ standard library (`0` third-party packages, `0` network calls).
 
-Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating injected reminders across multi-turn chats, `v6.9.0` splits engineering standards across four layers so rules cost tokens only when relevant or violated, guarantees zero `<SYSTEM_MESSAGE>` truncation below Antigravity's `48 KiB` cap, and scopes `PreToolUse` and `Stop` checks strictly to newly authored diffs.
+Instead of sending a monolithic `~6k`-token rulebook on every turn or repeating injected reminders across multi-turn chats, `v6.9.1` splits engineering standards across four layers so rules cost tokens only when relevant or violated, guarantees zero `<SYSTEM_MESSAGE>` truncation below Antigravity's `48 KiB` cap, and scopes `PreToolUse` and `Stop` checks strictly to newly authored diffs.
 
 ---
 
@@ -31,7 +31,7 @@ flowchart TD
 
 Reproduce locally with `python3 scripts/benchmark.py --check` (`130` labeled prompts: `108` positive across EN/RU/HE, zero-keyword-overlap semantic phrasing, and 2-turn proposal/context follow-ups + `22` brittle-keyword traps such as `"continue"`, `"resume"`, `"search"` / binary-tree search, DSP low-pass `"filter"`, `"all"`, `"agent"`, standalone `"Stop."`, pure `"Is this script production-ready?"` Q&A, non-technical `"cards blocked"`, translations, and cold-email questions):
 
-| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v6.9.0` (4-Layer Progressive Cards) | Delta |
+| Metric | `v4.9.3` (Monolithic + Un-deduplicated) | `v6.9.1` (4-Layer Progressive Cards) | Delta |
 | :--- | :---: | :---: | :---: |
 | Always-on `rules/AGENTS.md` | `23,730 B` (`~6,164` tok) | `4,815 B` (`~1,251` tok) | **-79.7%** |
 | Cumulative billed rule tokens across 20 turns (4-workflow avg) | `~315,509` tok | `~49,426` tok | **-84.3%** |

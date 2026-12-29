@@ -7,10 +7,20 @@ import re
 from typing import Any
 
 from campaign_policy import is_pause_or_readonly_prompt
+from headless_progress_detector import (
+    GENERIC_ERR_PREFIX_RE,
+    PRIOR_PROGRESS_DENIAL_TAGS,
+    collect_batch_generics,
+    ever_called_progress_tool,
+    is_generic_tool_error,
+    runtime_lacks_progress_tools,
+    step_signals_missing_progress_tools,
+)
 from models import (
     GateVerdict,
     is_background_worker_agent,
     is_user_turn_boundary,
+    parse_truncated_fields,
     rehydrate_truncated_steps,
     unwrap_transcript_args,
 )
@@ -39,16 +49,6 @@ IMPERATIVE_RUN_RE = re.compile(
     r"\b(?:run|execute|paste|\u0437\u0430\u043f\u0443\u0441\u0442\u0438(?:\u0442\u0435)?|"
     r"\u0432\u044b\u043f\u043e\u043b\u043d\u0438(?:\u0442\u0435)?|\u0432\u0432\u0435\u0434\u0438(?:\u0442\u0435)?)\b",
     re.IGNORECASE,
-)
-GENERIC_ERR_PREFIX_RE = re.compile(
-    r"^\s*(?:(?:Created|Completed)\s+At:[^\n]*\n\s*)*(?:Encountered\s+error\s+in\s+(?:tool|step)\s+execution:|"
-    r"(?:tool\s+call\s+)?denied\s+by\s+pre-tool\s+hook\b)",
-    re.IGNORECASE,
-)
-PRIOR_PROGRESS_DENIAL_TAGS = (
-    "STEP FOCUS GATE",
-    "LIVE PROGRESS PLAN GATE",
-    "LIVE FOCUS GATE",
 )
 CARD_INJECTION_TAGS = (
     "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]",
@@ -153,8 +153,16 @@ class ProgressVisibilityPolicy:
         ):
             return GateVerdict(True)
 
+        prior_total, prior_rem, prior_called, prior_lacks = cls._recover_prior_session_state(transcript_path)
+        if runtime_lacks_progress_tools(
+            payload, turn_steps, transcript_path,
+            exclude_step=latest, prior_called=prior_called, prior_lacks=prior_lacks,
+        ):
+            return GateVerdict(True)
+
         total_denials, prev_was_denial = cls._inspect_prior_progress_denials(turn_steps, latest)
-        if prev_was_denial or total_denials >= MAX_PRETOOL_PROGRESS_DENIALS_PER_TURN:
+        ever_called = ever_called_progress_tool(turn_steps, exclude_step=latest, prior_called=prior_called)
+        if prev_was_denial or total_denials >= MAX_PRETOOL_PROGRESS_DENIALS_PER_TURN or (total_denials >= 1 and not ever_called):
             return GateVerdict(True)
 
         latest_text = str(latest.get("content") or "").strip()
@@ -162,7 +170,6 @@ class ProgressVisibilityPolicy:
         if "update_steps" in latest_names:
             return cls._evaluate_active_update_steps(latest_tools, has_latest_focus)
 
-        prior_total, prior_rem = cls._recover_prior_session_plan(transcript_path)
         hist = cls._scan_completed_history(turn_steps, latest, prior_total=prior_total, prior_rem=prior_rem)
         latest_subagents = cls._count_subagent_calls(latest_tools)
         if not hist["has_active_plan"]:
@@ -189,6 +196,7 @@ class ProgressVisibilityPolicy:
         is_worker: bool = False,
         human_blocked: bool = False,
         transcript_path: str = "",
+        payload: dict[str, Any] | None = None,
     ) -> str | None:
         if is_worker or human_blocked or not turn_steps:
             return None
@@ -196,6 +204,12 @@ class ProgressVisibilityPolicy:
             is_pause_or_readonly_prompt(raw_user_input)
             or PURE_TRANSLATE_OR_EXPLAIN_RE.search(raw_user_input)
             or cls._is_readonly_user_opt_in(raw_user_input)
+        ):
+            return None
+
+        prior_total, prior_rem, prior_called, prior_lacks = cls._recover_prior_session_state(transcript_path)
+        if runtime_lacks_progress_tools(
+            payload or {}, turn_steps, transcript_path, prior_called=prior_called, prior_lacks=prior_lacks
         ):
             return None
 
@@ -234,8 +248,8 @@ class ProgressVisibilityPolicy:
                         if latest_remaining > 0 and "ask_question" not in eff_names:
                             asked_question_tool = False
 
-        if not saw_turn_steps_update and transcript_path:
-            latest_total, latest_remaining = cls._recover_prior_session_plan(transcript_path)
+        if not saw_turn_steps_update:
+            latest_total, latest_remaining = prior_total, prior_rem
 
         if latest_total < MIN_MULTI_STEP_PLAN_ITEMS or latest_remaining <= 0:
             return None
@@ -245,11 +259,16 @@ class ProgressVisibilityPolicy:
 
     @classmethod
     def _recover_prior_session_plan(cls, transcript_path: str) -> tuple[int, int]:
+        total, rem, _called, _lacks = cls._recover_prior_session_state(transcript_path)
+        return (total, rem)
+
+    @classmethod
+    def _recover_prior_session_state(cls, transcript_path: str) -> tuple[int, int, bool, bool]:
         if not transcript_path:
-            return (0, 0)
+            return (0, 0, False, False)
         expanded = os.path.expanduser(transcript_path)
         if not is_safe_regular_file(expanded):
-            return (0, 0)
+            return (0, 0, False, False)
         try:
             size = os.path.getsize(expanded)
             with open(expanded, "rb") as fh:
@@ -258,7 +277,7 @@ class ProgressVisibilityPolicy:
                     fh.readline()
                 raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
         except OSError:
-            return (0, 0)
+            return (0, 0, False, False)
 
         steps: list[dict[str, Any]] = []
         last_cp_idx = -1
@@ -281,31 +300,65 @@ class ProgressVisibilityPolicy:
             if is_user_turn_boundary(step):
                 last_user_idx = idx
         if last_user_idx <= 0:
-            return (0, 0)
+            return (0, 0, False, False)
 
         prior_steps = rehydrate_truncated_steps(
             active[:last_user_idx], expanded, needed_fields=("tool_calls",)
         )
         latest_total = latest_remaining = 0
+        prior_called = saw_missing_signal = saw_turn_denial = False
+        post_denial_rounds = post_denial_subagents = 0
         for idx, step in enumerate(prior_steps):
             if is_user_turn_boundary(step):
+                saw_turn_denial = False
+                post_denial_rounds = post_denial_subagents = 0
                 u_txt = str(step.get("content") or "")
                 m_req = re.search(r"<USER_REQUEST>([\s\S]*?)</USER_REQUEST>", u_txt)
                 clean_u = (m_req.group(1) if m_req else u_txt).strip()
                 if clean_u and HALT_OR_CANCEL_PLAN_RE.search(clean_u):
                     latest_total = latest_remaining = 0
                 continue
-            if step.get("type") != "PLANNER_RESPONSE":
+            if step_signals_missing_progress_tools(step):
+                saw_missing_signal = True
+            st = step.get("type")
+            if st == "GENERIC" and cls._is_generic_tool_error(step):
+                blob = f"{step.get('error') or ''}\n{str(step.get('content') or '')[:600]}"
+                if any(t in blob for t in PRIOR_PROGRESS_DENIAL_TAGS):
+                    saw_turn_denial = True
+                continue
+            if st != "PLANNER_RESPONSE":
                 continue
             tcs = [tc for tc in (step.get("tool_calls") or []) if isinstance(tc, dict)]
             if not tcs:
                 continue
-            for tc in cls._effective_completed_tools(prior_steps, idx, tcs):
-                if str(tc.get("name") or "") == "update_steps":
-                    parsed = cls.parse_steps_state(unwrap_transcript_args(tc.get("args")))
-                    if parsed is not None:
-                        latest_total, _done, latest_remaining = cls.step_counts(parsed)
-        return (latest_total, latest_remaining)
+            generics = cls._collect_batch_generics(prior_steps, idx, len(tcs))
+            done_tcs: list[dict[str, Any]] = []
+            for pos, tc in enumerate(tcs):
+                if pos < len(generics) and not cls._is_generic_tool_error(generics[pos]):
+                    done_tcs.append(tc)
+                    tname = str(tc.get("name") or "")
+                    if tname in ("update_steps", "update_focus"):
+                        prior_called = True
+                    if tname == "update_steps":
+                        parsed = cls.parse_steps_state(unwrap_transcript_args(tc.get("args")))
+                        if parsed is not None:
+                            latest_total, _done, latest_remaining = cls.step_counts(parsed)
+            if saw_turn_denial and done_tcs and not {str(t.get("name") or "") for t in done_tcs}.issubset(NON_WORK_TOOLS):
+                post_denial_rounds += 1
+                post_denial_subagents += cls._count_subagent_calls(done_tcs)
+                if post_denial_rounds >= 2 or post_denial_subagents >= 2:
+                    saw_missing_signal = True
+        if not prior_called and not saw_missing_signal:
+            trunc_th = [
+                s for s in prior_steps
+                if s.get("type") == "PLANNER_RESPONSE" and "thinking" in parse_truncated_fields(s.get("truncated_fields"))
+            ]
+            if trunc_th and any(
+                step_signals_missing_progress_tools(h)
+                for h in rehydrate_truncated_steps(trunc_th, expanded, needed_fields=("thinking",))
+            ):
+                saw_missing_signal = True
+        return (latest_total, latest_remaining, prior_called, (not prior_called) and saw_missing_signal)
 
     @classmethod
     def _is_pausing_for_user(cls, text: str) -> bool:
@@ -417,22 +470,11 @@ class ProgressVisibilityPolicy:
 
     @staticmethod
     def _collect_batch_generics(turn_steps: list[dict[str, Any]], planner_idx: int, limit: int) -> list[dict[str, Any]]:
-        generics: list[dict[str, Any]] = []
-        probe = planner_idx + 1
-        while probe < len(turn_steps) and len(generics) < limit:
-            st = turn_steps[probe].get("type")
-            if st == "GENERIC":
-                generics.append(turn_steps[probe])
-            elif st not in ("SYSTEM_MESSAGE", "CHECKPOINT"):
-                break
-            probe += 1
-        return generics
+        return collect_batch_generics(turn_steps, planner_idx, limit)
 
     @staticmethod
     def _is_generic_tool_error(generic_step: dict[str, Any]) -> bool:
-        if str(generic_step.get("status") or "").upper() == "ERROR" or bool(generic_step.get("error")):
-            return True
-        return bool(GENERIC_ERR_PREFIX_RE.match(str(generic_step.get("content") or "")))
+        return is_generic_tool_error(generic_step)
 
     @classmethod
     def _effective_completed_tools(

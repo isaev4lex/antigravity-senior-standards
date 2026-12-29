@@ -66,6 +66,7 @@ def _verify_release_packager() -> None:
             "cards/autonomous-orchestration.md",
             "hooks/autonomous_orchestration_policy.py",
             "hooks/compaction_vault.py",
+            "hooks/headless_progress_detector.py",
             "hooks/progress_visibility_policy.py",
             "hooks/screenshot_cleanup_policy.py",
             "hooks/stalled_reply_verifier.py",
@@ -90,13 +91,14 @@ def _verify_release_packager() -> None:
 def main() -> None:
     installed_only = "--installed" in sys.argv[1:]
     print("==> Running Senior Standards policy, AST, security, and hygiene test suite...")
-    suite_proc = subprocess.run(
-        [sys.executable, os.path.join(HOOKS_DIR, "test_guard.py")],
-        cwd=HOOKS_DIR,
-        check=False,
-    )
-    if suite_proc.returncode != 0:
-        raise SystemExit(suite_proc.returncode)
+    for test_mod in ("test_guard.py", "test_headless_progress_tools.py"):
+        suite_proc = subprocess.run(
+            [sys.executable, os.path.join(HOOKS_DIR, test_mod)],
+            cwd=HOOKS_DIR,
+            check=False,
+        )
+        if suite_proc.returncode != 0:
+            raise SystemExit(suite_proc.returncode)
 
     print("==> Verifying scripts/guard.py cross-platform dispatcher & stdin fallback...")
     _verify_entry_point_roundtrip()
