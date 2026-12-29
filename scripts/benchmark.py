@@ -190,12 +190,43 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
         "ui-dashboard-ia",
         prev_user="Admin monitoring dashboard KPI cards omit skipped records",
     ),
+    # 5. v6.9.0 External vendor wire/fee-bearer matrix & entity search/typeahead/facet SSOT (6)
+    PromptCase(
+        "semantic",
+        "Refactor payment webhook settlement so payer-borne network fees with paid_total > invoice_gross credit principal only under atomic DB locks",
+        "architecture-simulation",
+    ),
+    PromptCase(
+        "semantic",
+        "Self-mocked webhook tests pass, but is partial underpayment with paid_total < required_gross working live in prod without false fee-drift alarms?",
+        "end-to-end-sink-signoff",
+    ),
+    PromptCase(
+        "multilingual",
+        "\u041f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u044c \u043f\u043b\u0430\u0442\u0451\u0436\u043d\u044b\u0439 \u0448\u043b\u044e\u0437 \u0438 \u0432\u0435\u0431\u0445\u0443\u043a\u0438 \u0441 \u043a\u043e\u043c\u0438\u0441\u0441\u0438\u0435\u0439 \u0441\u0435\u0442\u0438 \u0438 \u043d\u0435\u0434\u043e\u043f\u043b\u0430\u0442\u043e\u0439 \u043a \u0440\u0435\u043b\u0438\u0437\u0443 \u043d\u0430 \u043f\u0440\u043e\u0434",
+        "release-readiness-audit",
+    ),
+    PromptCase(
+        "semantic",
+        "User profile appears in typeahead and shows Active badge in directory, yet /search/?q=handle under Anyone returns Nothing matches",
+        "cognitive-product-psychology",
+    ),
+    PromptCase(
+        "multilingual",
+        "\u0412 \u0430\u0432\u0442\u043e\u0434\u043e\u043f\u043e\u043b\u043d\u0435\u043d\u0438\u0438 \u0430\u043a\u043a\u0430\u0443\u043d\u0442 \u043d\u0430\u0445\u043e\u0434\u0438\u0442\u0441\u044f, \u0430 \u0441\u0442\u0440\u0430\u043d\u0438\u0446\u0430 \u043f\u043e\u0438\u0441\u043a\u0430 /search/?q=handle \u043f\u0438\u0448\u0435\u0442 \u043d\u0438\u0447\u0435\u0433\u043e \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e",
+        "cognitive-product-psychology",
+    ),
+    PromptCase(
+        "semantic",
+        "Desktop search bar is stretched full width, the filter strip slices off the Clear button, and the search popover fails to mask the empty-state icon",
+        "ui-preserve-proportions-qa",
+    ),
 )
 
 NEGATIVE_TRAP_CASES: tuple[PromptCase, ...] = (
     PromptCase("brittle_trap", "Should I use continue or break inside this Python loop?", "", forbidden_substrings=("[CARD:campaign-",)),
     PromptCase("brittle_trap", "Explain how git rebase --continue resolves merge state", "", forbidden_substrings=("[CARD:campaign-",)),
-    PromptCase("brittle_trap", "Search for a target integer in a sorted binary array", "", forbidden_substrings=("[CARD:campaign-", "[CARD:web-form-combobox-phone]")),
+    PromptCase("brittle_trap", "Search for a target integer in a sorted binary array", "", forbidden_substrings=("[CARD:campaign-", "[CARD:web-form-combobox-phone]", "[CARD:cognitive-product-psychology]", "[CARD:ui-preserve-proportions-qa]")),
     PromptCase("brittle_trap", "All unit tests passed locally, great work", "", forbidden_substrings=("[CARD:campaign-", "[CARD:pool-scheduling-antiban]")),
     PromptCase("brittle_trap", "Resume parser function return type annotation in TypeScript", "", forbidden_substrings=("[CARD:campaign-",)),
     PromptCase("brittle_trap", "How does an HTTP User-Agent header look on macOS Safari?", "", forbidden_substrings=("[CARD:campaign-",)),
@@ -213,6 +244,8 @@ NEGATIVE_TRAP_CASES: tuple[PromptCase, ...] = (
     PromptCase("brittle_trap", "Is this script production-ready?", "", forbidden_substrings=("[CARD:autonomous-orchestration]", "CHIEF-ARCHITECT PARALLEL SUBAGENTS")),
     PromptCase("brittle_trap", "\u0422\u0430\u043a. \u041e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0441\u044c.", "", forbidden_substrings=("[CARD:",)),
     PromptCase("brittle_trap", "\u041f\u043e\u043d\u044f\u043b", "", forbidden_substrings=("[CARD:",)),
+    PromptCase("brittle_trap", "Traverse a balanced binary search tree in-order to locate the k-th smallest key", "", forbidden_substrings=("[CARD:cognitive-product-psychology]", "[CARD:ui-preserve-proportions-qa]", "[CARD:release-readiness-audit]", "[CARD:campaign-")),
+    PromptCase("brittle_trap", "Compute the cutoff frequency of a second-order Butterworth low-pass filter for audio DSP", "", forbidden_substrings=("[CARD:cognitive-product-psychology]", "[CARD:ui-preserve-proportions-qa]", "[CARD:release-readiness-audit]", "[CARD:campaign-")),
 )
 
 
@@ -305,6 +338,8 @@ def evaluate_action_and_stop_coverage() -> dict[str, Any]:
         ({"name": "write_file", "args": {"Path": "/tmp/cancel_safe_mode.bat", "Content": "bcdedit"}}, "target-runtime-resilience"),
         ({"name": "edit_file", "args": {"Path": "/srv/service/api.py", "Content": "APIRouter"}}, "operator-autonomy-control"),
         ({"name": "write_file", "args": {"Path": "/app/study/trainer.js", "Content": "spacedRepetition"}}, "cognitive-product-psychology"),
+        ({"name": "edit_file", "args": {"Path": "/app/billing/payment_webhook.py", "Content": "hmac"}}, "architecture-simulation"),
+        ({"name": "edit_file", "args": {"Path": "/app/discover/search_handler.py", "Content": "typeahead"}}, "cognitive-product-psychology"),
     )
     hits = 0
     for tc, expected in action_probes:

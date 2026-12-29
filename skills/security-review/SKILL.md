@@ -18,17 +18,22 @@ Run this adversarial audit before shipping any feature, API endpoint, auth flow,
    - Always bind queries directly to the server-verified session/principal (`WHERE id = $1 AND owner_id = $auth_uid`) or enforce an unbypassable capability membrane (`Object.freeze`) at the lowest runtime layer.
 2. **Zero Client-Side Secrets (OWASP A02):**
    - Verify zero API keys, private tokens, webhook secrets, signing keys, or internal credentials exist in HTML, JS/TS bundles, mobile assets, `NEXT_PUBLIC_*`/`VITE_*` env vars, error stack traces, or git commits.
-3. **Human-Friendly Anti-Bot Rate Limiting (OWASP A04/A07):**
+3. **Human-Friendly Anti-Bot Rate Limiting & Machine-to-Machine `/webhook*` Ingress Carve-Outs (OWASP A04/A07):**
    - Enforce server-side rate limiting on login, signup, OTP/magic-link, password reset, search/enumeration, uploads, and paid/expensive operations.
    - **Design for real humans:** combine IP + normalized account keys, sliding windows / token buckets with burst headroom for legitimate retries/page reloads, clear `Retry-After` feedback, and progressive backoff so bots are stopped cold while genuine users are never locked out by normal behavior.
+   - **Carve out authenticated machine-to-machine `/webhook*` ingress:** exempt signed provider callbacks from human session CSRF middleware and shared per-IP brute-force lockouts (authenticating strictly via constant-time HMAC/asymmetric signatures over raw request bytes + replay windows), and bind **both** slashless (`/webhooks/provider`) and trailing-slash (`/webhooks/provider/`) POST routes directly without `301`/`308` redirects that drop POST bodies or corrupt raw-byte signatures.
 4. **Zero Injection Across Every Interpreter (OWASP A03):**
    - SQL / NoSQL: 100% parameterized queries / strict ORM bindings; strip `$where`/`$gt` operator objects from untrusted JSON inputs.
    - Shell / OS: pass argument arrays (`shell=False`), never string-interpolated shell commands.
    - DOM / Templates: auto-escaped templates or `createElement` + `textContent` + strict `http:`/`https:` URL scheme allowlists; zero raw `innerHTML` on untrusted strings.
 5. **Airtight Row-Level Security (RLS) & Schema Integrity:**
    - Every tenant/user table with RLS must explicitly enable RLS (`FORCE ROW LEVEL SECURITY` where applicable) and define tight `USING (...)` AND `WITH CHECK (...)` predicates across `SELECT`, `INSERT`, `UPDATE`, and `DELETE` - zero `USING (true)` write leaks or unauthenticated anon exposure.
-6. **Concurrency, Replay & Financial/Counter Atomicity:**
-   - Wrap balance, quota, inventory, and like/vote/claim mutations inside database transactions with `SELECT ... FOR UPDATE`, atomic conditional `UPDATE ... WHERE balance >= cost`, and unique idempotency constraints so parallel double-clicks or concurrent race requests never double-spend or inflate counters.
+6. **Concurrency, Replay, Financial/Counter Atomicity & Fee-Bearer Wire-Amount State Matrix:**
+   - Wrap balance, quota, inventory, and like/vote/claim mutations inside database transactions with `SELECT ... FOR UPDATE`, atomic conditional `UPDATE ... WHERE balance >= cost`, and unique idempotency constraints so parallel double-clicks, webhook retries, or concurrent race requests never double-spend, double-credit, or inflate counters.
+   - **Verify official external vendor wire schemas across every fee-bearer branch (never sign off on self-mocked `gross == total` happy paths):**
+     - **Payer-borne network/processing fees (`paid_total > invoice_gross`):** accept over-gross totals without false mismatch rejections and credit **only** principal `invoice_gross` to user balances/entitlements (never crediting pass-through network fees).
+     - **Merchant-borne fees (`net_settled < invoice_gross` while `paid_total >= invoice_gross`):** distinguish gross customer payment from net merchant settlement via official vendor fields, recording fee deductions explicitly rather than misclassifying `net_settled < invoice_gross` as customer underpayment.
+     - **Partial underpayment (`paid_total < required_gross`):** transition deterministically to an explicit `underpaid` / manual-review hold state with zero premature entitlement grant and zero false fee-drift alarms.
 7. **Prototype Pollution, Deserialization & Input Bounds (OWASP A08):**
    - Enforce max body size, max array length, max JSON nesting depth, strict schema types, and strip `__proto__`, `constructor`, and `prototype`.
 8. **Filesystem, Upload & Archive Safety:**
@@ -47,3 +52,4 @@ After finishing any feature, execute automated tests verifying:
 2. **Malformed / injection / oversized / prototype-pollution boundary inputs** -> clean validation rejection, zero `500` crash.
 3. **Concurrent race requests** on state/counter/balance transitions -> exact atomic invariant preserved.
 4. **Rate-limit verification** -> normal human burst succeeds; automated brute-force burst triggers clean rate limit.
+5. **External vendor wire & fee-bearer webhook matrix (whenever payment/billing/callback code is touched)** -> official vendor schema payloads verified across `paid_total > invoice_gross` (credits principal only), `net_settled < invoice_gross` (merchant fee accounted), `paid_total < required_gross` (deterministic underpaid hold without false fee-drift alarm), duplicate replay (`0` double-credits), invalid raw-byte signature (`401`/`403`), and both slashless + trailing-slash `/webhook*` POST routes (`0` `301`/`308` body drops or human IP/CSRF lockouts).

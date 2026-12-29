@@ -342,6 +342,34 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         r"(?:\u05e4\u05e1\u05d9\u05db\u05d5\u05dc\u05d5\u05d2\u05d9\w*|\u05e7\u05d5\u05d2\u05e0\u05d9\u05d8\u05d9\u05d1\u05d9\w*|\u05e9\u05d9\u05e0\u05d5\u05df))",
         re.IGNORECASE,
     ),
+    "vendor_wire_state": re.compile(
+        r"(?:\b(?:payer[- ]borne|merchant[- ]borne|fee[- ]bearer\w*|fee[- ]drift|"
+        r"network\s+fee\w*|processing\s+fee\w*|pass[- ]through\s+fee\w*|"
+        r"underpay\w*|overpay\w*|partial\s+(?:under)?payment\w*|"
+        r"paid_total|net_settled|invoice_gross|required_gross|"
+        r"self[- ]mocked\s+(?:webhook|vendor|payload)\w*|"
+        r"(?:payment|billing|checkout|settlement|payout)\s+(?:webhook|callback|rail)\w*|"
+        r"webhook\s+(?:payload|schema|signature|hmac|raw[- ]?body|settlement|fee|carve[- ]?out|csrf|trailing[- ]?slash)\w*)\b|"
+        r"\b(?:total|paid_total)\s*[<>]\s*(?:invoice_|required_)?gross\b|"
+        r"\bnet(?:_settled)?\s*<\s*(?:invoice_)?gross\b|"
+        r"\b(?:\u0432\u0435\u0431\u0445\u0443\u043a\w*|\u043d\u0435\u0434\u043e\u043f\u043b\u0430\u0442\w*|\u043f\u0435\u0440\u0435\u043f\u043b\u0430\u0442\w*|"
+        r"\u043a\u043e\u043c\u0438\u0441\u0441\u0438\w+\s+(?:\u0441\u0435\u0442\u0438|\u043f\u0440\u043e\u0432\u0430\u0439\u0434\u0435\u0440\w*|\u0448\u043b\u044e\u0437\w*|\u043f\u043b\u0430\u0442\u0435\u043b\u044c\u0449\u0438\u043a\w*|\u043c\u0435\u0440\u0447\u0430\u043d\u0442\w*)|"
+        r"\u043f\u043b\u0430\u0442[\u0435\u0451]\u0436\u043d\w+\s+(?:\u0448\u043b\u044e\u0437\w*|\u0432\u0435\u0431\u0445\u0443\u043a\w*|\u043a\u043e\u043b\u043b?\u0431[\u044d\u0435]\u043a\w*|\u043f\u0440\u043e\u0432\u0430\u0439\u0434\u0435\u0440\w*|\u0440\u0435\u043b\u044c\u0441\w*))\b)",
+        re.IGNORECASE,
+    ),
+    "search_filter_ssot": re.compile(
+        r"(?:\b(?:typeahead|autocomplete|searchbox|"
+        r"search\s+(?:bar|box|input|field|page|results?|dropdown|popover|panel|modal|overlay|filters?|facets?|empty\s+state)|"
+        r"filter\s+(?:bar|strip|pills?|chips?|facets?)|facet\s+(?:bar|strip|pills?|chips?|filters?)|"
+        r"nothing\s+matches|public\s+discovery|entity\s+discoverability)\b|"
+        r"(?:^|[\s\"'`(])/search(?:/|\?|\b)|\?q=[A-Za-z0-9_%-]|"
+        r"\b(?:\u0430\u0432\u0442\u043e\u0434\u043e\u043f\u043e\u043b\u043d\u0435\u043d\w*|"
+        r"\u043f\u043e\u0438\u0441\u043a\s+(?:\u043f\u043e\s+\u0441\u0430\u0439\u0442\u0443|\u043d\u0430\s+\u0441\u0430\u0439\u0442\u0435|\u043d\u0435\u0442?\s+\u043d\u0430\u0445\u043e\u0434\u0438\u0442|\u043d\u0435\s+\u0438\u0449\u0435\u0442|\u043f\u0440\u043e\u0444\u0438\u043b\w*|\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\w*)|"
+        r"(?:\u0441\u0442\u0440\u043e\u043a\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*|\u043f\u043e\u043b[\u0435\u044f]|\u043f\u0430\u043d\u0435\u043b\w*|\u043f\u043e\u043f\u043e\u0432\u0435\u0440\w*|\u0440\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442\w*|\u0444\u0438\u043b\u044c\u0442\u0440\w*)\s+\u043f\u043e\u0438\u0441\u043a\u0430|"
+        r"\u043f\u043e\u0438\u0441\u043a\u043e\u0432\w+\s+(?:\u0441\u0442\u0440\u043e\u043a\w*|\u0432\u044b\u0434\u0430\u0447\w*|\u043f\u043e\u043f\u043e\u0432\u0435\u0440\w*|\u0444\u0438\u043b\u044c\u0442\u0440\w*|\u043f\u043e\u0434\u0441\u043a\u0430\u0437\u043a\w*)|"
+        r"\u043d\u0438\u0447\u0435\u0433\u043e\s+\u043d\u0435\s+\u043d\u0430\u0439\u0434\u0435\u043d\u043e)\b)",
+        re.IGNORECASE,
+    ),
 }
 
 # Cross-encoder style pairwise concept interaction boosts: (concept_a, concept_b, target_card_id, boost)
@@ -366,4 +394,15 @@ CROSS_CONCEPT_INTERACTIONS: tuple[tuple[str, str, str, float], ...] = (
     ("cognitive_psychology", "autonomous_orchestration", "cognitive-product-psychology", 0.40),
     ("media_parity", "causal_bug", "ui-preserve-proportions-qa", 0.35),
     ("media_parity", "ui_viewport_hig", "ui-preserve-proportions-qa", 0.40),
+    ("vendor_wire_state", "prod_sink_signoff", "end-to-end-sink-signoff", 0.55),
+    ("vendor_wire_state", "release_readiness", "release-readiness-audit", 0.52),
+    ("vendor_wire_state", "defensive_appsec", "release-readiness-audit", 0.45),
+    ("vendor_wire_state", "architecture", "architecture-simulation", 0.50),
+    ("vendor_wire_state", "concurrency_locks", "architecture-simulation", 0.50),
+    ("vendor_wire_state", "causal_bug", "architecture-simulation", 0.45),
+    ("search_filter_ssot", "causal_bug", "cognitive-product-psychology", 0.52),
+    ("search_filter_ssot", "dashboard_ia", "cognitive-product-psychology", 0.48),
+    ("search_filter_ssot", "cognitive_psychology", "cognitive-product-psychology", 0.48),
+    ("search_filter_ssot", "ui_viewport_hig", "ui-preserve-proportions-qa", 0.52),
+    ("search_filter_ssot", "release_readiness", "release-readiness-audit", 0.52),
 )
