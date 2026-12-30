@@ -8,6 +8,7 @@ import re
 import subprocess
 from typing import Any
 
+from capability_token_scanner import CapabilityTokenScanner
 from file_policy import FileAuthoringPolicy
 from hallucination_guard import CodeHallucinationScanner
 from models import GateVerdict
@@ -103,6 +104,7 @@ class AstAndVulnerabilityScanner:
             proposed_source,
             check_cross_file_imports=False,
             touched_override=touched_lines,
+            use_git_diff=False,
         )
         return GateVerdict(False, err) if err else GateVerdict(True)
 
@@ -123,6 +125,7 @@ class AstAndVulnerabilityScanner:
         *,
         check_cross_file_imports: bool = True,
         touched_override: set[int] | None = None,
+        use_git_diff: bool = True,
     ) -> str | None:
         lower = norm.replace("\\", "/").lower()
         _, ext = os.path.splitext(lower)
@@ -138,9 +141,14 @@ class AstAndVulnerabilityScanner:
                 is_test=is_test,
                 check_cross_file_imports=check_cross_file_imports,
                 touched_override=touched_override,
+                use_git_diff=use_git_diff,
             )
         if ext in JS_EXTENSIONS and not is_test:
-            touched = touched_override if touched_override is not None else cls._get_git_touched_lines(norm)
+            touched = (
+                touched_override
+                if touched_override is not None
+                else (cls._get_git_touched_lines(norm) if use_git_diff else None)
+            )
             return cls._audit_js_ts(
                 norm, base, source, check_cross_file_imports=check_cross_file_imports, touched=touched
             )
@@ -184,6 +192,7 @@ class AstAndVulnerabilityScanner:
         *,
         check_cross_file_imports: bool = True,
         touched_override: set[int] | None = None,
+        use_git_diff: bool = True,
     ) -> str | None:
         try:
             tree = ast.parse(source, filename=base)
@@ -198,7 +207,7 @@ class AstAndVulnerabilityScanner:
         touched = (
             touched_override
             if touched_override is not None
-            else (cls._get_git_touched_lines(norm_path) if not is_test else None)
+            else (cls._get_git_touched_lines(norm_path) if (use_git_diff and not is_test) else None)
         )
         aliases = cls._collect_import_aliases(tree)
 
@@ -250,6 +259,11 @@ class AstAndVulnerabilityScanner:
             sig_err = cls._audit_python_production_traps(base, source, tree, touched)
             if sig_err:
                 return sig_err
+
+        if not is_test:
+            cap_err = CapabilityTokenScanner.audit_python(base, source, tree, src_lines, touched)
+            if cap_err:
+                return cap_err
 
         return None
 
@@ -612,7 +626,7 @@ class AstAndVulnerabilityScanner:
                 f"SENIOR-STANDARDS SECURITY GATE: Disabled TLS verification (NODE_TLS_REJECT_UNAUTHORIZED='0') "
                 f"found in '{base}'."
             )
-        return None
+        return CapabilityTokenScanner.audit_js_ts(base, source, touched=touched)
 
     @staticmethod
     def _extract_touched_js_text(source: str, touched: set[int] | None) -> str:

@@ -13,9 +13,10 @@ Run this adversarial audit before shipping any feature, API endpoint, auth flow,
 
 ## 1. Ten Non-Negotiable Security Invariants
 
-1. **Zero IDOR / Object-Level Escape (OWASP A01):**
+1. **Zero IDOR, Object-Level Escape & Predictable Capability/Attribution Tokens (OWASP A01/A04):**
    - Mutating any ID, UUID, slug, cursor, or foreign key in URL params, JSON bodies, GraphQL/RPC args, or WebSocket frames must **never** read or modify another user's profile, messages, files, settings, or transactions.
    - Always bind queries directly to the server-verified session/principal (`WHERE id = $1 AND owner_id = $auth_uid`) or enforce an unbypassable capability membrane (`Object.freeze`) at the lowest runtime layer.
+   - **Opaque CSPRNG Capability Tokens Only:** Never use public, sequential, or enumerable entity identifiers (`username`, `handle`, `email`, `slug`, integer `id`, or unkeyed hashes) as referral, affiliate, invite, unlisted-share, voucher, claim, or magic/reset tokens - doing so allows uninvited strangers to hijack organic attribution using any scraped public handle, rivals to exhaust per-user daily caps or frame accounts with fraudulent signups, shared links to dox internal identities, and handle renames to break or squat old links. Issue rotatable `>= 96-128`-bit CSPRNG tokens (`secrets.token_urlsafe(16)` / `crypto.randomBytes(16)`) in a dedicated `UNIQUE` column with zero raw-identifier lookup fallback.
 2. **Zero Client-Side Secrets (OWASP A02):**
    - Verify zero API keys, private tokens, webhook secrets, signing keys, or internal credentials exist in HTML, JS/TS bundles, mobile assets, `NEXT_PUBLIC_*`/`VITE_*` env vars, error stack traces, or git commits.
 3. **Human-Friendly Anti-Bot Rate Limiting & Machine-to-Machine `/webhook*` Ingress Carve-Outs (OWASP A04/A07):**
@@ -53,3 +54,4 @@ After finishing any feature, execute automated tests verifying:
 3. **Concurrent race requests** on state/counter/balance transitions -> exact atomic invariant preserved.
 4. **Rate-limit verification** -> normal human burst succeeds; automated brute-force burst triggers clean rate limit.
 5. **External vendor wire & fee-bearer webhook matrix (whenever payment/billing/callback code is touched)** -> official vendor schema payloads verified across `paid_total > invoice_gross` (credits principal only), `net_settled < invoice_gross` (merchant fee accounted), `paid_total < required_gross` (deterministic underpaid hold without false fee-drift alarm), duplicate replay (`0` double-credits), invalid raw-byte signature (`401`/`403`), and both slashless + trailing-slash `/webhook*` POST routes (`0` `301`/`308` body drops or human IP/CSRF lockouts).
+6. **Capability & attribution token unguessability (whenever referral/invite/share/claim/reset links exist)** -> raw public `@username`, email, slug, sequential ID, and rotated-out token attempts are deterministically rejected (`0` attribution, `0` bonus/cap consumption).

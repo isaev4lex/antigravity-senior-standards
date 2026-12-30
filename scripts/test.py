@@ -65,6 +65,8 @@ def _verify_release_packager() -> None:
         required_members = (
             "cards/autonomous-orchestration.md",
             "hooks/autonomous_orchestration_policy.py",
+            "hooks/capability_token_scanner.py",
+            "hooks/js_capability_scanner.py",
             "hooks/compaction_vault.py",
             "hooks/headless_progress_detector.py",
             "hooks/progress_visibility_policy.py",
@@ -91,7 +93,7 @@ def _verify_release_packager() -> None:
 def main() -> None:
     installed_only = "--installed" in sys.argv[1:]
     print("==> Running Senior Standards policy, AST, security, and hygiene test suite...")
-    for test_mod in ("test_guard.py", "test_headless_progress_tools.py"):
+    for test_mod in ("test_guard.py", "test_headless_progress_tools.py", "test_capability_tokens.py"):
         suite_proc = subprocess.run(
             [sys.executable, os.path.join(HOOKS_DIR, test_mod)],
             cwd=HOOKS_DIR,

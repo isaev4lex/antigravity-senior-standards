@@ -226,10 +226,16 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "defensive_appsec": re.compile(
-        r"\b(?:cyber(?:security)?|appsec|cve|cwe|ghsa|owasp|vulnerabilit\w*|idor|sqli|ssrf|xss|"
+        r"(?:\b(?:cyber(?:security)?|appsec|cve|cwe|ghsa|owasp|vulnerabilit\w*|idor|sqli|ssrf|xss|"
         r"security\s+(?:review|audit|model|dataset|benchmark|scanner|auditor)|"
-        r"\u043a\u0438\u0431\u0435\u0440\u0431\u0435\u0437\w*|\u0443\u044f\u0437\u0432\u0438\u043c\u043e\u0441\u0442\w*|"
-        r"\u0430\u0443\u0434\u0438\u0442\w*\s+\u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\w*)\b",
+        r"capability\s+tokens?|csprng|(?:predictable|guessable|enumerable)\s+(?:referral|invite|share|claim|reset|promo)\w*|"
+        r"(?:referral|invite|affiliate|share|claim)\s+(?:links?|codes?|tokens?|urls?)\b[^\n.!?]{0,75}\b(?:username|handle|email|sequential|guess\w*|predict\w*|random\s+user)|"
+        r"\?ref=(?:username|<username>|\{?[a-z_]*username\}?))\b|"
+        r"\b(?:\u043a\u0438\u0431\u0435\u0440\u0431\u0435\u0437\w*|\u0443\u044f\u0437\u0432\u0438\u043c\u043e\u0441\u0442\w*|"
+        r"\u0430\u0443\u0434\u0438\u0442\w*\s+\u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\w*|"
+        r"(?:\u0440\u0435\u0444\u0435\u0440\u0430\u043b\w*|\u0438\u043d\u0432\u0430\u0439\u0442\w*)\s+(?:\u0441\u0441\u044b\u043b\u043a\w*|\u043a\u043e\u0434\w*|\u0442\u043e\u043a\u0435\u043d\w*)"
+        r"[^\n.!?]{0,80}\b(?:\u044e\u0437\u0435\u0440\w*|\u043b\u043e\u0433\u0438\u043d\w*|\u0443\u0433\u0430\u0434\w*|\u043f\u043e\u0434\u043e\u0431\u0440\u0430\w*|\u043f\u0435\u0440\u0435\u0431\u043e\u0440\w*|\u0441\u043b\u0443\u0447\u0430\u0439\u043d\w+)|"
+        r"\u0432\u043e\u0437\u044c\u043c[\u0435\u0451]\u0442\s+\u044e\u0437\u0435\u0440\w*\s+\u0441\u043b\u0443\u0447\u0430\u0439\u043d\w+\s+\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\w*)\b)",
         re.IGNORECASE,
     ),
     "release_readiness": re.compile(

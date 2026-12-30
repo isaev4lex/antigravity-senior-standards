@@ -73,6 +73,8 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "hooks", "turn_diff_tracker.py"),
             os.path.join(PLUGIN_DIR, "hooks", "token_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "ast_security_scanner.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "capability_token_scanner.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "js_capability_scanner.py"),
             os.path.join(PLUGIN_DIR, "hooks", "browser_patterns.py"),
             os.path.join(PLUGIN_DIR, "hooks", "browser_workflow_policy.py"),
             os.path.join(PLUGIN_DIR, "hooks", "campaign_policy.py"),
@@ -99,7 +101,7 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             os.path.join(PLUGIN_DIR, "scripts", "package_release.py"),
             os.path.join(PLUGIN_DIR, "hooks", "test_runtime_policies.py"),
             os.path.join(PLUGIN_DIR, "hooks", "test_screenshot_cleanup.py"),
-            os.path.join(PLUGIN_DIR, "hooks", "test_v68_cognitive_and_dom_physics.py"), os.path.join(PLUGIN_DIR, "hooks", "test_headless_progress_tools.py"),
+            os.path.join(PLUGIN_DIR, "hooks", "test_v68_cognitive_and_dom_physics.py"), os.path.join(PLUGIN_DIR, "hooks", "test_headless_progress_tools.py"), os.path.join(PLUGIN_DIR, "hooks", "test_capability_tokens.py"),
             os.path.join(PLUGIN_DIR, "hooks", "test_guard.py"),
             os.path.join(
                 PLUGIN_DIR, "skills", "product-ui-ux-qa", "scripts", "audit_dom_geometry.js"

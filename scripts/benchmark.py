@@ -221,6 +221,16 @@ POSITIVE_CASES: tuple[PromptCase, ...] = (
         "Desktop search bar is stretched full width, the filter strip slices off the Clear button, and the search popover fails to mask the empty-state icon",
         "ui-preserve-proportions-qa",
     ),
+    PromptCase(
+        "semantic",
+        "Referral links expose ?ref=username so any signup can attach a random user's public handle instead of an opaque CSPRNG token",
+        "defensive-appsec-shield",
+    ),
+    PromptCase(
+        "multilingual",
+        "\u0420\u0435\u0444\u0435\u0440\u0430\u043b\u044c\u043d\u0430\u044f \u0441\u0441\u044b\u043b\u043a\u0430 \u0433\u0435\u043d\u0435\u0440\u0438\u0442\u0441\u044f \u043f\u043e \u044e\u0437\u0435\u0440\u043d\u0435\u0439\u043c\u0443 \u0438 \u043a\u0442\u043e \u0443\u0433\u043e\u0434\u043d\u043e \u0432\u043e\u0437\u044c\u043c\u0451\u0442 \u044e\u0437\u0435\u0440 \u0441\u043b\u0443\u0447\u0430\u0439\u043d\u043e\u0433\u043e \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u044f",
+        "defensive-appsec-shield",
+    ),
 )
 
 NEGATIVE_TRAP_CASES: tuple[PromptCase, ...] = (
@@ -340,6 +350,7 @@ def evaluate_action_and_stop_coverage() -> dict[str, Any]:
         ({"name": "write_file", "args": {"Path": "/app/study/trainer.js", "Content": "spacedRepetition"}}, "cognitive-product-psychology"),
         ({"name": "edit_file", "args": {"Path": "/app/billing/payment_webhook.py", "Content": "hmac"}}, "architecture-simulation"),
         ({"name": "edit_file", "args": {"Path": "/app/discover/search_handler.py", "Content": "typeahead"}}, "cognitive-product-psychology"),
+        ({"name": "edit_file", "args": {"Path": "/app/accounts/referrals.py", "Content": "referral_code"}}, "defensive-appsec-shield"),
     )
     hits = 0
     for tc, expected in action_probes:
