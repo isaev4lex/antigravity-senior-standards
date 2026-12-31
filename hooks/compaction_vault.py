@@ -193,7 +193,9 @@ class CompactionMemoryVault:
         sections: list[str] = [
             f"{marker} LOSS-FREE PARENT CONVERSATION MEMORY LEDGER (inherited from parent session "
             f"`{parent_id}` across ALL topics discussed there - treat every case, file path, constraint, "
-            "and chronological turn below as active ground truth):"
+            "and chronological turn below as active ground truth; re-read only the listed files your next action "
+            "depends on, and all foundational sources for formal, legal, financial, postmortem, or factually "
+            "challenged drafts):"
         ]
         if notes:
             sections.append("0. PARENT MULTI-TOPIC DOSSIER:\n" + notes)
@@ -234,7 +236,9 @@ class CompactionMemoryVault:
         sections: list[str] = [
             f"{marker} LOSS-FREE PRE-COMPACTION MEMORY LEDGER (recovered directly from uncompacted disk "
             f"transcript up to step {checkpoint_step_idx}; built-in CHECKPOINT summaries truncate above "
-            "~64KB - treat every file path, hard constraint, and chronological turn below as active ground truth):"
+            "~64KB - treat every file path, hard constraint, and chronological turn below as active ground truth; "
+            "re-read only the listed files your next action depends on, and all foundational sources for formal, "
+            "legal, financial, postmortem, or factually challenged drafts):"
         ]
 
         for sec in (

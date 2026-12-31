@@ -2,8 +2,8 @@ id: defensive-appsec-shield
 when: Working on cybersecurity, AppSec code auditing, referral/invite/share/claim capability tokens, CVE/CWE/OWASP datasets, vulnerability remediation, or defensive security models
 concepts: defensive_appsec, security_owasp
 tools: [write_file, edit_file]
-paths: ["referral", "invite", "affiliate", "voucher", "coupon", "token", "claim"]
-code: ["?ref=", "referral_code", "invite_code", "share_token", "build_ref_link"]
+paths: ["referral", "invite", "affiliate", "voucher", "coupon", "claim"]
+code: ["?ref=", "referral_code", "invite_code", "invite_token", "share_token", "claim_token", "reset_token", "magic_token", "magic_link", "build_ref_link"]
 pinned: false
 checked_by: ast_security_scanner
 ---

@@ -8,7 +8,6 @@ from typing import Any
 
 from campaign_policy import is_pause_or_readonly_prompt
 from headless_progress_detector import (
-    GENERIC_ERR_PREFIX_RE,
     PRIOR_PROGRESS_DENIAL_TAGS,
     collect_batch_generics,
     ever_called_progress_tool,
@@ -67,11 +66,6 @@ MIN_MULTI_STEP_PLAN_ITEMS = 3
 UNPLANNED_VISIBLE_ROUNDS_THRESHOLD = 3
 UNPLANNED_TOTAL_ROUNDS_THRESHOLD = 7
 
-STEP_FOCUS_REASON = (
-    "STEP FOCUS GATE: Whenever calling `update_steps` on an active multi-step plan, call `update_focus` in parallel "
-    "so Antigravity's live status bar shows the active task focus instead of bare `Working` (track progress strictly "
-    "via native `update_steps` + `update_focus` - do NOT paste duplicate Markdown progress checklists in chat text)."
-)
 PLAN_GATE_REASON = (
     "LIVE PROGRESS PLAN GATE: You are running a multi-round or multi-subagent task without initializing the native "
     "`update_steps` checklist. Retry this exact tool batch calling `update_steps` (3-8 concise steps in the user's "
@@ -81,6 +75,10 @@ SILENT_SUBAGENT_FOCUS_REASON = (
     "LIVE FOCUS GATE: Never launch subagents or agent workflows in silence during an active multi-step plan. Retry "
     "this batch with 1-2 plain status sentences stating what is being delegated plus `update_focus` in parallel "
     "(do NOT paste duplicate Markdown progress checklists in chat prose)."
+)
+SILENT_SUBAGENT_PROSE_REASON = (
+    "LIVE FOCUS GATE: Never launch subagents or agent workflows in silence. Retry this batch with 1-2 plain status "
+    "sentences stating what is being delegated (do NOT paste duplicate Markdown progress checklists in chat prose)."
 )
 UNFOCUSED_VISIBLE_REASON = (
     "LIVE FOCUS GATE: Emitting consecutive visible mid-turn prose blocks with tool calls without `update_focus` "
@@ -117,10 +115,6 @@ class ProgressVisibilityPolicy:
             return []
         valid = [s for s in items if isinstance(s, dict) and str(s.get("title") or "").strip()]
         return valid if valid else None
-
-    @classmethod
-    def parse_steps_arg(cls, args: dict[str, Any]) -> list[dict[str, Any]]:
-        return cls.parse_steps_state(args) or []
 
     @classmethod
     def step_counts(cls, steps: list[dict[str, Any]]) -> tuple[int, int, int]:
@@ -168,7 +162,9 @@ class ProgressVisibilityPolicy:
         latest_text = str(latest.get("content") or "").strip()
         has_latest_focus = "update_focus" in latest_names
         if "update_steps" in latest_names:
-            return cls._evaluate_active_update_steps(latest_tools, has_latest_focus)
+            if cls._count_subagent_calls(latest_tools) and not latest_text:
+                return GateVerdict(False, SILENT_SUBAGENT_PROSE_REASON)
+            return GateVerdict(True)
 
         hist = cls._scan_completed_history(turn_steps, latest, prior_total=prior_total, prior_rem=prior_rem)
         latest_subagents = cls._count_subagent_calls(latest_tools)
@@ -256,11 +252,6 @@ class ProgressVisibilityPolicy:
         if asked_question_tool or cls._is_pausing_for_user(final_planner_text):
             return None
         return STEP_COMPLETION_REASON
-
-    @classmethod
-    def _recover_prior_session_plan(cls, transcript_path: str) -> tuple[int, int]:
-        total, rem, _called, _lacks = cls._recover_prior_session_state(transcript_path)
-        return (total, rem)
 
     @classmethod
     def _recover_prior_session_state(cls, transcript_path: str) -> tuple[int, int, bool, bool]:
@@ -384,20 +375,6 @@ class ProgressVisibilityPolicy:
         last_para = re.split(r"\n\s*\n", prose)[-1]
         tail = prose[-360:]
         return "?" in last_para or "?" in tail or chr(0xFF1F) in last_para or chr(0xFF1F) in tail
-
-    @classmethod
-    def _evaluate_active_update_steps(cls, latest_tools: list[dict[str, Any]], has_latest_focus: bool) -> GateVerdict:
-        active_total = active_remaining = 0
-        for tc in latest_tools:
-            if str(tc.get("name") or "") != "update_steps":
-                continue
-            total, _done, rem = cls.step_counts(cls.parse_steps_arg(unwrap_transcript_args(tc.get("args"))))
-            if total >= MIN_MULTI_STEP_PLAN_ITEMS and rem > 0:
-                active_total, active_remaining = total, rem
-                break
-        if active_total < MIN_MULTI_STEP_PLAN_ITEMS or active_remaining == 0:
-            return GateVerdict(True)
-        return GateVerdict(True) if has_latest_focus else GateVerdict(False, STEP_FOCUS_REASON)
 
     @classmethod
     def _scan_completed_history(

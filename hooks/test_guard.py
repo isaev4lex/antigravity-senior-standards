@@ -54,6 +54,15 @@ class TestUniversalPluginHygiene(unittest.TestCase):
             readme_verdict = FileAuthoringPolicy.evaluate(readme_path, fh.read(), is_new_full_write=True)
         self.assertTrue(readme_verdict.allowed, f"README.md failed hygiene gate: {readme_verdict.reason}")
 
+    def test_core_rules_reuse_live_context_instead_of_rereading(self) -> None:
+        for rel in ("rules/AGENTS.md", "cards/core-kernel.md"):
+            with open(os.path.join(PLUGIN_DIR, rel), "r", encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertIn("live-context reuse", text.lower(), rel)
+            self.assertIn("external changes", text, rel)
+            self.assertIn("all foundational sources", text, rel)
+            self.assertNotIn("re-read primary files + `transcript_full.jsonl`", text, rel)
+
     def test_zero_cyrillic_and_clean_ast_on_all_plugin_code(self) -> None:
         code_files = [
             os.path.join(PLUGIN_DIR, "plugin.json"),
@@ -2813,12 +2822,11 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
             tx_plain_ok = write_tx("plain_ok.jsonl", [user_en, {"type": "PLANNER_RESPONSE", "content": status_en, "tool_calls": [tc_steps, tc_focus]}])
             self.assertEqual(pre(tx_plain_ok, tc_steps)["decision"], "allow")
 
-            # Active update_steps WITHOUT update_focus is denied by STEP FOCUS GATE (without asking for inline Markdown checklists)
+            # Active update_steps WITHOUT a parallel update_focus is allowed: denying it would discard the whole
+            # tool batch and re-bill the full context for a purely cosmetic status-bar difference.
             tx_no_fc = write_tx("no_fc.jsonl", [user_en, {"type": "PLANNER_RESPONSE", "content": status_en, "tool_calls": [tc_steps]}])
             res_no_fc = pre(tx_no_fc, tc_steps)
-            self.assertEqual(res_no_fc["decision"], "deny")
-            self.assertIn("STEP FOCUS GATE", str(res_no_fc.get("reason") or ""))
-            self.assertNotIn("**Progress:", str(res_no_fc.get("reason") or ""))
+            self.assertEqual(res_no_fc["decision"], "allow")
 
             ru_prompt = "\u041e\u0431\u043d\u043e\u0432\u0438 \u0441\u0435\u0440\u0432\u0438\u0441\u043d\u044b\u0439 \u043c\u043e\u0434\u0443\u043b\u044c"
             tc_ru = {"name": "update_steps", "args": {"steps": [
@@ -2841,28 +2849,49 @@ class TestProgressiveCardArchitectureV5(unittest.TestCase):
             tx_done = write_tx("done.jsonl", list(env["active_base"]) + [{"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_done]}])  # type: ignore[arg-type]
             self.assertEqual(pre(tx_done, tc_done)["decision"], "allow")
 
-            # Truncated tool_calls rehydration from transcript_full.jsonl + already-completed latest step guard
-            rehyd_dir = os.path.join(ws_tmp, "rehyd")
-            os.makedirs(rehyd_dir, exist_ok=True)
-            tx_compact = os.path.join(rehyd_dir, "transcript.jsonl")
-            tx_full = os.path.join(rehyd_dir, "transcript_full.jsonl")
-            with open(tx_compact, "w", encoding="utf-8") as cfh:
-                cfh.write(json.dumps({"step_index": 0, **user_en}) + "\n")  # type: ignore[dict-item]
-                cfh.write(json.dumps({
-                    "step_index": 1, "type": "PLANNER_RESPONSE", "content": "Starting...",
-                    "tool_calls": [tc_steps], "truncated_fields": ["tool_calls"],
-                }) + "\n")
-            with open(tx_full, "w", encoding="utf-8") as ffh:
-                ffh.write(json.dumps({"step_index": 0, **user_en}) + "\n")  # type: ignore[dict-item]
-                ffh.write(json.dumps({
-                    "step_index": 1, "type": "PLANNER_RESPONSE", "content": status_en,
-                    "tool_calls": [tc_steps, tc_focus],
-                }) + "\n")
-            self.assertEqual(pre(tx_compact, tc_steps)["decision"], "allow")
+            # Truncated tool_calls rehydration from transcript_full.jsonl under an active plan (LIVE FOCUS decides)
+            tc_sub_a = env["tc_sub_a"]
 
-            tx_flushed = write_tx("flushed.jsonl", [
-                user_en,
-                {"type": "PLANNER_RESPONSE", "content": "No focus.", "tool_calls": [tc_steps]},
+            def write_rehydration_pair(name: str, full_latest_tools: list[object]) -> str:
+                rdir = os.path.join(ws_tmp, name)
+                os.makedirs(rdir, exist_ok=True)
+                base_rows = [{"step_index": i, **row} for i, row in enumerate(env["active_base"])]  # type: ignore[arg-type]
+                last_idx = len(base_rows)
+                compact_latest = {
+                    "step_index": last_idx, "type": "PLANNER_RESPONSE", "content": status_en,
+                    "tool_calls": [tc_sub_a], "truncated_fields": ["tool_calls"],
+                }
+                full_latest = {"step_index": last_idx, "type": "PLANNER_RESPONSE", "content": status_en, "tool_calls": full_latest_tools}
+                with open(os.path.join(rdir, "transcript.jsonl"), "w", encoding="utf-8") as cfh:
+                    for row in base_rows + [compact_latest]:
+                        cfh.write(json.dumps(row) + "\n")
+                with open(os.path.join(rdir, "transcript_full.jsonl"), "w", encoding="utf-8") as ffh:
+                    for row in base_rows + [full_latest]:
+                        ffh.write(json.dumps(row) + "\n")
+                return os.path.join(rdir, "transcript.jsonl")
+
+            tx_rehyd_ok = write_rehydration_pair("rehyd_ok", [tc_sub_a, tc_focus])
+            self.assertEqual(pre(tx_rehyd_ok, tc_sub_a)["decision"], "allow")  # type: ignore[arg-type]
+            tx_rehyd_bad = write_rehydration_pair("rehyd_bad", [tc_sub_a])
+            res_rehyd_bad = pre(tx_rehyd_bad, tc_sub_a)  # type: ignore[arg-type]
+            self.assertEqual(res_rehyd_bad["decision"], "deny")
+            self.assertIn("LIVE FOCUS GATE", str(res_rehyd_bad.get("reason") or ""))
+
+            # Silent subagent launch bundled with update_steps (no prose) is denied; with prose it is allowed
+            tx_steps_silent_sub = write_tx("steps_silent_sub.jsonl", list(env["active_base"]) + [  # type: ignore[arg-type]
+                {"type": "PLANNER_RESPONSE", "content": "", "tool_calls": [tc_steps, tc_sub_a]},
+            ])
+            res_silent = pre(tx_steps_silent_sub, tc_sub_a)  # type: ignore[arg-type]
+            self.assertEqual(res_silent["decision"], "deny")
+            self.assertIn("LIVE FOCUS GATE", str(res_silent.get("reason") or ""))
+            tx_steps_spoken_sub = write_tx("steps_spoken_sub.jsonl", list(env["active_base"]) + [  # type: ignore[arg-type]
+                {"type": "PLANNER_RESPONSE", "content": "Delegating slice A audit.", "tool_calls": [tc_steps, tc_sub_a]},
+            ])
+            self.assertEqual(pre(tx_steps_spoken_sub, tc_sub_a)["decision"], "allow")  # type: ignore[arg-type]
+
+            # Already-completed latest batch (denied subagent launch flushed with results) never re-denies
+            tx_flushed = write_tx("flushed.jsonl", list(env["active_base"]) + [  # type: ignore[arg-type]
+                {"type": "PLANNER_RESPONSE", "content": "Delegating.", "tool_calls": [tc_sub_a]},
                 {"type": "GENERIC", "status": "ERROR", "content": "denied by pre-tool hook"},
             ])
             self.assertEqual(pre(tx_flushed, env["tc_read"])["decision"], "allow")  # type: ignore[arg-type]

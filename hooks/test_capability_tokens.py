@@ -174,6 +174,23 @@ class TestCapabilityTokenScanner(unittest.TestCase):
         self.assertFalse(v_py_builder.allowed)
         self.assertIn("CAPABILITY TOKEN GATE", v_py_builder.reason)
 
+    def test_appsec_card_triggers_on_capability_code_not_generic_token_filenames(self) -> None:
+        from card_retriever import CardRetriever, TranscriptWindowContext
+
+        def triggered(tool_call: dict) -> set[str]:
+            ctx = TranscriptWindowContext(current_turn_tool_calls=[tool_call])
+            return {c.card_id for c in CardRetriever.match_action_triggered_cards(ctx)}
+
+        generic = [
+            {"name": "write_file", "args": {"Path": "/srv/tools/token_usage_report.py", "Content": "print(1)\n"}},
+            {"name": "edit_file", "args": {"Path": "/srv/app/tokenizer.py", "Target": "a", "Replacement": "b"}},
+        ]
+        for tc in generic:
+            self.assertNotIn("defensive-appsec-shield", triggered(tc), tc["args"]["Path"])
+        for cap_path in ("/srv/app/referrals.py", "/srv/app/reset_token.py", "/srv/app/magic_token.py"):
+            capability = {"name": "edit_file", "args": {"Path": cap_path, "Target": "a", "Replacement": "b"}}
+            self.assertIn("defensive-appsec-shield", triggered(capability), cap_path)
+
     def test_linear_time_on_unclosed_escaped_quotes_and_deep_whitespace(self) -> None:
         adversarial_js = 'const s = "' + ('\\"' * 4000) + "x;\n" + (" " * 4000) + "const y = 1\n"
         t0 = time.perf_counter()
