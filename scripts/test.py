@@ -70,8 +70,10 @@ def _verify_release_packager() -> None:
             "hooks/compaction_vault.py",
             "hooks/headless_progress_detector.py",
             "hooks/progress_visibility_policy.py",
+            "hooks/rendered_doc_verifier.py",
             "hooks/screenshot_cleanup_policy.py",
             "hooks/stalled_reply_verifier.py",
+            "hooks/step_and_homoglyph_policy.py",
         )
         for art in artifacts:
             if not os.path.isfile(art) or os.path.getsize(art) <= 0:
@@ -93,7 +95,12 @@ def _verify_release_packager() -> None:
 def main() -> None:
     installed_only = "--installed" in sys.argv[1:]
     print("==> Running Senior Standards policy, AST, security, and hygiene test suite...")
-    for test_mod in ("test_guard.py", "test_headless_progress_tools.py", "test_capability_tokens.py"):
+    for test_mod in (
+        "test_guard.py",
+        "test_headless_progress_tools.py",
+        "test_capability_tokens.py",
+        "test_step_topology_and_doc_qa.py",
+    ):
         suite_proc = subprocess.run(
             [sys.executable, os.path.join(HOOKS_DIR, test_mod)],
             cwd=HOOKS_DIR,

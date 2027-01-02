@@ -17,6 +17,7 @@ from comment_hygiene import (
     CommentAndReadmeHygiene,
 )
 from models import EM_DASH_CHAR, GateVerdict
+from step_and_homoglyph_policy import StepAndHomoglyphPolicy
 
 MAX_NEW_SOURCE_FILE_LINES = 650
 MAX_MONOLITH_WIRING_NET_LINES = 12
@@ -210,6 +211,12 @@ class FileAuthoringPolicy:
                 "BLOCKED BY SENIOR-STANDARDS: Cyrillic characters are forbidden in code comments, "
                 "docstrings, and identifiers across all projects. Write all code and comments strictly in English.",
             )
+
+        homo_verdict = StepAndHomoglyphPolicy.evaluate_authored_file_homoglyphs(
+            norm_path, ext, is_test, authored_text, existing_target
+        )
+        if not homo_verdict.allowed:
+            return homo_verdict
 
         is_hygiene_target = (
             ext in COMMENT_HYGIENE_EXTENSIONS or any(base.startswith(b) for b in COMMENT_HYGIENE_BASENAMES)

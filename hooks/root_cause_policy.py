@@ -8,17 +8,23 @@ Context-aware PreInvocation cognitive router (v5.0):
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 from typing import Any
 
 from campaign_policy import CampaignExecutionPolicy, META_QUOTED_PROMPT_RE, is_pause_or_readonly_prompt
+from card_lexicon import EXHAUSTIVE_PRE_SUBMIT_AUDIT_BODY, EXHAUSTIVE_PRE_SUBMIT_AUDIT_RAW
 from card_retriever import CONCEPT_PATTERNS, INLINE_NEGATED_POLL_RE, CardRetriever, load_all_cards
 from codebase_scale_policy import CodebaseScalePolicy
 from compaction_vault import CompactionMemoryVault, _clip_utf8_head_tail
-from models import is_background_worker_agent
+from models import is_background_worker_agent, is_user_turn_boundary, rehydrate_truncated_steps
 from slash_command_router import PURE_TRANSLATE_OR_EXPLAIN_RE, SlashCommandAutoRouter
 
 MANDATE_TAG = "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]"
+ADVERSARIAL_PRE_SUBMIT_TAG = "[ADVERSARIAL_PRE_SUBMIT_AUDIT_MANDATE]"
+POST_COMPACTION_GROUND_TRUTH_TAG = "[POST_COMPACTION_GROUND_TRUTH_MANDATE]"
+TURN_DEDUP_SCAN_BYTES = 524288
 MAX_PRE_INVOCATION_UTF8_BYTES = 38000
 NATIVE_PROGRESS_OVERRIDE_BLOCK = (
     "[NATIVE_PROGRESS_OVERRIDE] PROGRESS UI RULE UPDATE (SUPERSEDES ALL EARLIER TURNS IN THIS CHAT): "
@@ -47,15 +53,40 @@ FORMAL_DOC_OPT_IN_RE = re.compile(
     re.IGNORECASE,
 )
 
+EXHAUSTIVE_PRE_SUBMIT_AUDIT_RE = re.compile(EXHAUSTIVE_PRE_SUBMIT_AUDIT_RAW, re.IGNORECASE)
+
+ADVERSARIAL_PRE_SUBMIT_AUDIT_BLOCK = (
+    f"{ADVERSARIAL_PRE_SUBMIT_TAG} ZERO-ERROR PRE-SUBMISSION STRESS-AUDIT MANDATE: "
+    "The user demanded exhaustive zero-error verification before submission. Do NOT reply from memory or "
+    "eyeball drafts - execute all 5 orthogonal verification planes now: "
+    "(1) RAW GROUND TRUTH & METADATA: Re-read ALL primary source files on disk and extract embedded "
+    "file/EXIF/media creation timestamps; "
+    "(2) PROGRAMMATIC INVARIANT & SCRIPT-PURITY CHECK: Run a deterministic script verifying every ID/account "
+    "checksum (mod-10/Luhn/IBAN/schema), line-item sum/total, calendar date-vs-weekday & UTC/local timezone, "
+    "1:1 exhibit/page-range citation, and zero mixed-script keyboard-layout homoglyphs; "
+    "(3) STRICT t1 < t2 < t3 CHRONOLOGY & 1:1 DISAMBIGUATION: Verify linear (Actor -> Action -> Exact Object "
+    "-> Count/Time) ordering with zero fabricated micro-timestamps and zero blanket 'never existed' denials; "
+    "(4) ADVERSARIAL COUNTERPART RED-TEAM CRITIC: Attack the package from the opposing counsel/regulator/"
+    "auditor/reviewer perspective (dispatching an independent Model='inherit' critic subagent in parallel on "
+    "multi-file packages) to catch any self-contradiction or unsupported claim; "
+    "(5) PAGE-BY-PAGE (1..N) RENDERED VISUAL QA & PRE-SUBMIT STOP: Inspect every rendered page 1..N of "
+    "generated .pdf/.docx/.pptx deliverables via read_file (page_image) for BiDi/RTL, signature, table, and "
+    "pagination integrity, cross-check against the live destination form, and STOP strictly BEFORE clicking "
+    "final Submit/Pay so the user can review."
+)
+
 FACTUAL_OR_MEMORY_CHALLENGE_RE = re.compile(
-    r"(?:\b(?:re-?read\s+(?:everything|all|the)|double[- ]?check\s+(?:your|the)\s+(?:letter|draft|facts|timeline)|"
+    r"\b(?:"
+    + r"(?:re-?read\s+(?:everything|all|the)|double[- ]?check\s+(?:your|the)\s+(?:letter|draft|facts|timeline)|"
     r"you\s+(?:forgot|misread|conflated|mixed\s+up|aren'?t\s+reading)|contradict(?:s|ing)?\s+(?:yourself|what\s+i|our|the)|"
     r"self[- ]contradict\w*)|"
-    r"\b(?:\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044c|\u043f\u0435\u0440\u0435\u0447\u0438\u0442\u0430\u0439)\b|"
-    r"\b\u0447\u0442\u043e\s+\u0442\u044b\s+\u043d\u0435\u0441[\u0435\u0451]\u0448\u044c\b|"
-    r"\b(?:\u043d\u0435\s+\u0447\u0438\u0442\u0430\u0435\u0448\u044c|\u0441\u0430\u043c\s+\u0437\u0430\u0431\u044b\u043b|\u0443\u0436\u0435\s+\u0437\u0430\u0431\u044b\u043b)\b|"
-    r"\b(?:\u0441\u0430\u043c\s+\u0441\u0435\u0431\u0435\s+\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u0440\u0435\u0447\w*|\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u0440\u0435\u0447\u0438\u0448\u044c\s+\u0441\u0430\u043c\s+\u0441\u0435\u0431\u0435)\b|"
-    r"\b(?:\u043f\u043e\u0434\u0441\u0442\u0430\u0432\u043b\u044f\u0435\u0448\u044c|\u0447\u0443\u0442\u044c\s+(?:[^\n.!?]{0,15}\s+)?\u043d\u0435\s+\u043f\u043e\u0434\u0441\u0442\u0430\u0432\u0438\u043b|\u0432\u0441[\u0435\u0451]\s+\u043f\u043e\u0440\u0438\u0448\u044c)\b)",
+    r"(?:\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044c|\u043f\u0435\u0440\u0435\u0447\u0438\u0442\u0430\u0439)\b|"
+    r"\u0447\u0442\u043e\s+\u0442\u044b\s+\u043d\u0435\u0441[\u0435\u0451]\u0448\u044c\b|"
+    r"(?:\u043d\u0435\s+\u0447\u0438\u0442\u0430\u0435\u0448\u044c|\u0441\u0430\u043c\s+\u0437\u0430\u0431\u044b\u043b|\u0443\u0436\u0435\s+\u0437\u0430\u0431\u044b\u043b)\b|"
+    r"(?:\u0441\u0430\u043c\s+\u0441\u0435\u0431\u0435\s+\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u0440\u0435\u0447\w*|\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u0440\u0435\u0447\u0438\u0448\u044c\s+\u0441\u0430\u043c\s+\u0441\u0435\u0431\u0435)\b|"
+    r"(?:\u043f\u043e\u0434\u0441\u0442\u0430\u0432\u043b\u044f\u0435\u0448\u044c|\u0447\u0443\u0442\u044c\s+(?:[^\n.!?]{0,15}\s+)?\u043d\u0435\s+\u043f\u043e\u0434\u0441\u0442\u0430\u0432\u0438\u043b|\u0432\u0441[\u0435\u0451]\s+\u043f\u043e\u0440\u0438\u0448\u044c)\b|"
+    + EXHAUSTIVE_PRE_SUBMIT_AUDIT_BODY
+    + r")",
     re.IGNORECASE,
 )
 
@@ -197,10 +228,14 @@ class RootCausePolicy:
                     break
 
         active_blocks: list[str] = [CardRetriever.format_card(c) for c in picked_cards]
-        if factual_challenge or (ctx.has_prior_checkpoint and formal_opt_in):
+        current_turn_sys = cls._current_turn_system_text(transcript_path)
+        if (
+            (factual_challenge or (ctx.has_prior_checkpoint and formal_opt_in))
+            and POST_COMPACTION_GROUND_TRUTH_TAG not in current_turn_sys
+        ):
             if ctx.latest_tokens >= 300000 and ctx.recent_files:
                 active_blocks.append(
-                    "[POST_COMPACTION_GROUND_TRUTH_MANDATE] HIGH-CONTEXT GROUND-TRUTH GUARD: Never guess from "
+                    f"{POST_COMPACTION_GROUND_TRUTH_TAG} HIGH-CONTEXT GROUND-TRUTH GUARD: Never guess from "
                     "'<CONTEXT_SUMMARY>'! Because active context exceeds 300K tokens, reason directly in ONE pass "
                     "over the verbatim primary-source outputs already loaded in this post-checkpoint window (calling "
                     "read_file ONLY for a missing primary file not yet in the active window), and verify every "
@@ -208,13 +243,16 @@ class RootCausePolicy:
                 )
             else:
                 active_blocks.append(
-                    "[POST_COMPACTION_GROUND_TRUTH_MANDATE] LOSSY-MEMORY GUARD: Never draft, revise, or defend "
+                    f"{POST_COMPACTION_GROUND_TRUTH_TAG} LOSSY-MEMORY GUARD: Never draft, revise, or defend "
                     "chronological/legal/technical facts from compacted '<CONTEXT_SUMMARY>' memory alone! Before "
                     "writing, call read_file / run_command to re-read ALL foundational primary documents on disk "
                     "(including original '.docx' XML, specs, prior filings, and pre-compaction 'transcript_full.jsonl' "
                     "user turns), and verify every (Actor -> Action -> Exact Object -> Count/Date/Amount) step 1:1 "
                     "in strict t1 < t2 < t3 chronological order so zero events or objects are conflated."
                 )
+
+        if EXHAUSTIVE_PRE_SUBMIT_AUDIT_RE.search(effective_user) and ADVERSARIAL_PRE_SUBMIT_TAG not in current_turn_sys:
+            active_blocks.append(ADVERSARIAL_PRE_SUBMIT_AUDIT_BLOCK)
 
         for campaign_block in CampaignExecutionPolicy.build_pre_invocation_directives(
             last_user, transcript_path, active_card_ids=ctx.active_card_ids
@@ -265,6 +303,47 @@ class RootCausePolicy:
             vault_block, vault_budget, "[vault clipped to fit 38KB PreInvocation ceiling]"
         )
         return cls._wrap_injected_blocks([active_joined, clipped_vault])
+
+    @staticmethod
+    def _current_turn_system_text(transcript_path: str) -> str:
+        if not transcript_path:
+            return ""
+        expanded = os.path.expanduser(transcript_path)
+        try:
+            if os.path.islink(expanded) or not os.path.isfile(expanded):
+                return ""
+            size = os.path.getsize(expanded)
+            with open(expanded, "rb") as fh:
+                if size > TURN_DEDUP_SCAN_BYTES:
+                    fh.seek(size - TURN_DEDUP_SCAN_BYTES)
+                    fh.readline()
+                raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return ""
+
+        steps: list[dict[str, Any]] = []
+        last_user_idx = -1
+        for raw in raw_lines:
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(obj, dict):
+                steps.append(obj)
+                if is_user_turn_boundary(obj):
+                    last_user_idx = len(steps) - 1
+        if last_user_idx < 0:
+            return ""
+
+        sys_steps = [s for s in steps[last_user_idx + 1 :] if s.get("type") == "SYSTEM_MESSAGE"]
+        if not sys_steps:
+            return ""
+        if any("<truncated " in str(s.get("content") or "") or s.get("truncated_fields") for s in sys_steps):
+            sys_steps = rehydrate_truncated_steps(sys_steps, expanded, ("content",))
+        return "\n".join(str(s.get("content") or "") for s in sys_steps)
 
     @staticmethod
     def _wrap_injected_blocks(blocks: list[str]) -> dict[str, Any]:

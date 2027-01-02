@@ -38,6 +38,7 @@ class GuardDispatcher:
     """Routes hook invocations to the matching policy evaluator."""
 
     STOP_GATE_TO_CARD: tuple[tuple[str, str], ...] = (
+        ("RENDERED DOCUMENT VISUAL QA GATE", "high-stakes-factual-precision"),
         ("VISUAL QA GATE", "ui-preserve-proportions-qa"),
         ("DOM GEOMETRY GATE", "ui-preserve-proportions-qa"),
         ("DUAL-VIEWPORT QA GATE", "ui-preserve-proportions-qa"),

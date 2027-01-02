@@ -47,6 +47,160 @@ TECHNICAL_SUBSTANCE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_CLAUSE_GAP_3 = r"(?:[\s,;:/\u2013\u2014-]+[^\s.!?,;:/\u2013\u2014\n-]+){0,3}[\s,;:/\u2013\u2014-]+"
+_CLAUSE_GAP_4 = r"(?:[\s,;:/\u2013\u2014-]+[^\s.!?,;:/\u2013\u2014\n-]+){0,4}[\s,;:/\u2013\u2014-]+"
+
+
+def _imperative_head(char_cls: str, words: tuple[str, ...]) -> str:
+    return "(?:" + "|".join(f"{w}(?<!{char_cls}\\s{w})(?<!{char_cls}  {w})" for w in words) + ")"
+
+
+_EN_DONT_HEAD = (
+    r"(?:"
+    + _imperative_head(r"[A-Za-z0-9_'\"]", ("please", "just"))
+    + r"\s+(?:do\s+not|don'?t|never)|"
+    + _imperative_head(r"[A-Za-z0-9_'\"]", ("do",))
+    + r"\s+not|"
+    + _imperative_head(r"[A-Za-z0-9_'\"]", ("don",))
+    + r"'?t|"
+    + _imperative_head(r"[A-Za-z0-9_'\"]", ("never",))
+    + r")"
+)
+_EN_BEFORE_HEAD = _imperative_head(r"[A-Za-z0-9_'\"]", ("before",))
+_RU_NE_HEAD = (
+    r"(?:"
+    + _imperative_head(r"[\u0430-\u044f\u0451A-Za-z0-9_'\"]", ("\u0442\u043e\u043b\u044c\u043a\u043e", "\u0438", "\u043d\u043e"))
+    + r"\s+\u043d\u0435|"
+    + _imperative_head(r"[\u0430-\u044f\u0451A-Za-z0-9_'\"]", ("\u043d\u0435",))
+    + r")"
+)
+_EN_REVIEW_CUE = (
+    r"(?:until\s+i|before\s+i|without\s+my\s+(?:review|check|approval|confirmation)|"
+    r"i(?:'ll|\s+will)\s+(?:check|review|verify|inspect|confirm)|let\s+me\s+(?:check|review|verify|inspect|look))"
+)
+_HE_AL_HEAD = _imperative_head(r"[\u05d0-\u05eaA-Za-z0-9_'\"]", ("\u05d0\u05dc", "\u05d5\u05d0\u05dc"))
+
+EXHAUSTIVE_PRE_SUBMIT_AUDIT_BODY = (
+    r"(?:double[- ]?check|triple[- ]?check|re-?check|re-?verify)\s+"
+    r"(?:everything|\d+\s+times|every\s+(?:single\s+)?(?:detail|word|date|number|digit|page|field|line|file|attachment|document|fact|claim)|"
+    r"all\s+(?:the\s+)?(?:dates|words|numbers|digits|facts|details|documents|files|fields|pages|attachments|claims))\b|"
+    r"(?:verify|check|inspect|audit)\s+everything\s+(?:down\s+to\s+the\s+(?:smallest|last|finest)\s+detail\w*|"
+    r"with\s+a\s+fine[- ]tooth\s+comb|\d+\s+times|multiple\s+times|line\s+by\s+line|page\s+by\s+page|"
+    r"before\s+(?:i\s+|we\s+)?(?:submit\w*|send\w*|fil\w*))\b|"
+    r"verify\s+every\s+single\s+(?:detail|word|date|number|digit|page|field|file|fact)\b|"
+    r"(?:zero|no)\s+(?:chance\w*|room|margin)\s+(?:of|for|to)\s+"
+    r"(?:losing|lose|fail(?:ing|ure)?|error\w*|mistake\w*|rejection)\b|"
+    r"cannot\s+afford\s+(?:any\s+|a\s+single\s+)?(?:mistake\w*|error\w*|to\s+lose)\b|"
+    r"(?:mistake\w*|error\w*|typo\w*|mix(?:ed|ing)?[- ]?up)"
+    + _CLAUSE_GAP_3
+    + r"(?:keyboard\s+layout|wrong\s+(?:keyboard|script|layout)|homoglyph\w*)\b|"
+    r"(?:keyboard\s+layout|wrong\s+(?:keyboard|script|layout)|homoglyph\w*)"
+    + _CLAUSE_GAP_3
+    + r"(?:mistake\w*|error\w*|typo\w*|mix(?:ed|ing)?[- ]?up)\b|"
+    r"you\s+(?:(?:keep|always|often|sometimes|frequently)\s+)?(?:"
+    r"(?:make|making|made|have)\s+(?:mistakes?|errors?|typos?)\s+in\s+(?:the\s+)?(?:dates?|words?|numbers?|digits?|keyboard\s+layout|names?)|"
+    r"(?:mess(?:ed|ing)?|mix(?:ed|ing)?)\s+up\s+(?:the\s+)?(?:dates?|words?|numbers?|digits?|keyboard\s+layout)|"
+    r"get(?:ting)?\s+(?:the\s+)?(?:dates?|words?|numbers?|digits?|keyboard\s+layout)\s+wrong)\b|"
+    r"in\s+(?:the\s+)?(?:dates?|words?|numbers?)(?:[\s,/]+(?:and\s+)?(?:in\s+)?(?:the\s+)?"
+    r"(?:dates?|words?|numbers?|keyboard\s+layout)){0,1}[\s,]+you\s+(?:(?:keep|always|often|sometimes|frequently)\s+)?"
+    r"(?:make|making|made|mess\w*|mix\w*|get)\b|"
+    + _EN_DONT_HEAD
+    + r"\s+(?:(?:press|click|hit|push)\s+(?:(?:on\s+)?(?:the\s+)?[\"\u00ab']?(?:submit|send|pay|confirm|file)\b[\"\u00bb']?"
+    + _CLAUSE_GAP_3
+    + r"(?:yet|"
+    + _EN_REVIEW_CUE
+    + r")\b|(?!(?:on\s+)?(?:the\s+)?[\"\u00ab']?(?:submit|send|pay|confirm|file)\b)[^\s.!?,;:/\u2013\u2014\n-]+"
+    + _CLAUSE_GAP_3
+    + _EN_REVIEW_CUE
+    + r"\b)|(?:submit|send|file)\b"
+    + _CLAUSE_GAP_3
+    + _EN_REVIEW_CUE
+    + r"\b)|"
+    r"(?:and|but)\s+(?:please\s+|just\s+)?(?:do\s+not|don'?t|never)\s+(?:press|click|hit|push|submit|send|file)\b"
+    + _CLAUSE_GAP_3
+    + _EN_REVIEW_CUE
+    + r"\b|"
+    + _EN_BEFORE_HEAD
+    + r"\s+(?:i\s+|we\s+)?(?:submit\w*|send\w*|fil\w*)[\s,]+"
+    r"(?:please\s+|just\s+)?(?:do\s+not|don'?t|never)\s+(?:press|click|hit|push)\s+(?:the\s+)?[\"']?(?:submit|send|pay|confirm|file)\b|"
+    r"\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440(?:\u044c|\u0438\u0442\u044c|\u044c\u0442\u0435|\u044f\u0439)\s+"
+    r"(?:\u0435\u0449[\u0435\u0451]\s+\u0440\u0430\u0437\s+)?(?:\u0432\u0441[\u0435\u0451]|\u043a\u0430\u0436\u0434\w+|"
+    r"\u0434\u043e\s+(?:\u043f\u043e\u0441\u043b\u0435\u0434\u043d\w+\s+)?\u043c\u0435\u043b\u043e\u0447\w*|"
+    r"\d+\s+\u0440\u0430\u0437\w*|\u043d\u0435\u0441\u043a\u043e\u043b\u044c\u043a\u043e\s+\u0440\u0430\u0437|\u043f\u043e\s+\d+\s+\u0440\u0430\u0437\w*|"
+    r"\u0434\u0435\u0441\u044f\u0442\u044c\s+\u0440\u0430\u0437|\u0441\u0442\u043e\s+\u0440\u0430\u0437|"
+    r"\u0434\u043e\u0441\u043a\u043e\u043d\u0430\u043b\u044c\u043d\w*|\u0442\u0449\u0430\u0442\u0435\u043b\u044c\u043d\w*|\u043e\u0442\s+\u0438\s+\u0434\u043e)\b|"
+    r"\u0432\u0441[\u0435\u0451]\s+(?:\u0435\u0449[\u0435\u0451]\s+\u0440\u0430\u0437\s+|\u0442\u0449\u0430\u0442\u0435\u043b\u044c\u043d\w+\s+|"
+    r"\u0434\u043e\u0441\u043a\u043e\u043d\u0430\u043b\u044c\u043d\w+\s+)?\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440(?:\u044c|\u0438\u0442\u044c|\u044c\u0442\u0435)\b|"
+    r"\u043f\u0440\u043e\u0432\u0435\u0440(?:\u044c|\u0438\u0442\u044c|\u044c\u0442\u0435)\s+(?:"
+    r"(?:\u0432\u0441[\u0435\u0451]\s+)?(?:\u0434\u043e\s+(?:\u043f\u043e\u0441\u043b\u0435\u0434\u043d\w+\s+|\u0441\u0430\u043c\u044b\u0445\s+)?\u043c\u0435\u043b\u043e\u0447\w*|"
+    r"\u0434\u043e\u0441\u043a\u043e\u043d\u0430\u043b\u044c\u043d\w*|\u043f\u043e\s+\u0431\u0443\u043a\u0432\w*|\d+\s+\u0440\u0430\u0437\w*|"
+    r"\u043d\u0435\u0441\u043a\u043e\u043b\u044c\u043a\u043e\s+\u0440\u0430\u0437|\u043f\u043e\s+\d+\s+\u0440\u0430\u0437\w*|"
+    r"\u0434\u0435\u0441\u044f\u0442\u044c\s+\u0440\u0430\u0437|\u0441\u0442\u043e\s+\u0440\u0430\u0437|"
+    r"\u043f\u0435\u0440\u0435\u0434\s+(?:\u043e\u0442\u043f\u0440\u0430\u0432\u043a\w*|\u043f\u043e\u0434\u0430\u0447\w*))|"
+    r"\u043a\u0430\u0436\u0434(?:\u0443\u044e|\u044b\u0439|\u043e\u0435)\s+"
+    r"(?:\u043c\u0435\u043b\u043e\u0447\w*|\u0434\u0435\u0442\u0430\u043b\w*|\u0434\u0430\u0442\w*|\u0446\u0438\u0444\u0440\w*|"
+    r"\u0431\u0443\u043a\u0432\w*|\u0441\u043b\u043e\u0432\w*|\u0441\u0442\u0440\u0430\u043d\u0438\u0446\w*|\u0441\u0442\u0440\u043e\u0447\w*))\b|"
+    r"(?:\u0447\u0442\u043e\u0431\u044b\s+)?(?:\u043d\u0438\u043a\u0430\u043a(?:\u0438\u0445|\u043e\u0433\u043e)|"
+    r"\u043d\u0438\s+(?:\u043e\u0434\u043d\u043e\u0433\u043e|\u0435\u0434\u0438\u043d\u043e\u0433\u043e)|\u043d\u043e\u043b\u044c|"
+    r"\u0431\u0435\u0437(?:\s+\u0435\u0434\u0438\u043d\u043e\u0433\u043e)?)\s+(?:\u0448\u0430\u043d\u0441\w*\s+"
+    r"(?:\u043f\u0440\u043e\u0438\u0433\u0440\u0430\w*|\u043d\u0430\s+(?:\u043e\u0448\u0438\u0431\u043a\w*|\u043f\u0440\u043e\u0432\u0430\u043b\w*|"
+    r"\u043e\u0442\u043a\u0430\u0437\w*|\u043f\u0440\u043e\u0438\u0433\u0440\u044b\u0448\w*)|\u043e\u0431\u043b\u0430\u0436\w*|\u043e\u0448\u0438\u0431\w*)|"
+    r"\u043f\u0440\u0430\u0432\w*\s+\u043d\u0430\s+\u043e\u0448\u0438\u0431\u043a\w*)\b|"
+    r"(?:\u043e\u0448\u0438\u0431\w*|\u043e\u043f\u0435\u0447\u0430\u0442\w*|\u043f\u0443\u0442\u0430\w*|\u043f\u0435\u0440\u0435\u043f\u0443\u0442\u0430\w*|\u043a\u043e\u0441\u044f\w*)"
+    + _CLAUSE_GAP_3
+    + r"\u0440\u0430\u0441\u043a\u043b\u0430\u0434\u043a\w+\b|"
+    r"(?:\u0432\s+)?\u0440\u0430\u0441\u043a\u043b\u0430\u0434\u043a\w+"
+    + _CLAUSE_GAP_3
+    + r"(?:\u043e\u0448\u0438\u0431\w*|\u043e\u043f\u0435\u0447\u0430\u0442\w*|\u043f\u0443\u0442\u0430\w*|\u043f\u0435\u0440\u0435\u043f\u0443\u0442\u0430\w*|\u043a\u043e\u0441\u044f\w*)\b|"
+    r"\u0432\s+(?:\u0434\u0430\u0442\w*|\u0441\u043b\u043e\u0432\w*|\u0440\u0430\u0441\u043a\u043b\u0430\u0434\u043a\w*|\u0446\u0438\u0444\u0440\w*)"
+    + _CLAUSE_GAP_3
+    + r"(?:\u043e\u0448\u0438\u0431\u0430\u0435\u0448\u044c\u0441\u044f|\u043e\u0448\u0438\u0431\u0430\u043b\u0441\u044f|"
+    r"\u043e\u0448\u0438\u0431\u0441\u044f|\u043f\u0443\u0442\u0430\u0435\u0448\u044c(?:\u0441\u044f)?|\u043f\u0435\u0440\u0435\u043f\u0443\u0442\u0430\u043b|"
+    r"\u043a\u043e\u0441\u044f\u0447\u0438\u0448\u044c|\u043b\u0430\u0436\u0430\u0435\u0448\u044c|\u0432\u0440[\u0435\u0451]\u0448\u044c)\b|"
+    r"(?:\u043e\u0448\u0438\u0431\u0430\u0435\u0448\u044c\u0441\u044f|\u043e\u0448\u0438\u0431\u0430\u043b\u0441\u044f|\u043e\u0448\u0438\u0431\u0441\u044f|"
+    r"\u043f\u0443\u0442\u0430\u0435\u0448\u044c(?:\u0441\u044f)?|\u043f\u0435\u0440\u0435\u043f\u0443\u0442\u0430\u043b|\u043a\u043e\u0441\u044f\u0447\u0438\u0448\u044c|"
+    r"\u043b\u0430\u0436\u0430\u0435\u0448\u044c)"
+    + _CLAUSE_GAP_3
+    + r"(?:\u0432\s+(?:\u0434\u0430\u0442\w*|\u0441\u043b\u043e\u0432\w*|"
+    r"\u0440\u0430\u0441\u043a\u043b\u0430\u0434\u043a\w*|\u0446\u0438\u0444\u0440\w*)|\u0441\s+(?:\u0434\u0430\u0442\w*|\u0440\u0430\u0441\u043a\u043b\u0430\u0434\u043a\w*))\b|"
+    r"\u043f\u0435\u0440\u0435\u0434\s+(?:\u0442\u0435\u043c\s+\u043a\u0430\u043a\s+(?:\u0432\u0441[\u0435\u0451]\s+)?\u043e\u0442\u043f\u0440\u0430\u0432\w*|"
+    r"\u043e\u0442\u043f\u0440\u0430\u0432\u043a\w*|\u043f\u043e\u0434\u0430\u0447\w*)"
+    + _CLAUSE_GAP_4
+    + r"\u043d\u0435\s+(?:\u0436\u043c\u0438(?:\u0442\u0435)?|\u043d\u0430\u0436\u0438\u043c\u0430\u0439(?:\u0442\u0435)?|\u043a\u043b\u0438\u043a\u0430\u0439(?:\u0442\u0435)?|"
+    r"\u043e\u0442\u043f\u0440\u0430\u0432\u043b\u044f\u0439(?:\u0442\u0435)?|\u043f\u043e\u0434\u0430\u0432\u0430\u0439(?:\u0442\u0435)?)\b|"
+    + _RU_NE_HEAD
+    + r"\s+"
+    r"(?:\u0436\u043c\u0438(?:\u0442\u0435)?|\u043d\u0430\u0436\u0438\u043c\u0430\u0439(?:\u0442\u0435)?|\u043a\u043b\u0438\u043a\u0430\u0439(?:\u0442\u0435)?)\s+"
+    r"(?:\u043d\u0430\s+)?(?:\u043a\u043d\u043e\u043f\u043a\w+\s+)?[\"\u00ab']?(?:\u043e\u0442\u043f\u0440\u0430\u0432\w*|\u043f\u043e\u0434\u0430\w*|"
+    r"\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\w*|\u043e\u043f\u043b\u0430\u0442\w*|submit|send)\b|"
+    r"\u043d\u0435(?<!\b\u0435\u0441\u043b\u0438\s\u043d\u0435)(?<!\b\u043a\u043e\u0433\u0434\u0430\s\u043d\u0435)\s+"
+    r"(?:\u0436\u043c\u0438(?:\u0442\u0435)?|\u043d\u0430\u0436\u0438\u043c\u0430\u0439(?:\u0442\u0435)?|"
+    r"\u043a\u043b\u0438\u043a\u0430\u0439(?:\u0442\u0435)?|\u043e\u0442\u043f\u0440\u0430\u0432\u043b\u044f\u0439(?:\u0442\u0435)?|"
+    r"\u043f\u043e\u0434\u0430\u0432\u0430\u0439(?:\u0442\u0435)?)"
+    + _CLAUSE_GAP_4
+    + r"(?:\u044f\s+(?:\u0441\u0430\u043c\s+)?\u043f\u0440\u043e\u0432\u0435\u0440\w*|"
+    r"\u0434\u043e\s+\u043c\u043e\u0435\u0439\s+\u043f\u0440\u043e\u0432\u0435\u0440\w*|"
+    r"\u043f\u043e\u043a\u0430\s+(?:\u044f\s+)?\u043d\u0435\s+(?:\u043f\u0440\u043e\u0432\u0435\u0440\w*|\u043f\u043e\u0441\u043c\u043e\u0442\u0440\w*|\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\w*)|"
+    r"\u0431\u0435\u0437\s+(?:\u043c\u043e\u0435\u0439\s+)?\u043f\u0440\u043e\u0432\u0435\u0440\u043a\w*)\b|"
+    r"\u05d5?(?:\u05ea\u05d1\u05d3\u05d5\u05e7|\u05dc\u05d1\u05d3\u05d5\u05e7|\u05d1\u05d3\u05d5\u05e7|\u05ea\u05d5\u05d5\u05d3\u05d0|\u05dc\u05d5\u05d5\u05d3\u05d0)\s+"
+    r"(?:\u05d0\u05ea\s+)?\u05d4\u05db\u05dc\s+(?:\u05e9\u05d5\u05d1|\u05de\u05d7\u05d3\u05e9|\u05e4\u05e2\u05de\u05d9\u05d9\u05dd|\u05de\u05d4\u05d4\u05ea\u05d7\u05dc\u05d4|"
+    r"\u05d1\u05d3\u05e7\u05d3\u05e7\u05e0\u05d5\u05ea|\u05e2\u05d3\s+\u05d4\u05e4\u05e8\u05d8\s+\u05d4\u05d0\u05d7\u05e8\u05d5\u05df)|"
+    r"(?:\u05d0\u05e4\u05e1|\u05e9\u05d5\u05dd|\u05dc\u05dc\u05d0|\u05d1\u05dc\u05d9(?:\s+\u05e9\u05d5\u05dd)?)\s+"
+    r"(?:\u05e1\u05d9\u05db\u05d5\u05d9\s+(?:\u05dc\u05d4\u05e4\u05e1\u05d9\u05d3|\u05dc\u05d8\u05e2\u05d5\u05ea|\u05dc\u05db\u05d9\u05e9\u05dc\u05d5\u05df)|"
+    r"\u05de\u05e7\u05d5\u05dd\s+\u05dc\u05d8\u05e2\u05d5(?:\u05ea|\u05d9\u05d5\u05ea))|"
+    r"\u05d5?(?:\u05d8\u05e2\u05d5(?:\u05ea|\u05d9\u05d5\u05ea)|\u05e9\u05d2\u05d9\u05d0(?:\u05d4|\u05d5\u05ea))\s+\u05d1\u05de\u05e7\u05dc\u05d3\u05ea|"
+    r"(?:\u05d0\u05ea\u05d4\s+(?:\u05ea\u05de\u05d9\u05d3\s+)?(?:\u05d8\u05d5\u05e2\u05d4|\u05de\u05ea\u05d1\u05dc\u05d1\u05dc)|\u05de\u05ea\u05d1\u05dc\u05d1\u05dc)\s+"
+    r"\u05d1(?:\u05ea\u05d0\u05e8\u05d9\u05db\w*|\u05de\u05d9\u05dc\u05d9\u05dd|\u05de\u05e7\u05dc\u05d3\u05ea|\u05de\u05e1\u05e4\u05e8\u05d9\u05dd|\u05e9\u05e4\u05d4)|"
+    + _HE_AL_HEAD
+    + r"\s+\u05ea\u05dc\u05d7\u05e5\s+(?:\u05e2\u05dc\s+)?"
+    r"[\"']?(?:\u05e9\u05dc\u05d7|\u05e9\u05dc\u05d9\u05d7\u05d4|\u05d4\u05d2\u05e9|\u05d4\u05d2\u05e9\u05d4|\u05d0\u05d9\u05e9\u05d5\u05e8|\u05ea\u05e9\u05dc\u05d5\u05dd)|"
+    r"(?:\u05d5?\u05d0\u05dc\s+(?:\u05ea\u05e9\u05dc\u05d7|\u05ea\u05d2\u05d9\u05e9)|\u05dc\u05d0\s+(?:\u05dc\u05dc\u05d7\u05d5\u05e5|\u05dc\u05e9\u05dc\u05d5\u05d7))"
+    + _CLAUSE_GAP_4
+    + r"(?:\u05dc\u05e4\u05e0\u05d9\s+\u05e9\u05d0\u05e0\u05d9\s+\u05d1\u05d5\u05d3\u05e7|\u05d1\u05dc\u05d9\s+\u05d0\u05d9\u05e9\u05d5\u05e8)"
+)
+
+EXHAUSTIVE_PRE_SUBMIT_AUDIT_RAW = r"\b(?:" + EXHAUSTIVE_PRE_SUBMIT_AUDIT_BODY + r")"
+
 CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
     "causal_bug": re.compile(
         r"\b(?:bug|fix|broken|crash\w*|fail\w*|traceback|exception|stack\s*trace|hang\w*|freeze\w*|"
@@ -287,21 +441,24 @@ CONCEPT_PATTERNS: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "high_stakes_factual_claim": re.compile(
-        r"(?:\b(?:formal\s+(?:complaint|rebuttal|response|appeal|demand|filing|letter)|"
+        r"\b(?:"
+        + EXHAUSTIVE_PRE_SUBMIT_AUDIT_BODY
+        + r"|"
+        + r"(?:formal\s+(?:complaint|rebuttal|response|appeal|demand|filing|letter)|"
         r"legal\s+(?:complaint|rebuttal|response|notice|contract|filing|letter|claim)|"
         r"demand\s+letter|ombudsman|regulator\w*|banking\s+supervision|compliance\s+(?:disclosure|filing|response)|"
         r"incident\s+postmortem|official\s+(?:complaint|appeal|rebuttal|filing)|"
         r"(?:lawyer|attorney|legal\s+counsel)\b[^\n.!?]{0,60}\b(?:reply|respond|letter|claim|wrote)|"
         r"re-?read\s+everything|conflated\s+(?:the\s+)?facts|aren'?t\s+reading\s+the\s+documents|"
         r"contradict(?:ing)?\s+yourself|self[- ]contradict\w*)|"
-        r"\b(?:\u0436\u0430\u043b\u043e\u0431\w*|\u043f\u0440\u0435\u0442\u0435\u043d\u0437\w*|\u043e\u043c\u0431\u0443\u0434\u0441\u043c\u0435\u043d\w*|"
+        r"(?:\u0436\u0430\u043b\u043e\u0431\w*|\u043f\u0440\u0435\u0442\u0435\u043d\u0437\w*|\u043e\u043c\u0431\u0443\u0434\u0441\u043c\u0435\u043d\w*|"
         r"\u0440\u0435\u0433\u0443\u043b\u044f\u0442\u043e\u0440\w*|\u0434\u043e\u0441\u0443\u0434\u0435\u0431\u043d\w*|\u0438\u0441\u043a\u043e\u0432\w*|"
         r"\u044e\u0440\u0438\u0434\u0438\u0447\u0435\u0441\u043a\w+|\u043e\u0444\u0438\u0446\u0438\u0430\u043b\u044c\u043d\w+\s+(?:\u043e\u0442\u0432\u0435\u0442\w*|\u043e\u0431\u0440\u0430\u0449\u0435\u043d\w*|\u043f\u0438\u0441\u044c\u043c\w*))\b|"
-        r"\b(?:\u044e\u0440\u0438\u0441\u0442\w*|\u0430\u0434\u0432\u043e\u043a\u0430\u0442\w*)\b[\s\S]{0,120}?\b(?:\u043f\u0438\u0441\u044c\u043c\w*|\u043e\u0442\u0432\u0435\u0442\w*|\u0437\u0430\u043a\u043e\u043d\w*|\u043d\u0430\u043f\u0438\u0441\u0430\u043b\w*)|"
-        r"\b\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044c\b[^\n.!?]{0,45}\b(?:\u043f\u0438\u0441\u044c\u043c\w*|\u0444\u0430\u043a\u0442\w*|\u0445\u0440\u043e\u043d\u043e\u043b\u043e\u0433\w*)\b|"
-        r"\b(?:\u0441\u0430\u043c\s+\u0441\u0435\u0431\u0435\s+\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u0440\u0435\u0447\w*|\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u0440\u0435\u0447\u0438\u0448\u044c\s+\u0441\u0430\u043c\s+\u0441\u0435\u0431\u0435)\b|"
-        r"\b\u043f\u0435\u0440\u0435\u0447\u0438\u0442\u0430\u0439\s+\u0432\u0441[\u0435\u0451]\b|\b\u043d\u0435\s+\u0447\u0438\u0442\u0430\u0435\u0448\u044c\b[\s\S]{0,60}?\b(?:\u043f\u043e\u0440\u0438\u0448\u044c|\u043f\u0435\u0440\u0435\u043f\u0443\u0442\u0430\u043b|\u0444\u0430\u043a\u0442\w*)|"
-        r"\u05db\u05ea\u05d1\s+\u05ea\u05dc\u05d5\u05e0\u05d4|\u05e0\u05e6\u05d9\u05d1\u05d5\u05ea\s+(?:\u05ea\u05dc\u05d5\u05e0\u05d5\u05ea|\u05e4\u05e0\u05d9\u05d5\u05ea)|\u05de\u05db\u05ea\u05d1\s+\u05d4\u05ea\u05e8\u05d0\u05d4)",
+        r"(?:\u044e\u0440\u0438\u0441\u0442\w*|\u0430\u0434\u0432\u043e\u043a\u0430\u0442\w*)\b[\s\S]{0,120}?\b(?:\u043f\u0438\u0441\u044c\u043c\w*|\u043e\u0442\u0432\u0435\u0442\w*|\u0437\u0430\u043a\u043e\u043d\w*|\u043d\u0430\u043f\u0438\u0441\u0430\u043b\w*)|"
+        r"\u043f\u0435\u0440\u0435\u043f\u0440\u043e\u0432\u0435\u0440\u044c\b[^\n.!?]{0,45}\b(?:\u043f\u0438\u0441\u044c\u043c\w*|\u0444\u0430\u043a\u0442\w*|\u0445\u0440\u043e\u043d\u043e\u043b\u043e\u0433\w*)\b|"
+        r"(?:\u0441\u0430\u043c\s+\u0441\u0435\u0431\u0435\s+\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u0440\u0435\u0447\w*|\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u0440\u0435\u0447\u0438\u0448\u044c\s+\u0441\u0430\u043c\s+\u0441\u0435\u0431\u0435)\b|"
+        r"\u043f\u0435\u0440\u0435\u0447\u0438\u0442\u0430\u0439\s+\u0432\u0441[\u0435\u0451]\b|\u043d\u0435\s+\u0447\u0438\u0442\u0430\u0435\u0448\u044c\b[\s\S]{0,60}?\b(?:\u043f\u043e\u0440\u0438\u0448\u044c|\u043f\u0435\u0440\u0435\u043f\u0443\u0442\u0430\u043b|\u0444\u0430\u043a\u0442\w*)|"
+        r"(?:\u05d5|\u05d1|\u05dc|\u05d4|\u05de)?(?:\u05db\u05ea\u05d1\s+\u05ea\u05dc\u05d5\u05e0\u05d4|\u05e0\u05e6\u05d9\u05d1\u05d5\u05ea\s+(?:\u05ea\u05dc\u05d5\u05e0\u05d5\u05ea|\u05e4\u05e0\u05d9\u05d5\u05ea)|\u05de\u05db\u05ea\u05d1\s+\u05d4\u05ea\u05e8\u05d0\u05d4))",
         re.IGNORECASE,
     ),
     "autonomous_orchestration": re.compile(

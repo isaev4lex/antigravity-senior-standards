@@ -32,7 +32,7 @@ RETRIEVAL_SCORE_THRESHOLD = 0.28
 INJECTED_BLOCK_HEADERS = (
     "\n\n[CARD:", "\n\nAUTO-SLASH [", "\n\n[COMPACTION_MEMORY_VAULT:",
     "\n\n[PARENT_SESSION_MEMORY_VAULT:", "\n\n[POST_COMPACTION_",
-    "\n\n[NATIVE_PROGRESS_", "\n\n[SENIOR_STANDARDS_",
+    "\n\n[ADVERSARIAL_PRE_SUBMIT_", "\n\n[NATIVE_PROGRESS_", "\n\n[SENIOR_STANDARDS_",
 )
 CARD_TAG_RE = re.compile(r"\[CARD:([a-z0-9-]+)\]")
 LEGACY_MANDATE_INLINE_PROGRESS_RE = re.compile(
@@ -372,6 +372,7 @@ class CardRetriever:
                 for tag in (
                     "[SENIOR_STANDARDS_ROOT_CAUSE_MANDATE]", "[CARD:", "[COMPACTION_MEMORY_VAULT:",
                     "[PARENT_SESSION_MEMORY_VAULT:", "[NATIVE_PROGRESS_OVERRIDE]",
+                    "[POST_COMPACTION_GROUND_TRUTH_MANDATE]", "[ADVERSARIAL_PRE_SUBMIT_AUDIT_MANDATE]",
                 )
             ):
                 ctx.is_fresh_turn_0 = False

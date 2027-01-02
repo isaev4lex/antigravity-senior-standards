@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from models import EM_DASH_CHAR, GateVerdict, is_background_worker_agent
+from step_and_homoglyph_policy import StepAndHomoglyphPolicy
 from turn_diff_tracker import is_safe_regular_file, read_current_turn_steps
 
 QUOTED_SPAN_RE = re.compile(r"(`[^`\n]*`|\"[^\"\n]*\"|(?<!\w)'[^'\n]*'(?!\w)|\u00ab[^\u00bb\n]*\u00bb)")
@@ -200,11 +201,12 @@ class DialoguePolicy:
                     f"STEP LANGUAGE GATE: Mirror the user's conversation language ({script_name} script) "
                     "in update_steps titles (2-6 concise words, zero U+2014 em-dashes).",
                 )
+        topo_verdict = StepAndHomoglyphPolicy.evaluate_update_steps_topology(steps)
+        if not topo_verdict.allowed:
+            return topo_verdict
         if any(EM_DASH_CHAR in t for t in titles):
             cleaned = [
-                {**s, "title": str(s.get("title") or "").replace(EM_DASH_CHAR, "-")}
-                if isinstance(s, dict)
-                else s
+                {**s, "title": str(s.get("title") or "").replace(EM_DASH_CHAR, "-")} if isinstance(s, dict) else s
                 for s in steps
             ]
             return GateVerdict(True, overwrite={**args, "steps": cleaned})

@@ -22,9 +22,11 @@ from progress_visibility_policy import ProgressVisibilityPolicy
 from models import (
     has_completed_workflow_finish, is_background_worker_agent, resolve_tool_path, unwrap_transcript_args,
 )
+from rendered_doc_verifier import RenderedDocumentQaVerifier
 from root_cause_policy import MANDATE_TAG, RootCausePolicy
 from screenshot_cleanup_policy import ScreenshotCleanupPolicy
 from slash_command_router import SlashCommandAutoRouter
+from step_and_homoglyph_policy import StepAndHomoglyphPolicy
 from task_watchdog_policy import BackgroundTaskWatchdogPolicy
 from turn_diff_tracker import (
     TurnDiffTracker, collect_completed_subagent_edits, is_project_executable_code,
@@ -37,9 +39,7 @@ MAX_EXHAUSTIVE_STOP_CONTINUATIONS = 19
 HIGH_CONTEXT_TOKEN_CEILING = 850000
 SOFT_DIALOGUE_LINT_CEILING = 320000
 
-IMAGE_EXTENSIONS = frozenset(
-    {".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".avif", ".bmp", ".tiff", ".tif"}
-)
+IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".avif", ".bmp", ".tiff", ".tif"})
 CHROME_PASSIVE_TOOLS = frozenset({"chrome_detach", "chrome_status", "chrome_list_tabs"})
 CHROME_INSPECT_TOOLS = frozenset({"chrome_read_page", "chrome_get_page_text", "chrome_find"})
 CHROME_TAB_ID_IN_GENERIC_RE = re.compile(r'"tabId"\s*:\s*(\d+)')
@@ -182,6 +182,7 @@ class TurnCompletionGate:
                 DialoguePolicy.verify_human_message_drafts(turn_steps, raw_user_input),
                 DialoguePolicy.verify_explanation_clarity(turn_steps),
                 DialoguePolicy.verify_no_permission_stalling(turn_steps, raw_user_input),
+                None if is_worker else StepAndHomoglyphPolicy.verify_reply_no_homoglyphs(turn_steps),
                 CitationLinkVerifier.verify_last_response(turn_steps),
             ):
                 if chk:
@@ -194,17 +195,9 @@ class TurnCompletionGate:
 
     @classmethod
     def _evaluate_runtime_completion_gates(
-        cls,
-        state: TurnAuditState,
-        turn_steps: list[dict[str, Any]],
-        raw_user_input: str,
-        latest_tokens: int = 0,
-        *,
-        prior_issues: list[str] | None = None,
-        is_worker: bool = False,
-        transcript_path: str = "",
-        cwd: str = "",
-        payload: dict[str, Any] | None = None,
+        cls, state: TurnAuditState, turn_steps: list[dict[str, Any]], raw_user_input: str, latest_tokens: int = 0,
+        *, prior_issues: list[str] | None = None, is_worker: bool = False, transcript_path: str = "",
+        cwd: str = "", payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         last_user_input = raw_user_input.lower()
         skip_verification = any(phrase in last_user_input for phrase in cls.OPT_OUT_PHRASES)
@@ -238,9 +231,9 @@ class TurnCompletionGate:
                     issues.append(dual_issue)
 
         if not skip_verification and not is_worker:
-            cov_issue = EvidenceCoveragePolicy.verify(turn_steps)
-            if cov_issue:
-                issues.append(cov_issue)
+            for chk in (EvidenceCoveragePolicy.verify(turn_steps), RenderedDocumentQaVerifier.verify(turn_steps, cwd=cwd)):
+                if chk:
+                    issues.append(chk)
 
         allow_persistent_daemon = any(p in last_user_input for p in cls.KEEP_DAEMON_OPT_IN_PHRASES)
         daemon_issue = BackgroundTaskWatchdogPolicy.evaluate_daemon_and_preview_lifecycle(
